@@ -1,0 +1,27 @@
+name: Sync Upstream Every 24h
+
+on:
+  schedule:
+    # Run every 24 hours at 02:00 UTC (10:00 CST)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync fork with upstream
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Syncing ${GITHUB_REPOSITORY} (main) with upstream..."
+          if gh api --method POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch="main"; then
+            echo "Upstream sync succeeded."
+          else
+            echo "::error::Failed to sync upstream. If upstream modified files under .github/workflows/, add a Personal Access Token with 'repo' and 'workflow' scopes as repository secret SYNC_PAT, or click 'Sync fork' manually on GitHub."
+            exit 1
+          fi
