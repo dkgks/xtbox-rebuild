@@ -51,7 +51,7 @@ enum XTO {
     static let swMagic: UInt32   = 0x5854_3430   // "XT40"
 
     /// 协议上限：65535 包 × 256 字节
-    static let maxFirmwareBytes = 16 * 1024 * 1024
+    static let maxFirmwareBytes = 65535 * 256
 
     // MARK: 开关位（flags 单字节）
     static let flag293: UInt8      = 0x01   // 0x293 转向灯变道注入链闸门
@@ -610,5 +610,186 @@ final class XTRxDemux {
             i += 6 + len + 1
         }
         return nil
+    }
+}
+
+// MARK: - 面向使用者的中文日志（只影响展示，不参与协议和状态判定）
+
+enum XTLogLevel: String {
+    case info = "提示"
+    case success = "完成"
+    case warning = "注意"
+    case error = "失败"
+}
+
+struct XTLogEntry: Identifiable {
+    let id: Int
+    let date: Date
+    var lastDate: Date
+    let level: XTLogLevel
+    let message: String
+    var repetitions = 1
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    var timeText: String { Self.clock.string(from: lastDate) }
+    var exportLine: String {
+        let times = repetitions > 1
+            ? "\(Self.clock.string(from: date))–\(timeText)"
+            : timeText
+        let repeatText = repetitions > 1 ? "（重复 \(repetitions) 次）" : ""
+        return "[\(times)] [\(level.rawValue)] \(message)\(repeatText)"
+    }
+}
+
+struct XTLogStore {
+    static let diagnosticLimit = 8000
+    static let summaryLimit = 200
+
+    private(set) var entries: [XTLogEntry] = []
+    private(set) var diagnosticLines: [String] = []
+    private(set) var receivedFrames = 0
+    private(set) var sentFrames = 0
+    private(set) var hiddenRoutineCount = 0
+    private(set) var droppedDiagnosticLines = 0
+    private(set) var droppedSummaryEntries = 0
+    private(set) var summaryRevision = 0
+    private var nextID = 0
+
+    private static let timestamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ"
+        return formatter
+    }()
+
+    mutating func append(_ original: String, at date: Date = Date()) {
+        // 两套独立缓冲：后台上报再多，也不会挤掉关键事件。
+        diagnosticLines.append("[\(Self.timestamp.string(from: date))] \(original)")
+        if diagnosticLines.count > Self.diagnosticLimit {
+            let removed = diagnosticLines.count - Self.diagnosticLimit
+            diagnosticLines.removeFirst(removed)
+            droppedDiagnosticLines += removed
+        }
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("RX 55 AA "), Self.isWireLine(text) {
+            receivedFrames += 1
+            hiddenRoutineCount += 1
+            return
+        }
+        if text.hasPrefix("TX 55 AA "), Self.isWireLine(text) {
+            sentFrames += 1
+            hiddenRoutineCount += 1
+            return
+        }
+        guard let event = Self.present(text) else {
+            hiddenRoutineCount += 1
+            return
+        }
+        if let last = entries.last,
+           last.message == event.message, last.level == event.level,
+           date.timeIntervalSince(last.lastDate) >= 0,
+           date.timeIntervalSince(last.lastDate) <= 10 {
+            entries[entries.count - 1].repetitions += 1
+            entries[entries.count - 1].lastDate = date
+        } else {
+            nextID += 1
+            entries.append(XTLogEntry(id: nextID, date: date, lastDate: date,
+                                      level: event.level, message: event.message))
+            if entries.count > Self.summaryLimit {
+                entries.removeFirst()
+                droppedSummaryEntries += 1
+            }
+        }
+        summaryRevision += 1
+    }
+
+    private static func isWireLine(_ text: String) -> Bool {
+        let bytes = text.dropFirst(3).split(separator: " ")
+        return bytes.count >= 7 && bytes.allSatisfy { $0.count == 2 && UInt8($0, radix: 16) != nil }
+    }
+
+    private static func present(_ text: String) -> (message: String, level: XTLogLevel)? {
+        guard !text.isEmpty else { return nil }
+        // 先识别问题，再折叠明细，避免把“CRC 校验失败”等错误当作校验参数隐藏。
+        let problemMarkers = ["❌", "⚠", "失败", "错误", "超时", "不符", "被拒", "未同步", "拒绝",
+                              "已中止", "缺少", "空文件", "未获得", "未开启", "断开", "未确认", "未读到", "已停止"]
+        let lowercased = text.lowercased()
+        let englishFailure = ["error", "failed", "failure", "timeout"].contains { lowercased.contains($0) }
+        // 警告符号可能附带文本/表情变体选择符，按基础 Unicode 标量识别。
+        let hasWarningSymbol = text.unicodeScalars.contains { $0.value == 0x26A0 }
+        let hasProblem = hasWarningSymbol || englishFailure || problemMarkers.contains(where: { text.contains($0) })
+        if !hasProblem {
+            if text.hasPrefix("跳过 "), text.contains("不是小特盒子") { return nil }
+            if text.hasPrefix("已扫到的设备：") || text.hasPrefix("发现设备 ") { return nil }
+            if text.hasPrefix("CRC ") || (text.contains(" 字节 · CRC ") && text.contains("md5t")) { return nil }
+        }
+
+        if text.hasPrefix("开始搜索 XiaoteBox"), !hasProblem { return ("正在搜索小特盒子…", .info) }
+        if text == "已连接，正在发现服务…" { return ("蓝牙已连上，正在准备通信…", .info) }
+        if text.hasPrefix("服务与通知就绪"), !hasProblem { return ("盒子已连接，通信已就绪", .success) }
+        if text == "bootloader 已确认" { return ("盒子已进入升级模式，开始发送固件", .info) }
+        if text.contains("读取成功，flags="), !hasProblem { return ("开关状态已同步，可以查看当前设置", .success) }
+        if text == "已同步基础开关状态；扩展诊断页不参与开关判定" { return nil }
+        if text.hasPrefix("回读一致 ✓"), !hasProblem { return ("设置已保存，并已核对盒子实际状态", .success) }
+        if text.hasPrefix("回读 0x"), text.contains("≠") {
+            return ("保存后的状态与预期不同，当前固件可能未支持此项；请刷新后核对", .warning)
+        }
+        if text.hasPrefix("144/0 查询失败：") || text.hasPrefix("0x82/2 查询失败：") {
+            let reason = text.components(separatedBy: "查询失败：").dropFirst().joined(separator: "查询失败：")
+            return ("开关状态暂未读到：\(reason)", .warning)
+        }
+        if text == "用户发起固件更新" { return ("开始刷写所选固件，正在请求升级模式…", .info) }
+        if text == "数据包已发完" { return ("固件数据已发完，正在等待盒子校验", .info) }
+        if text.hasPrefix("✅ 固件更新完成"), !hasProblem {
+            return ("固件发送流程已完成，等待盒子重启并重新连接", .info)
+        }
+        if text.hasPrefix("末包已明确确认，校验连接结束") {
+            return ("末包已确认，校验连接已结束；暂按盒子重启处理，等待重新连接", .warning)
+        }
+        if text.hasPrefix("危险帧守卫拦下") {
+            return ("已拦截一条不符合要求的保存指令，本次设置未发送", .warning)
+        }
+
+        let message = text
+            .replacingOccurrences(of: "❌ ", with: "")
+            .replacingOccurrences(of: "⚠️ ", with: "")
+            .replacingOccurrences(of: "\u{26A0}\u{FE0E} ", with: "")
+            .replacingOccurrences(of: "⚠ ", with: "")
+            .replacingOccurrences(of: "✅ ", with: "")
+            .replacingOccurrences(of: "🔓 ", with: "")
+            .replacingOccurrences(of: "status=", with: "盒子应答码=")
+            .replacingOccurrences(of: "bootloader", with: "升级程序")
+        let fatal = ["❌", "错误", "校验失败", "更新失败", "校验未确认", "连接失败", "服务发现失败",
+                     "通知订阅失败", "特征发现失败", "未获得蓝牙权限", "蓝牙未开启",
+                     "所选文件是空", "是空文件", "固件过大", "已中止", "页帧被拒", "日志导出失败", "数据通知已停止"]
+        if englishFailure || fatal.contains(where: { text.contains($0) }) { return (message, .error) }
+        let caution = ["⚠", "失败", "超时", "不符", "被拒", "未同步", "拒绝", "尚未",
+                       "没发现", "没找到", "不支持", "缺少", "未连接", "断开", "拦截", "重试", "未确认"]
+        if hasWarningSymbol || caution.contains(where: { text.contains($0) }) { return (message, .warning) }
+        let success = ["读取完成", "读取成功", "已重新连接", "全部关闭完成", "已解除写通道锁定"]
+        if success.contains(where: { text.contains($0) }) { return (message, .success) }
+        return (message, .info)
+    }
+
+    var exportText: String {
+        let header = """
+        小特盒子 · 诊断日志
+        导出时间：\(Self.timestamp.string(from: Date()))
+        关键事件与原始数据分别保留；关键事件按发生顺序排列，短时间重复项合并计数。
+        已折叠详细记录 \(hiddenRoutineCount) 条（收到 \(receivedFrames) 帧，发出 \(sentFrames) 帧）。
+        关键事件最多保留 \(Self.summaryLimit) 项，更早 \(droppedSummaryEntries) 项已移出。
+        原始记录最多保留 \(Self.diagnosticLimit) 条，更早 \(droppedDiagnosticLines) 条已移出；这不是无限期的完整记录。
+        
+        ===== 中文关键事件 =====
+        """
+        let summary = entries.isEmpty ? "暂无关键事件" : entries.map(\.exportLine).joined(separator: "\n")
+        return header + "\n" + summary + "\n\n===== 原始诊断数据（保留原文）=====\n"
+            + diagnosticLines.joined(separator: "\n") + "\n"
     }
 }

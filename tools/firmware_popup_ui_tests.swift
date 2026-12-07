@@ -63,6 +63,9 @@ final class FirmwarePopupUITests: XCTestCase {
         assertNoStandaloneNotes()
 
         try verifyFixedFirmwareArea()
+        let recovery = app.buttons["firmware.operation.recover"]
+        try require("Recovery button remains visible while offline") { recovery.exists }
+        XCTAssertFalse(recovery.isEnabled, "Offline idle state must not expose a false unlock action")
 
         // Verify explicit dismissal as well as selecting a bundled firmware row.
         try open("selection")
@@ -163,6 +166,85 @@ final class FirmwarePopupUITests: XCTestCase {
             }
         }
         capture("completed")
+        try verifyDisconnectedSwitches()
+        try verifyLogPage()
+    }
+
+    /// The selected bundled file must leave all seven real offline controls unknown and disabled.
+    private func verifyDisconnectedSwitches() throws {
+        let switchTab = app.buttons["开关"]
+        try require("Switch dock button remains reachable") { switchTab.exists && switchTab.isHittable }
+        switchTab.tap()
+        let allOff = app.buttons["switch-all-off"]
+        try require("Switch page shows its real bulk control") { allOff.exists }
+        XCTAssertFalse(allOff.isEnabled, "Offline bulk action must remain disabled")
+        // Compare AX geometry in actual screenshot pixels. The UI keeps its explicit 52x44pt
+        // frame; the captured @3x failure differed by one pixel plus floating-point noise.
+        let raster = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(window.width, 0)
+        XCTAssertGreaterThan(window.height, 0)
+        let scaleX = CGFloat(raster.width) / window.width
+        let scaleY = CGFloat(raster.height) / window.height
+        XCTAssertTrue(scaleX.isFinite && scaleX >= 1)
+        XCTAssertTrue(scaleY.isFinite && scaleY >= 1)
+        XCTAssertEqual(scaleX, scaleY, accuracy: 0.000001,
+                       "Full-screen screenshot and AX window must share a scale")
+        let floatingPointSlackPx: CGFloat = 0.000001
+        let keys = ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE","EAP","SUMMON"]
+        for key in keys {
+            let control = app.buttons["feature-switch-\(key)"]
+            try require("Offline \(key) remains visible in the accessibility tree") { control.exists }
+            XCTAssertFalse(control.isEnabled, "Offline or unidentified switches must remain disabled")
+            XCTAssertEqual(control.value as? String, "未连接，状态未知",
+                           "Offline control must retain unknown value rather than a false OFF state")
+            let height = control.frame.height
+            XCTAssertTrue(height.isFinite)
+            print("SWITCH_HIT_AREA \(variant) key=\(key) height_pt=\(height) scale=\(scaleY) minimum_pt=44 tolerance_px=1")
+            XCTAssertGreaterThanOrEqual(height * scaleY, 44 * scaleY - 1 - floatingPointSlackPx,
+                                        "\(key): preserve the 44pt frame; AX measurement allowance is at most 1px")
+        }
+        capture("switches-disconnected")
+    }
+
+    /// Uses real firmware-selection events already produced above; no fake BLE state or injected logs.
+    private func verifyLogPage() throws {
+        let logTab = app.buttons["日志"]
+        try require("Log dock button remains reachable") { logTab.exists && logTab.isHittable }
+        logTab.tap()
+        let mode = app.segmentedControls["log.mode"]
+        let summary = app.scrollViews["log.summary.list"]
+        let detail = app.scrollViews["log.detail.list"]
+        let export = app.buttons["log.export"]
+        let follow = app.buttons["log.follow"]
+        try require("Logs default to concise mode with export and follow visible") {
+            mode.exists && mode.buttons["简洁"].isSelected && summary.exists
+                && export.exists && export.isHittable && follow.exists && follow.isHittable
+        }
+        let crcDetails = NSPredicate(format: "label CONTAINS %@", " · CRC ")
+        XCTAssertEqual(summary.staticTexts.matching(crcDetails).count, 0,
+                       "Concise logs must hide firmware checksum metadata")
+        capture("log-summary")
+
+        mode.buttons["详细"].tap()
+        try require("Detailed mode displays actual original firmware checksum lines") {
+            detail.exists && mode.buttons["详细"].isSelected
+                && detail.staticTexts.matching(crcDetails).firstMatch.exists
+        }
+        try require("Detailed mode leaves export and dock available") {
+            export.isHittable && self.app.buttons["固件"].isHittable
+        }
+        capture("log-detailed")
+        follow.tap()
+        try require("Following logs can be paused without losing the selected mode") {
+            (follow.value as? String) == "已暂停" && mode.buttons["详细"].isSelected
+        }
+        mode.buttons["简洁"].tap()
+        try require("Returning to concise logs preserves the paused reading position") {
+            summary.exists && mode.buttons["简洁"].isSelected && (follow.value as? String) == "已暂停"
+        }
+        follow.tap()
+        try require("Following newest logs can be resumed") { (follow.value as? String) == "开启" }
     }
 
     private func verifyMergedNotes(firmwareID: String, prefix: String, suffix: String,

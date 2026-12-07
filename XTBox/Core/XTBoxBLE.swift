@@ -139,7 +139,9 @@ final class XTBoxBLE: NSObject, ObservableObject {
     @Published private(set) var deviceName: String = ""
     @Published private(set) var firmwareVersion: String = ""
     @Published private(set) var maxWriteLength: Int = 20
-    @Published private(set) var logLines: [String] = []
+    @Published private(set) var logStore = XTLogStore()
+    /// 保留旧调用入口；详细数据与中文关键事件在 logStore 中独立保存。
+    var logLines: [String] { logStore.diagnosticLines }
     @Published private(set) var dangerSeenCount: Int = 0
     @Published private(set) var dangerBlockedCount: Int = 0
 
@@ -194,16 +196,14 @@ final class XTBoxBLE: NSObject, ObservableObject {
     // MARK: 日志
 
     func log(_ s: String) {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSZZZZZ"
-        let line = "[\(f.string(from: Date()))] \(s)"
-        logLines.append(line)
-        if logLines.count > 800 { logLines.removeFirst(logLines.count - 800) }
+        logStore.append(s)
     }
 
-    /// 引擎读到版本号后回填，供界面展示
+    /// 引擎读到版本号后回填，供界面与简洁日志展示。
     func updateFirmwareVersion(_ v: String) {
+        let changed = firmwareVersion != v
         firmwareVersion = v
+        if changed, !v.isEmpty { log("盒子固件版本：\(v)") }
     }
 
     // MARK: 扫描 / 断开
@@ -246,7 +246,10 @@ final class XTBoxBLE: NSObject, ObservableObject {
         central.stopScan()
         wantReconnect = false
         reconnectTask?.cancel()
-        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        if let p = peripheral {
+            log("已请求断开盒子连接")
+            central.cancelPeripheralConnection(p)
+        }
         cleanupConnection()
     }
 
@@ -564,6 +567,7 @@ extension XTBoxBLE: CBPeripheralDelegate {
         guard !userDisconnected, self.peripheral?.identifier == peripheral.identifier else { return }
         if let error {
             state = .failed("服务发现失败：\(error.localizedDescription)")
+            log("服务发现失败：\(error.localizedDescription)")
             return
         }
         let services = peripheral.services ?? []
@@ -603,6 +607,7 @@ extension XTBoxBLE: CBPeripheralDelegate {
         if state == .ready, characteristic.uuid.uuidString.lowercased() == XTO.uuidDataNotify,
            !characteristic.isNotifying {
             state = .failed("数据通知已停止，请重新连接")
+            log("数据通知已停止，请重新连接")
             failAllWaiters(XTBLEError.notReady)
             return
         }

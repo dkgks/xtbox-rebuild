@@ -78,6 +78,7 @@ final class XTBoxEngine: ObservableObject {
     @Published private(set) var otaState: XTO.OtaState = .idle
     @Published private(set) var otaProgress: Double = 0
     @Published private(set) var otaMessage = ""
+    @Published private(set) var isRecoveringWriteChannel = false
 
     @Published private(set) var dangerBlocked = 0
     @Published private(set) var r79Unlocked = false
@@ -129,10 +130,16 @@ final class XTBoxEngine: ObservableObject {
     // MARK: 读状态
 
     private var readRequestID: UUID?
+    private var recoveryRequestID: UUID?
     private var connectionID = UUID()
     private var switchSettings: XTSwitch.Settings?
 
     private func resetSwitchState() {
+        if isRecoveringWriteChannel {
+            setOtaState(.recovering, "恢复未完成：连接已变化，请重新连接后重试")
+        }
+        recoveryRequestID = nil
+        isRecoveringWriteChannel = false
         connectionID = UUID()
         readRequestID = nil
         isReading = false
@@ -318,6 +325,36 @@ final class XTBoxEngine: ObservableObject {
         return isInverted(key) ? (flags & mask) == 0 : (flags & mask) != 0
     }
 
+    /// 纯位运算与设备识别分离；反向位和联动算法不构成允许写入的依据。
+    static func switchTarget(_ flags: UInt8, _ key: String, on desiredOn: Bool) -> UInt8? {
+        guard let mask = flagMask(key) else { return nil }
+        var target = flags
+        let setBit = desiredOn != isInverted(key)
+        if setBit { target |= mask } else { target &= ~mask }
+        if key == "GOG", desiredOn { target |= XTO.flagHWY }
+        return target
+    }
+
+    // MARK: 逐项识别（界面与用户操作入口共用）
+
+    /// 完整 XT40 状态同步后，保守策略仅开放四个基础配置位；其余功能还需要设备能力证据。
+    /// 当前协议没有逐项能力表，不能把待刷固件、版本名称或位值 0 当作支持证明。
+    var recognizedSwitchMask: UInt8 {
+        guard ble?.state == .ready, status != nil, channel == .v5 || channel == .covert else { return 0 }
+        return XTO.flag293 | XTO.flag3FD | XTO.flagDND | XTO.flagHWY
+    }
+
+    /// nil 沿用未连接时的未知占位；false 是已识别且确认为关闭，两者不能混用。
+    func recognizedSwitchValue(_ key: String) -> Bool? {
+        guard let mask = Self.flagMask(key), recognizedSwitchMask & mask == mask else { return nil }
+        return Self.isSwitchOn(flags, key)
+    }
+
+    var canEditRecognizedSwitches: Bool {
+        canStartSwitchWrite && recognizedSwitchMask != 0
+            && (channel != .covert || switchSettings != nil)
+    }
+
     // MARK: 写开关
 
     private var writeRequestID: UUID?
@@ -325,7 +362,7 @@ final class XTBoxEngine: ObservableObject {
 
     private var canStartSwitchWrite: Bool {
         ble?.state == .ready && status != nil && !isReading && !swBusy
-            && pendingSwitch == nil && !allOffBusy
+            && pendingSwitch == nil && !allOffBusy && !isRecoveringWriteChannel
             && otaState != .enteringOTA && otaState != .flashing
             && otaState != .verifying && otaState != .rebooting
     }
@@ -371,7 +408,7 @@ final class XTBoxEngine: ObservableObject {
     }
 
     func toggle(_ id: String) async {
-        guard canStartSwitchWrite, let mask = Self.flagMask(id) else { return }
+        guard canEditRecognizedSwitches, recognizedSwitchValue(id) != nil else { return }
         let desiredOn = !Self.isSwitchOn(flags, id)
         let session = connectionID
         pendingSwitch = id
@@ -380,48 +417,84 @@ final class XTBoxEngine: ObservableObject {
         }
         // 写入前再查询一次，基于盒子最新 flags 保留其它网站设置的无关位。
         guard await readState(), session == connectionID else { return }
-        var target = flags
-        let setBit = desiredOn != Self.isInverted(id)
-        if setBit { target |= mask } else { target &= ~mask }
-        if id == "GOG", desiredOn { target |= XTO.flagHWY }
+        guard recognizedSwitchValue(id) != nil,
+              let target = Self.switchTarget(flags, id, on: desiredOn) else { return }
         await applySwitches(target)
     }
 
     func allOff() async {
-        guard canStartSwitchWrite else { return }
+        guard canEditRecognizedSwitches else { return }
         let session = connectionID
         allOffBusy = true
         defer {
             if session == connectionID { allOffBusy = false }
         }
         guard await readState(), session == connectionID else { return }
-        // 保持现有「保留模式位」语义，不改变 GOG / GOG_GATE 的模式选择。
+        // 只关闭已识别功能；模式位、未识别功能位和保留位均沿用设备实际值。
         let keep = UInt8(XTO.flagHWY | XTO.flag3FDB38)
-        if await applySwitches(flags & keep) {
-            ble?.log("全部关闭完成（保留模式位）")
+        let clear = recognizedSwitchMask & ~keep
+        guard clear != 0 else { return }
+        if await applySwitches(flags & ~clear) {
+            ble?.log("全部关闭完成（保留模式位和未识别项）")
         }
     }
 
     func setR79Flag(_ bit: UInt8, on: Bool) async {
-        guard canStartSwitchWrite, bit != 0, bit & ~XTO.flagAll == 0 else { return }
+        guard canEditRecognizedSwitches, bit != 0,
+              bit & ~recognizedSwitchMask == 0 else { return }
         let session = connectionID
         pendingSwitch = "R79"
         defer {
             if session == connectionID { pendingSwitch = nil }
         }
-        guard await readState(), session == connectionID else { return }
+        guard await readState(), session == connectionID,
+              bit & ~recognizedSwitchMask == 0 else { return }
         var target = flags
         if on { target |= bit } else { target &= ~bit }
         await applySwitches(target)
     }
 
-    /// 解除写通道锁定（中断后复位 OTA 状态，不发帧）
-    func unlockWriteChannel() async {
-        setOtaState(.idle, "")
+    /// 仅恢复异常结束后的通道；正在刷写或另有设备操作时保持互锁。
+    var canRecoverWriteChannel: Bool {
+        otaState == .recovering && ble?.state == .ready
+            && !isRecoveringWriteChannel && !isReading && !swBusy
+            && pendingSwitch == nil && !allOffBusy
+    }
+
+    /// 复位过期状态并读取设备确认，不发送设置、授权或继续刷写指令。
+    @discardableResult
+    func unlockWriteChannel() async -> Bool {
+        guard canRecoverWriteChannel, let transport = ble else { return false }
+        rebootWatchdog?.cancel()
+        rebootWatchdog = nil
+        // 失效上一轮设备快照与请求代次，R79 等标志只能由下方读回重新确认。
+        resetSwitchState()
+        let session = connectionID
+        let requestID = UUID()
+        recoveryRequestID = requestID
+        isRecoveringWriteChannel = true
+        defer {
+            if recoveryRequestID == requestID {
+                recoveryRequestID = nil
+                isRecoveringWriteChannel = false
+            }
+        }
         otaProgress = 0
-        r79Unlocked = true
-        ble?.log("用户手动解除")
-        ble?.log("🔓 已解除写通道锁定")
+        setOtaState(.recovering, "正在恢复写通道，读取盒子状态…")
+        transport.log("用户手动解除")
+
+        let confirmed = await readState()
+        // 旧连接的迟到回复或上一轮恢复不得覆盖新连接、新恢复的结果。
+        guard recoveryRequestID == requestID, session == connectionID,
+              ble === transport, transport.state == .ready else { return false }
+        guard confirmed, status != nil else {
+            setOtaState(.recovering, "恢复未完成：未读到完整状态，请重新连接盒子后重试")
+            transport.log(otaMessage)
+            return false
+        }
+        setOtaState(.idle, "写通道已恢复，已读取盒子当前状态")
+        transport.log("🔓 已解除写通道锁定")
+        return true
     }
 
     // MARK: OTA
@@ -433,90 +506,156 @@ final class XTBoxEngine: ObservableObject {
     }
 
     func flash() async {
-        guard let ble, let fw = selectedFirmware else { return }
+        guard !isRecoveringWriteChannel, let ble, let fw = selectedFirmware else { return }
         guard ble.state == .ready else {
             ble.log("未连接盒子，刷写按钮已锁定。")
+            otaMessage = "未连接盒子：先连上盒子再刷写。"
             return
         }
-        guard fw.size > 0 else { ble.log("所选文件是空的（0 字节）"); return }
+        guard fw.size > 0 else {
+            otaMessage = "所选固件是空文件（0 字节），换一个再刷。"
+            ble.log("所选文件是空的（0 字节）")
+            return
+        }
         guard fw.size <= XTO.maxFirmwareBytes else {
-            ble.log(String(format: "固件过大（%.2f MB），协议上限 16 MB，已中止", Double(fw.size) / 1_048_576.0))
+            otaMessage = String(format: "固件过大（%.2f MB），协议上限 16 MB，已中止", Double(fw.size) / 1_048_576.0)
+            ble.log(otaMessage)
             return
         }
-        guard fw.md5t != "—" else { ble.log("固件头缺少 md5t，bootloader 会拒收第二段"); return }
+        guard fw.md5t != "—" else {
+            otaMessage = "这个固件头里没有 md5t，bootloader 会拒收第二段，已中止。"
+            ble.log(otaMessage)
+            return
+        }
+        // 内置固件带清单 CRC32；对不上就别进升级模式，免得盒子停在 bootloader。
+        if let meta = XTFirmwareCatalog.all.first(where: { $0.id == fw.id }), meta.crcHex != fw.crcHex {
+            setOtaState(.recovering, "固件 CRC32 与清单不符，已中止")
+            ble.log("固件 CRC32 与清单不符，已中止（清单 \(meta.crcHex) / 实测 \(fw.crcHex)）")
+            return
+        }
 
         ble.log("用户发起固件更新")
         let info = XTCrc32.info(fw.data)
+        let type: [UInt8] = [0]
+        let retries = min(20, max(1, flashRetries))
+        let gapMs = min(500, max(0, flashGapMs))
 
-        do {
-            // ① 进入升级模式
-            setOtaState(.enteringOTA, "进入升级模式…")
-            let type: [UInt8] = [0]
-            _ = try await ble.request(frame: XTOTA.versionFrame(type: type),
-                                      expect: [(0x72, 0x00)], timeoutMs: 5000)
-            ble.log("bootloader 已确认")
+        // ① 信息帧就是升级入口：普通固件对 0x72/0x00 只回版本串（0x72/0x01），
+        //    原版与镜像站都直接发信息帧，首字节 0x01 才表示盒子已进入升级模式。
+        otaProgress = 0
+        setOtaState(.enteringOTA, "进入升级模式…")
+        var entered = false
+        for attempt in 1...retries {
+            if attempt > 1 {
+                otaMessage = "进入升级模式未被确认，正在重试（第 \(attempt)/\(retries) 次）…"
+            }
+            do {
+                let payload = try await ble.request(frame: XTOTA.infoFrame(type: type, info: info),
+                                                     expect: [(0x72, 0x04), (0x72, 0x01)], timeoutMs: 3000)
+                if payload.count >= 1, payload[0] == 0x01 { entered = true; break }
+                let status = payload.first ?? 0xFF
+                ble.log(String(format: "进入升级模式未确认（第 %d 次）：status=0x%02X", attempt, status))
+            } catch {
+                if attempt < retries {
+                    ble.log("进入升级模式第 \(attempt) 次失败：\(error.localizedDescription)")
+                }
+            }
+            if attempt < retries {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+        guard entered else {
+            setOtaState(.recovering, "固件更新失败：盒子未进入升级模式")
+            ble.log("❌ 更新失败：连续 \(retries) 次没等到升级模式确认")
+            return
+        }
+        ble.log("bootloader 已确认")
 
-            // ② 写信息帧（CRC 从这里开始算）
-            setOtaState(.flashing, "发送固件信息…")
-            _ = try await ble.request(frame: XTOTA.infoFrame(type: type, info: info),
-                                      expect: [(0x72, 0x02)], timeoutMs: 5000)
-
-            // ③ 逐包发送
-            let pk = info.packetLength
-            let total = info.totalNumber
-            let retries = min(20, max(1, flashRetries))
-            let gapMs = min(500, max(0, flashGapMs))
-            for seq in 0..<total {
-                let start = seq * pk
-                let chunk = Array(fw.data[start..<min(start + pk, fw.data.count)])
-                var ok = false
-                for attempt in 1...retries {
-                    if !XTFrame.otaFrameAllowed(cmd: 0x72, state: otaState) { break }
-                    do {
-                        let payload = try await ble.request(frame: XTOTA.dataFrame(type: type, seq: seq, chunk: chunk),
-                                                            expect: [(0x72, 0x03)], timeoutMs: 4000)
-                        if payload.count >= 1, payload[0] == 0x00 || payload[0] == 0x01 { ok = true }
-                        if ok { break }
-                    } catch {
-                        ble.log("包 #\(seq + 1) 第 \(attempt) 次失败：\(error.localizedDescription)")
+        // ② 逐包发送：序号从 1 开始，第 n 包带 bytes[(n-1)×256 ..< n×256]
+        setOtaState(.flashing, "正在写入固件…")
+        let pk = info.packetLength
+        let total = info.totalNumber
+        var lastPacketStatus: UInt8?
+        var loggedProgressStep = 0
+        for seq in 1...total {
+            let start = (seq - 1) * pk
+            let chunk = Array(fw.data[start..<min(start + pk, fw.data.count)])
+            var ok = false
+            for attempt in 1...retries {
+                if !XTFrame.otaFrameAllowed(cmd: 0x72, state: otaState) { break }
+                do {
+                    let payload = try await ble.request(frame: XTOTA.dataFrame(type: type, seq: seq, chunk: chunk),
+                                                         expect: [(0x72, 0x04)], timeoutMs: 4000)
+                    let status = payload.first ?? 0x00
+                    if status != 0x02, status != 0x03 {
+                        lastPacketStatus = payload.first
+                        ok = true
+                        break
+                    }
+                    ble.log(String(format: "包 #%d 被拒（第 %d 次）：status=0x%02X", seq, attempt, status))
+                } catch {
+                    if attempt > 1 {
+                        ble.log("包 #\(seq) 第 \(attempt) 次重试：\(error.localizedDescription)")
                     }
                 }
-                guard ok else {
-                    setOtaState(.recovering, "包 #\(seq + 1) 连续 \(retries) 次失败，已中止")
-                    ble.log("❌ 更新失败：包 #\(seq + 1) 连续 \(retries) 次失败")
-                    return
-                }
-                if gapMs > 0, seq + 1 < total {
-                    try? await Task.sleep(nanoseconds: UInt64(gapMs) * 1_000_000)
-                }
-                otaProgress = Double(seq + 1) / Double(total)
-                if seq % 16 == 0 {
-                    otaMessage = "已发送 \(seq + 1)/\(total) 包，每包都等盒子确认后才发下一包，整包约 1–3 分钟。别锁屏。"
+                if attempt < retries {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
                 }
             }
-            ble.log("数据包已发完")
-
-            // ④ 等校验 + 重启
-            setOtaState(.verifying, "等待盒子校验…")
-            do {
-                let tail = try await ble.request(frame: XTOTA.resultFrame(),
-                                                 expect: [(0x72, 0x04)], timeoutMs: 12000)
-                if let echo = XTOTA.crcFromResult(tail), echo != info.crcData {
-                    setOtaState(.recovering, "固件 CRC32 与清单不符，已中止")
-                    ble.log(String(format: "固件 CRC32 与清单不符，已中止（盒子回传 0x%08X / 本地 0x%08X）",
-                                   echo, info.crcData))
-                    return
-                }
-            } catch {
-                ble.log("收尾应答异常，按重启处理：\(error.localizedDescription)")
+            guard ok else {
+                setOtaState(.recovering, "包 #\(seq) 连续 \(retries) 次失败，已中止")
+                ble.log("❌ 更新失败：包 #\(seq) 连续 \(retries) 次失败")
+                return
             }
-            setOtaState(.rebooting, "数据包已发完，等待重启")
-            ble.log("✅ 固件更新完成，盒子将自动重启")
-            scheduleRebootWatchdog()
-        } catch {
-            setOtaState(.recovering, "固件更新失败")
-            ble.log("❌ 更新失败：\(error.localizedDescription)")
+            if gapMs > 0, seq < total {
+                try? await Task.sleep(nanoseconds: UInt64(gapMs) * 1_000_000)
+            }
+            otaProgress = Double(seq) / Double(total)
+            // 关键日志最多记录约十次进度；逐包原始收发仍保留在详细日志中。
+            let progressStep = seq * 10 / total
+            if progressStep > loggedProgressStep {
+                loggedProgressStep = progressStep
+                ble.log("固件发送进度：\(seq * 100 / total)%（已确认 \(seq)/\(total) 包）")
+            }
+            if seq % 16 == 0 || seq == total {
+                otaMessage = "已发送 \(seq)/\(total) 包，每包都等盒子确认后才发下一包，整包约 1–3 分钟。别锁屏。"
+            }
         }
+        ble.log("数据包已发完")
+
+        // ③ 等校验：0/1 表示成功，2 失败，3 超时（与原版及镜像站判定一致）
+        setOtaState(.verifying, "等待盒子校验…")
+        do {
+            let tail = try await ble.request(frame: XTOTA.resultFrame(),
+                                             expect: [(0x72, 0x04)], timeoutMs: 12000)
+            let status = tail.first ?? 0x01
+            if status == 0x02 || status == 0x03 {
+                let label = XTOTA.resultMeaning(status)
+                setOtaState(.recovering, "\(label)：盒子报告 status=\(String(format: "%02X", status))")
+                ble.log("❌ 更新失败：盒子回报 \(label)")
+                return
+            }
+        } catch {
+            // 仅末包明确回 0，且校验遇到超时/断连/未就绪，才采用镜像站的重启兜底。
+            let rebootError: Bool
+            if let bleError = error as? XTBLEError {
+                switch bleError {
+                case .timeout, .disconnected, .notReady: rebootError = true
+                default: rebootError = false
+                }
+            } else {
+                rebootError = false
+            }
+            guard lastPacketStatus == 0x00, rebootError else {
+                setOtaState(.recovering, "固件校验未确认：\(error.localizedDescription)")
+                ble.log("❌ 更新失败：\(otaMessage)")
+                return
+            }
+            ble.log("末包已明确确认，校验连接结束，按盒子正在重启处理：\(error.localizedDescription)")
+        }
+        setOtaState(.rebooting, "数据包已发完，等待重启")
+        ble.log("✅ 固件更新完成，盒子将自动重启")
+        scheduleRebootWatchdog()
     }
 
     private func scheduleRebootWatchdog() {
