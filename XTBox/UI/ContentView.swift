@@ -2,13 +2,16 @@
 //  ContentView.swift
 //  小特盒子2.0
 //
-//  UI：连接 / 功能开关 / 设备调试日志 / 0x370 EPAS 侦察 / 选择固件 / 刷写
+//  UI：连接 / 功能开关 / 诊断与通信 / 选择固件 / 刷写
 //  配色与文案对齐官方静态站的 style.css 与 index.html
 //
 
 import SwiftUI
 import Foundation
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - 主题
 
@@ -51,6 +54,9 @@ private enum AppLayout {
     static let pageInset: CGFloat = 16
     static let cardInset: CGFloat = 16
     static let minimumHitSize: CGFloat = 44
+    static let diagnosticGap: CGFloat = 6
+    static let diagnosticFieldCount: CGFloat = 11
+    static let logDisclosureMinHeight: CGFloat = 56
     static let firmwareListHeight: CGFloat = 288
 }
 
@@ -101,18 +107,20 @@ struct Card<Content: View>: View {
     let badge: String?
     /// true 时这张卡吃满页面剩下的高度（内部自己开小窗口滚）
     var fillsHeight: Bool = false
+    private let spacing: CGFloat
     private let content: () -> Content
 
-    init(title: String, badge: String? = nil,
-         fillsHeight: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+    init(title: String, badge: String? = nil, fillsHeight: Bool = false,
+         spacing: CGFloat = 10, @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.badge = badge
         self.fillsHeight = fillsHeight
+        self.spacing = spacing
         self.content = content
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: spacing) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .appFont(16, weight: .semibold)
@@ -140,67 +148,6 @@ struct Card<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: fillsHeight ? CGFloat.infinity : nil, alignment: .top)
         .padding(AppLayout.cardInset)
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-/// 可折叠抽屉卡片：标题行整行可点，默认收起，展开后才渲染内容
-struct DrawerCard<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let title: String
-    let badge: String?
-    @Binding var isOpen: Bool
-    private let content: () -> Content
-
-    init(title: String, badge: String? = nil,
-         isOpen: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.badge = badge
-        self._isOpen = isOpen
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: isOpen ? 10 : 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { isOpen.toggle() }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title)
-                        .appFont(15, weight: .semibold)
-                        .foregroundStyle(Theme.text)
-                    Spacer(minLength: 4)
-                    if let badge {
-                        Text(badge)
-                            .appFont(12, weight: .medium)
-                            .foregroundStyle(Theme.dim)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().stroke(Theme.line, lineWidth: 1))
-                    }
-                    Image(systemName: "chevron.down")
-                        .appFont(12, weight: .semibold)
-                        .foregroundStyle(Theme.dim)
-                        .rotationEffect(.degrees(isOpen ? 0 : -90))
-                }
-                .frame(minHeight: AppLayout.minimumHitSize)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? "已展开" : "已收起")
-            .accessibilityHint("点按展开或收起设备诊断")
-
-            if isOpen {
-                content()
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(.horizontal, AppLayout.cardInset)
-        .padding(.vertical, 8)
-        .background(Theme.card)
         .overlay(
             RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1)
         )
@@ -333,20 +280,22 @@ struct SecondaryButtonStyle: ButtonStyle {
 }
 
 struct NavigationContainer<Content: View>: View {
+    private let bottomInset: CGFloat
     private let content: () -> Content
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    init(bottomInset: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+        self.bottomInset = bottomInset
         self.content = content
     }
 
     var body: some View {
-        // 整页固定：不滚动，板块要么自己定高，要么用 fillsHeight 撑满后内部开小窗口滚
+        // 容器本身不滚动，由各页面处理内容溢出和底部间距。
         VStack(alignment: .leading, spacing: 12) {
             content()
         }
         .padding(.horizontal, AppLayout.pageInset)
         .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.bottom, bottomInset)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
@@ -380,7 +329,7 @@ struct ContentView: View {
             case .link:     return "连接"
             case .switches: return "开关"
             case .firmware: return "固件"
-            case .log:      return "日志"
+            case .log:      return "诊断"
             }
         }
 
@@ -389,7 +338,7 @@ struct ContentView: View {
             case .link:     return "dot.radiowaves.left.and.right"
             case .switches: return "switch.2"
             case .firmware: return "arrow.down.circle"
-            case .log:      return "text.alignleft"
+            case .log:      return "waveform.path.ecg"
             }
         }
     }
@@ -404,7 +353,7 @@ struct ContentView: View {
     @State private var showImportError = false
     @State private var importErrorMessage = ""
     @State private var shareURL: URL?
-    private enum FirmwarePopup: Hashable {
+    private enum FirmwarePopup: Hashable, CaseIterable {
         case selection, preflight, options
 
         var title: String {
@@ -433,12 +382,15 @@ struct ContentView: View {
     @State private var fwPopup: FirmwarePopup?
     @State private var flashAgree = false
     @State private var localFirmware: [URL] = []
-    @State private var diagnosticsOpen = false
+    @State private var diagnosticContentHeight: CGFloat = 0
+    @State private var logPanelOpen = false
     @State private var followLog = true
+    @State private var hasCopiedLog = false
     @Environment(\.dynamicTypeSize) private var logDynamicTypeSize
     @State private var logMode: LogDisplayMode = .summary
     @State private var showLogExportError = false
     @State private var logExportErrorMessage = ""
+    @State private var showV3FirmwareConfirmation = false
 
     private enum LogDisplayMode: String, CaseIterable, Identifiable {
         case summary = "简洁", detailed = "详细"
@@ -461,16 +413,17 @@ struct ContentView: View {
 
     /// 开关标识与顺序对齐镜像站 app.js 的 SW_DEFS，支持说明以当前设备为准。
     private static let switchDefs: [SwitchItem] = [
-        SwitchItem(id: "AP_293",    label: "0x293 全程 AP", desc: "自动变道 / AP 注入"),
-        SwitchItem(id: "TLSSC_3FD", label: "0x3FD 红绿灯启停", desc: "交通灯识别启停"),
+        SwitchItem(id: "AP_293",    label: "AP自动变道",
+                   desc: "启用 AP 自动变道；与 EAP 界面层级注入互斥，开启时关闭 EAP，后打开的生效。"),
+        SwitchItem(id: "TLSSC_3FD", label: "红绿灯自动启停", desc: "识别红绿灯并自动启停（以当前固件与车辆条件为准）。"),
         SwitchItem(id: "GOG",       label: "🚦 绿灯续行",
-                   desc: "红灯停稳后绿灯亮自动起步（须固件支持；还须开下面的闸门使能）",
-                   inverted: true, needs: "GOG_GATE", specialFw: true),
-        SwitchItem(id: "GOG_GATE",  label: "↳ 绿灯续行使能",
-                   desc: "固件闸门位，绿灯催起步的前置条件；不开则绿灯永不催"),
-        SwitchItem(id: "DND",       label: "0x3C2 免打扰", desc: "方向盘滚轮抑制"),
+                   desc: "开启时同步开启高速自动暂停。",
+                   inverted: true, needs: "GOG_GATE"),
+        SwitchItem(id: "GOG_GATE",  label: "高速自动暂停",
+                   desc: "控制高速自动暂停。"),
+        SwitchItem(id: "DND",       label: "辅助AP提醒", desc: "控制辅助 AP 提醒。"),
         SwitchItem(id: "EAP",       label: "EAP 界面层级注入",
-                   desc: "需固件支持：启用界面层级注入与自动泊车；0x3FD mux1 层级改 7+b47，同时启用 0x331 收→改→重发（TLSSC 免重启）。",
+                   desc: "需固件支持：启用界面层级注入与自动泊车；与 AP自动变道互斥，开启时关闭 AP，后打开的生效。0x3FD mux1 层级改 7+b47，同时启用 0x331 收→改→重发（TLSSC 免重启）。",
                    specialFw: true),
         SwitchItem(id: "SUMMON",    label: "召唤解锁",
                    desc: "需固件支持，并同时启用 EAP；通过 0x3FD mux1 清 b19。",
@@ -483,18 +436,22 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            NavigationContainer {
+            NavigationContainer(bottomInset: tab == .log ? 4 : 12) {
                 switch tab {
                 case .link:     linkSection
                 case .switches: switchesSection
                 case .firmware: firmwareSection
-                case .log:      logSection
+                case .log:      diagnosticsSection
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { dock }
         .background(Theme.bg.ignoresSafeArea())
-        .onChange(of: tab) { _ in fwPopup = nil }
+        .onChange(of: tab) { _ in
+            fwPopup = nil
+            logPanelOpen = false
+            hasCopiedLog = false
+        }
         .onAppear {
             engine.ble = ble
             engine.loadBundledFirmware()
@@ -506,7 +463,7 @@ struct ContentView: View {
         }
         .onChange(of: engine.selectedFirmware) { fw in
             flashAgree = false
-            fwPopup = nil
+            closeFwPopup()
             if let fw { cachePreflight(fw) }
         }
         // 用「导入模式」的选择器：选中即复制进沙盒，不依赖就地打开
@@ -537,6 +494,21 @@ struct ContentView: View {
             Button("知道了", role: .cancel) {}
         } message: {
             Text(logExportErrorMessage)
+        }
+        .confirmationDialog("确认当前盒子的专属固件", isPresented: $showV3FirmwareConfirmation,
+                            titleVisibility: .visible) {
+            Button("已安装专属固件") {
+                guard !deviceOperationBusy, !otaBusy else { return }
+                _ = engine.confirmCurrentV3Firmware()
+            }
+            .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+            .accessibilityIdentifier("switch-v3-confirm")
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请仅在确定当前盒子实际已安装支持 EAP 注入和召唤解锁的专属固件时确认。这是你的确认，不依据待刷文件选择，也不是自动检测；只确认固件类型，不刷固件、不直接写开关。仅本次连接有效，断线后需重新确认。")
+        }
+        .onChange(of: ble.state) { state in
+            if state != .ready { showV3FirmwareConfirmation = false }
         }
     }
 
@@ -583,7 +555,7 @@ struct ContentView: View {
 
     private var deviceOperationBusy: Bool {
         engine.isReading || engine.pendingSwitch != nil || engine.allOffBusy
-            || engine.isRecoveringWriteChannel
+            || engine.isFinishingFlash
     }
 
     private var connectionBusy: Bool {
@@ -753,6 +725,11 @@ struct ContentView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 10)
 
+                        if ble.state == .ready {
+                            v3FirmwareControls
+                                .padding(.bottom, 10)
+                        }
+
                         ForEach(visibleSwitches) { sw in
                             switchRow(sw)
                             if sw.id != visibleSwitches.last?.id {
@@ -772,7 +749,7 @@ struct ContentView: View {
                             .foregroundStyle(Theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 8)
-                        Text("「全部关闭」只清已识别的功能位；模式位（0x10 / 0x08）和未识别项保持原值。")
+                        Text("「全部关闭」保留绿灯续行（0x08）和高速自动暂停（0x10）的当前状态，其余开关全部关闭，包括 EAP 界面层级注入和召唤解锁。")
                             .appFont(12)
                             .foregroundStyle(Theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
@@ -798,7 +775,7 @@ struct ContentView: View {
                 Button {
                     Task { await engine.allOff() }
                 } label: {
-                    Text(engine.allOffBusy ? "正在关闭…" : "全部关闭（保留模式位）")
+                    Text(engine.allOffBusy ? "正在关闭…" : "全部关闭（仅保留 0x08 / 0x10）")
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
@@ -808,13 +785,50 @@ struct ContentView: View {
         }
     }
 
+    private var v3FirmwareControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if engine.v3FirmwareConfirmed {
+                Text("专属固件：本次连接由你确认")
+                    .appFont(12, weight: .medium)
+                    .foregroundStyle(Theme.textBody)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if engine.v3FirmwareConfirmed {
+                    Button("清除确认") {
+                        _ = engine.clearCurrentV3FirmwareConfirmation()
+                    }
+                    .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+                    .accessibilityIdentifier("switch-v3-reset")
+                } else {
+                    Button("专属固件入口") {
+                        showV3FirmwareConfirmation = true
+                    }
+                    .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+                    .accessibilityIdentifier("switch-v3-entry")
+                }
+                Button(engine.isReading ? "正在刷新…" : "刷新开关状态") {
+                    Task { await engine.readState() }
+                }
+                .disabled(ble.state != .ready || deviceOperationBusy || otaBusy)
+                .accessibilityIdentifier("switch-state-refresh")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            Text("由你确认当前实际已安装支持 EAP 注入和召唤解锁的专属固件，非待刷选择或自动检测；不刷固件、不直接写开关。仅本次连接有效，断线后需重新确认。")
+                .appFont(12)
+                .foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func switchRow(_ sw: SwitchItem) -> some View {
         let connected = ble.state == .ready
         let value = engine.recognizedSwitchValue(sw.id)
         let known = value != nil
         let on = value == true
         let unknownText = !connected ? "状态未同步"
-            : (engine.isReading ? "正在读取" : (engine.status == nil ? "状态未同步" : "未识别"))
+            : (engine.isReading ? "正在读取" : (engine.status == nil ? "状态未同步"
+                : ((sw.id == "EAP" || sw.id == "SUMMON") ? "专属固件类型未确认" : "未识别")))
         let unmet = on && (sw.needs.map { engine.recognizedSwitchValue($0) == false } == true)
         let busy = engine.pendingSwitch == sw.id
         return HStack(alignment: .center, spacing: 12) {
@@ -842,7 +856,7 @@ struct ContentView: View {
                     .foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 if unmet {
-                    Text("⚠ 闸门使能未开，此功能不会生效")
+                    Text("高速自动暂停当前关闭")
                         .appFont(12)
                         .foregroundStyle(Theme.warn)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1023,43 +1037,60 @@ struct ContentView: View {
                     }
             }
         }
-        // 放在 Card 的裁剪之外；下边界停在常显提醒上方。
+        // 抽屉覆盖正文但不参与排版；滑动和淡入淡出都发生在各自裁剪区域里。
         .overlayPreferenceValue(FirmwareAnchorPreferenceKey.self) { anchors in
             GeometryReader { geometry in
-                if let popup = activePopup,
-                   let trigger = anchors[.trigger(popup)],
-                   let viewport = anchors[.viewport],
-                   let reminder = anchors[.reminder] {
-                    let triggerBounds = geometry[trigger]
-                    let viewportBounds = geometry[viewport]
-                    let top = triggerBounds.maxY + 6
-                    let availableHeight = max(0, geometry[reminder].minY - 10 - top)
-                    // 入口与操作区均保持原位，浮层只使用提醒上方的可用空间。
-                    if (popup == .selection || triggerBounds.minY >= viewportBounds.minY - 1),
-                       availableHeight >= 76 {
-                        fwPopupPanel(popup) {
-                            switch popup {
-                            case .selection: fwSelectionContent
-                            case .preflight: fwPreflightDetails
-                            case .options: fwOptionsDetails
+                ZStack(alignment: .topLeading) {
+                    ForEach(FirmwarePopup.allCases, id: \.self) { popup in
+                        if let trigger = anchors[.trigger(popup)],
+                           let viewport = anchors[.viewport],
+                           let reminder = anchors[.reminder] {
+                            let triggerBounds = geometry[trigger]
+                            let top = triggerBounds.maxY + 6
+                            let availableHeight = max(0, geometry[reminder].minY - 10 - top)
+                            let width = max(0, geometry.size.width - AppLayout.cardInset * 2)
+                            if width > 0 && availableHeight >= 76 &&
+                                (popup == .selection || triggerBounds.minY >= geometry[viewport].minY - 1) {
+                                // 固件与预检按内容高度收缩；刷写参数保留原来的高度上限。
+                                let height = popup == .options
+                                    ? min(AppLayout.firmwareListHeight, availableHeight) : availableHeight
+                                fwPopupStage(popup, isOpen: activePopup == popup, width: width, height: height)
+                                    .offset(x: AppLayout.cardInset, y: top)
+                                    .zIndex(activePopup == popup ? 1 : 0)
                             }
                         }
-                        .id(popup)
-                        .frame(width: max(0, geometry.size.width - AppLayout.cardInset * 2))
-                        // 固件与预检按实测内容收缩，长内容最多展开到常显提醒上方。
-                        // 参数面板沿用原来的紧凑上限。
-                        .frame(maxHeight: popup == .options
-                               ? min(AppLayout.firmwareListHeight, availableHeight)
-                               : availableHeight,
-                               alignment: .top)
-                        .offset(x: AppLayout.cardInset, y: top)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
     }
 
-    /// 预检到解除写通道锁定固定排布；抽屉覆盖正文，不添加滚动余量或移动入口。
+    private func fwPopupStage(_ popup: FirmwarePopup, isOpen: Bool,
+                              width: CGFloat, height: CGFloat) -> some View {
+        // 容器持续保留，关闭时只移除面板；进出过渡不会穿过入口或常显提醒。
+        ZStack(alignment: .top) {
+            if isOpen {
+                fwPopupPanel(popup) {
+                    switch popup {
+                    case .selection: fwSelectionContent
+                    case .preflight: fwPreflightDetails
+                    case .options: fwOptionsDetails
+                    }
+                }
+                .frame(maxHeight: height, alignment: .top)
+                .transition(drawerTransition(from: .top))
+                .zIndex(1)
+            }
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .clipped()
+        .contentShape(Rectangle())
+        .allowsHitTesting(isOpen)
+        .accessibilityHidden(!isOpen)
+    }
+
+    /// 预检到开始刷写固定排布；抽屉覆盖正文，不添加滚动余量或移动入口。
     private func fwFixedArea(activePopup: FirmwarePopup?) -> some View {
         fwLowerBlock(activePopup: activePopup)
             // 吸收页面剩余高度，操作区保持顶对齐，常显提醒落在卡片底部。
@@ -1082,16 +1113,25 @@ struct ContentView: View {
         }
     }
 
+    private var drawerAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.20)
+    }
+
+    private func drawerTransition(from edge: Edge) -> AnyTransition {
+        reduceMotion ? .identity : .move(edge: edge).combined(with: .opacity)
+    }
+
     private func toggleFwPopup(_ popup: FirmwarePopup) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-            fwPopup = fwPopup == popup ? nil : popup
+        if fwPopup == popup {
+            closeFwPopup()
+        } else {
+            withAnimation(drawerAnimation) { fwPopup = popup }
         }
     }
 
     private func closeFwPopup() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-            fwPopup = nil
-        }
+        guard fwPopup != nil else { return }
+        withAnimation(drawerAnimation) { fwPopup = nil }
     }
 
     /// 一行显示当前固件与预检结论，点按打开选择固件弹窗。
@@ -1305,8 +1345,6 @@ struct ContentView: View {
         let pfOk = sel.map { preflight($0).ok } ?? false
         let flashDisabled = ble.state != .ready || sel == nil || !pfOk || !flashAgree
                             || otaBusy || deviceOperationBusy
-        let unlockDisabled = !engine.canRecoverWriteChannel
-        let unlockLabel = engine.isRecoveringWriteChannel ? "正在恢复写通道…" : "解除写通道锁定"
         let checkLabel = { [self] in
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: flashAgree ? "checkmark.square.fill" : "square")
@@ -1325,7 +1363,7 @@ struct ContentView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(engine.otaMessage.isEmpty ? "⚠️ 请注意固件是否正确，选错可能导致盒子变砖" : engine.otaMessage)
                 .appFont(12)
-                .foregroundStyle(engine.otaMessage.isEmpty || engine.otaState == .recovering
+                .foregroundStyle(engine.otaMessage.isEmpty || engine.otaFailed
                                  ? Theme.warn : Theme.textBody)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -1364,16 +1402,6 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            fwOperation(activePopup == nil) {
-                Button(unlockLabel) { Task { await engine.unlockWriteChannel() } }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(unlockDisabled)
-                    .accessibilityIdentifier("firmware.operation.recover")
-                    .accessibilityHint("异常结束且连接盒子后，重新读取设备状态以恢复写通道")
-            } appearance: {
-                SecondaryButtonStyle.appearance(Text(unlockLabel), isEnabled: !unlockDisabled)
-            }
-
             Text("刷写过程中不要锁屏、不要切后台、不要离开 App。刷完盒子会重启并暂时掉线，属正常现象。")
                 .appFont(12)
                 .foregroundStyle(Theme.dim)
@@ -1384,7 +1412,7 @@ struct ContentView: View {
     /// 「开始刷写」为什么是灰的，直接写出来，不用猜
     private var fwBlockReason: String? {
         if otaBusy { return "正在刷写，等它跑完。" }
-        if engine.isRecoveringWriteChannel { return "正在恢复写通道，读取完成后再开始刷写。" }
+        if engine.isFinishingFlash { return "正在刷新设备状态…" }
         if ble.state != .ready { return "先连上盒子，「开始刷写」才会亮。" }
         if deviceOperationBusy { return "正在读取或写入开关，完成后再开始刷写。" }
         guard let fw = engine.selectedFirmware else { return "还没选固件 —— 点上面那行挑一个。" }
@@ -1468,7 +1496,6 @@ struct ContentView: View {
         .accessibilityIdentifier("firmware.popup.\(popup)")
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { closeFwPopup() }
-        .transition(.opacity)
     }
 
     private var fwSelectionContent: some View {
@@ -1569,7 +1596,7 @@ struct ContentView: View {
         let n = engine.bundledFirmware.count
         let v = engine.bundledVerified
         let check = v == n ? "全部预检通过（长度 / CRC32 / md5t）"
-                           : "预检通过 \(v)/\(n)，对不上的那项在「日志」页打了 ⚠️"
+                           : "预检通过 \(v)/\(n)，不一致项见「诊断」→「运行日志」"
         return "共 \(fwTotalBytes) 字节 · \(n) 个\(check)· 点一行就选中并收起抽屉，不用连盒子，离线也能预检。"
     }
 
@@ -1649,86 +1676,273 @@ struct ContentView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: 日志
+    // MARK: 诊断与运行日志
 
-    private var logSection: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 12) {
-                DrawerCard(title: "设备诊断", badge: diagnosticsOpen ? "收起" : "点开查看",
-                           isOpen: $diagnosticsOpen) {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("设备调试日志")
-                                .appFont(13, weight: .semibold)
-                                .foregroundStyle(Theme.accent2)
-                            row("固件读到的 flags", ble.state == .ready ? String(format: "0x%02X", engine.flags) : "—")
-                            row("0x3FD 钩子命中次数", engine.status.map { "\($0.inj3fd)" } ?? "—")
-                            row("最后命中层级 b40-42", engine.status.map { "\($0.cnt331)" } ?? "—")
-                            row("危险帧累计拦截", "\(engine.dangerBlocked)")
-                            Divider().overlay(Theme.line)
-                            Text("0x370 EPAS 侦察")
-                                .appFont(13, weight: .semibold)
-                                .foregroundStyle(Theme.accent2)
-                            row("改造固件（隐道）", engine.support == .covert || engine.support == .v5 ? "可用" : "—")
-                            row("144/0 隐道分页", engine.channel == .covert ? "当前通道" : "待尝试")
-                            row("v5 探针/分页", engine.channel == .v5 ? "当前通道" : "待尝试")
-                        }
-                        .padding(.bottom, 4)
+    private var diagnosticsSection: some View {
+        VStack(spacing: 6) {
+            GeometryReader { viewport in
+                // 浮层只遮盖诊断区下部，不挪动诊断、日志入口或底栏。
+                ZStack(alignment: .bottom) {
+                    diagnosticsContent(availableHeight: viewport.size.height)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(!logPanelOpen)
+                        .accessibilityHidden(logPanelOpen)
+
+                    if logPanelOpen {
+                        logPanel
+                            .frame(height: logPanelHeight(in: viewport.size.height))
+                            .shadow(color: .black.opacity(0.35), radius: 10, x: 0, y: -4)
+                            .transition(drawerTransition(from: .bottom))
+                            .zIndex(1)
                     }
-                    .frame(height: min(240, geometry.size.height * 0.35))
                 }
-
-                Card(title: "日志", badge: logCountText, fillsHeight: true) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("日志显示方式", selection: $logMode) {
-                            ForEach(LogDisplayMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(minHeight: AppLayout.minimumHitSize)
-                        .accessibilityIdentifier("log.mode")
-                        .accessibilityHint("简洁显示关键事件，详细显示最近的原始数据")
-
-                        Text(logMode == .summary
-                             ? "后台数据已收起 \(ble.logStore.hiddenRoutineCount) 条 · 详细模式可查看"
-                             : "原始收发数据 · 仅显示最近 200 条")
-                            .appFont(12)
-                            .foregroundStyle(Theme.dim)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        logTimeline
-                            .frame(minHeight: 0, maxHeight: .infinity)
-
-                        HStack(spacing: 8) {
-                            Button("导出诊断日志") { exportLog() }
-                                .buttonStyle(SecondaryButtonStyle())
-                                .accessibilityIdentifier("log.export")
-                            Button { followLog.toggle() } label: {
-                                Image(systemName: followLog ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                                    .appFont(20)
-                                    .foregroundStyle(followLog ? Theme.accent2 : Theme.dim)
-                                    .frame(width: 48, height: 48)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("log.follow")
-                            .accessibilityLabel("跟随最新日志")
-                            .accessibilityValue(followLog ? "开启" : "已暂停")
-                            .accessibilityHint("拖动日志会暂停跟随；点按可切换")
-                        }
-                    }
-                    .frame(maxHeight: .infinity, alignment: .top)
+                .background(alignment: .top) {
+                    // 用同宽、自然高度的诊断卡测量；额外分给字段的行高不参与测量。
+                    diagnosticsCard()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                        .onContentHeightChange { diagnosticContentHeight = $0 }
                 }
+                .clipped()
             }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+
+            logDisclosure
+                .layoutPriority(1)
         }
     }
 
-    private var logCountText: String {
-        logMode == .summary
-            ? "关键事件 \(ble.logStore.entries.count) 条"
-            : "最近 \(min(200, ble.logStore.diagnosticLines.count)) 条"
+    @ViewBuilder
+    private func diagnosticsContent(availableHeight: CGFloat) -> some View {
+        if diagnosticContentHeight > 0 && diagnosticContentHeight <= availableHeight {
+            // 收紧组距，剩余高度分给 11 条字段，不拉宽分组或在卡片底下占位。
+            let extraRowHeight = (availableHeight - diagnosticContentHeight) / AppLayout.diagnosticFieldCount
+            diagnosticsCard(extraRowHeight: extraRowHeight)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            // 小屏或大字溢出时，滚动整个诊断区，不在卡内套小滚动窗口。
+            ScrollView(.vertical, showsIndicators: true) {
+                diagnosticsCard()
+            }
+            .accessibilityIdentifier("diagnostics.list")
+        }
+    }
+
+    private func diagnosticsCard(extraRowHeight: CGFloat = 0) -> some View {
+        Card(title: "诊断与通信", spacing: AppLayout.diagnosticGap) {
+            Text("只显示已经读到的数据；“未读取”不代表设备异常。")
+                .appFont(12)
+                .foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: AppLayout.diagnosticGap) {
+                VStack(alignment: .leading, spacing: AppLayout.diagnosticGap) {
+                    diagnosticGroupTitle("盒子回报")
+                    diagnosticRow("连接状态", ble.state.text, extraRowHeight: extraRowHeight)
+                    diagnosticRow("状态同步", engine.status == nil ? "未同步" : "已同步", extraRowHeight: extraRowHeight)
+                    diagnosticRow("读取通道", diagnosticChannelText, extraRowHeight: extraRowHeight)
+                    diagnosticRow("固件 flags", engine.status == nil ? "未读取" : String(format: "0x%02X", engine.flags), extraRowHeight: extraRowHeight)
+                    diagnosticRow("3FD 设位计数", engine.status.map { "\($0.inj3fdSet)" } ?? "未读取", extraRowHeight: extraRowHeight)
+                    diagnosticRow("3FD 清位计数", engine.status.map { "\($0.inj3fdClear)" } ?? "未读取", extraRowHeight: extraRowHeight)
+                    diagnosticNote("计数来自盒子状态页；它们用于观察回读结果，不代表车辆功能已经通过实车验证。")
+                }
+
+                Divider().overlay(Theme.line)
+                VStack(alignment: .leading, spacing: AppLayout.diagnosticGap) {
+                    diagnosticGroupTitle("App 本地记录")
+                    diagnosticRow("保存指令被 App 拦截", "\(engine.dangerBlocked) 次", extraRowHeight: extraRowHeight)
+                    diagnosticNote("这是本机 App 的门禁计数，不是盒子上报的诊断数据。")
+                }
+
+                Divider().overlay(Theme.line)
+                VStack(alignment: .leading, spacing: AppLayout.diagnosticGap) {
+                    diagnosticGroupTitle("扩展诊断")
+                    diagnosticRow("D1 固件调试帧", "未读取", extraRowHeight: extraRowHeight)
+                    diagnosticRow("0x370 EPAS 数据", "未读取", extraRowHeight: extraRowHeight)
+                    diagnosticNote("当前版本没有接入刷写台镜像站的 D1 主动上报或第 5 页 EPAS 侦察读取；这里不会用 0 代替未知。")
+                }
+
+                Divider().overlay(Theme.line)
+                VStack(alignment: .leading, spacing: AppLayout.diagnosticGap) {
+                    diagnosticGroupTitle("通信通道")
+                    diagnosticRow("144/0 隐道分页", engine.channel == .covert ? "当前通道" : "未使用", extraRowHeight: extraRowHeight)
+                    diagnosticRow("v5 / 0x82 分页", engine.channel == .v5 ? "当前通道" : "未使用", extraRowHeight: extraRowHeight, isLast: true)
+                }
+            }
+        }
+    }
+
+    private var logDisclosure: some View {
+        Button {
+            if logPanelOpen { hasCopiedLog = false } else { followLog = true }
+            withAnimation(drawerAnimation) { logPanelOpen.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("运行日志")
+                        .appFont(15, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(logSummaryCountText)
+                        .appFont(12)
+                        .foregroundStyle(Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 2)
+                Label(logPanelOpen ? "收起" : "展开",
+                      systemImage: logPanelOpen ? "chevron.down" : "chevron.up")
+                    .appFont(13, weight: .semibold)
+                    .foregroundStyle(Theme.accent2)
+                    .fixedSize()
+            }
+            .padding(.horizontal, AppLayout.cardInset)
+            .padding(.vertical, 7)
+            .frame(minHeight: AppLayout.logDisclosureMinHeight)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.card2))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.lineSoft, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("log.disclosure")
+        .accessibilityLabel("运行日志")
+        .accessibilityValue(logSummaryCountText + (logPanelOpen ? "，已展开" : "，已收起"))
+        .accessibilityHint(logPanelOpen ? "收起运行日志" : "向上展开运行日志")
+        .accessibilitySortPriority(logPanelOpen ? 1 : 0)
+    }
+
+    private func logPanelHeight(in availableHeight: CGFloat) -> CGFloat {
+        let largeText = logDynamicTypeSize.isAccessibilitySize
+        let fraction: CGFloat = largeText ? 0.88 : 0.72
+        let preferredMinimum: CGFloat = largeText ? 440 : 360
+        return min(max(0, availableHeight - 8), max(preferredMinimum, availableHeight * fraction))
+    }
+
+    private var logPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("日志显示方式", selection: $logMode) {
+                ForEach(LogDisplayMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: AppLayout.minimumHitSize)
+            .accessibilityIdentifier("log.mode")
+            .accessibilityHint("简洁显示关键事件，详细显示最近的原始数据；切换模式恢复跟随最新日志")
+            .onChange(of: logMode) { _ in followLog = true }
+            .layoutPriority(1)
+
+            if !logDynamicTypeSize.isAccessibilitySize { logModeNotice }
+
+            logTimeline
+                .frame(minHeight: 0, maxHeight: .infinity)
+
+            logActions
+                .layoutPriority(1)
+        }
+        .padding(AppLayout.cardInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.lineSoft, lineWidth: 1)
+            .allowsHitTesting(false))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("运行日志面板")
+        .accessibilityIdentifier("log.panel")
+    }
+
+    private var logModeNotice: some View {
+        Text(logMode == .summary
+             ? "后台数据已收起 \(ble.logStore.hiddenRoutineCount) 条 · 详细模式可查看"
+             : "原始收发数据 · 仅显示最近 200 条")
+            .appFont(12)
+            .foregroundStyle(Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var logActions: some View {
+        if logDynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 8) {
+                logExportButton
+                logCopyButton
+            }
+        } else {
+            HStack(spacing: 8) {
+                logExportButton
+                logCopyButton
+            }
+        }
+    }
+
+    private var logExportButton: some View {
+        Button("导出诊断日志") { exportLog() }
+            .buttonStyle(SecondaryButtonStyle())
+            .accessibilityIdentifier("log.export")
+    }
+
+    private var logCopyButton: some View {
+        Button { copyLog() } label: {
+            Label(hasCopiedLog ? "已复制" : "复制日志", systemImage: "doc.on.doc")
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .accessibilityIdentifier("log.copy")
+        .accessibilityLabel("复制日志")
+        .accessibilityValue(hasCopiedLog ? "已复制" : "尚未复制")
+        .accessibilityHint("复制完整中文摘要和原始诊断记录到剪贴板")
+    }
+
+    private var diagnosticChannelText: String {
+        guard ble.state == .ready else { return "未连接" }
+        switch engine.channel {
+        case .v5: return "v5 / 0x82"
+        case .covert: return "144/0"
+        case .none: return engine.isReading ? engine.readStage : "未确认"
+        }
+    }
+
+    private func diagnosticGroupTitle(_ title: String) -> some View {
+        Text(title)
+            .appFont(13, weight: .semibold)
+            .foregroundStyle(Theme.accent2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func diagnosticRow(_ label: String, _ value: String,
+                               extraRowHeight: CGFloat, isLast: Bool = false) -> some View {
+        Group {
+            if logDynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label)
+                        .appFont(12)
+                        .foregroundStyle(Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(value)
+                        .appFont(13, design: .monospaced)
+                        .foregroundStyle(Theme.textBody)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                row(label, value)
+            }
+        }
+        // 末行的额外行高放在文字上方；卡底仍只留既有内边距。
+        .padding(.top, isLast ? extraRowHeight : extraRowHeight / 2)
+        .padding(.bottom, isLast ? 0 : extraRowHeight / 2)
+    }
+
+    private func diagnosticNote(_ text: String) -> some View {
+        Text(text)
+            .appFont(12)
+            .foregroundStyle(Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
+
+    private var logSummaryCountText: String {
+        "关键事件 \(ble.logStore.entries.count) 条"
     }
 
     private var diagnosticScrollRevision: DiagnosticScrollRevision {
@@ -1744,6 +1958,7 @@ struct ContentView: View {
         return ScrollViewReader { reader in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if logDynamicTypeSize.isAccessibilitySize { logModeNotice }
                     logBufferNote
                     if logMode == .summary {
                         if ble.logStore.entries.isEmpty {
@@ -1805,10 +2020,10 @@ struct ContentView: View {
     }
 
     private func scrollLogToTail(_ reader: ScrollViewProxy) {
-        guard followLog else { return }
-        // 模式切换后等新内容完成布局，再寻找同一个尾部锚点。
+        guard logPanelOpen && followLog else { return }
+        // 打开面板或切换模式后等新内容完成布局，再寻找尾部锚点。
         DispatchQueue.main.async {
-            if followLog { reader.scrollTo("log-tail", anchor: .bottom) }
+            if logPanelOpen && followLog { reader.scrollTo("log-tail", anchor: .bottom) }
         }
     }
 
@@ -1967,9 +2182,17 @@ struct ContentView: View {
         }
         let fw = XTBoxEngine.firmware(fromFile: url, data: data)
         engine.selectedFirmware = fw
-        fwPopup = nil
+        closeFwPopup()
         ble.log("已选择本地固件：\(url.lastPathComponent) · \(fw.size) 字节")
         ble.log("  CRC \(fw.crcHex) · md5t \(fw.md5t)")
+    }
+
+    private func copyLog() {
+        #if canImport(UIKit)
+        // 与导出共用完整缓冲区及截断说明；只写剪贴板，不读取已有内容。
+        UIPasteboard.general.string = ble.logStore.exportText
+        hasCopiedLog = true
+        #endif
     }
 
     private func exportLog() {

@@ -63,9 +63,7 @@ final class FirmwarePopupUITests: XCTestCase {
         assertNoStandaloneNotes()
 
         try verifyFixedFirmwareArea()
-        let recovery = app.buttons["firmware.operation.recover"]
-        try require("Recovery button remains visible while offline") { recovery.exists }
-        XCTAssertFalse(recovery.isEnabled, "Offline idle state must not expose a false unlock action")
+        assertNoManualRecovery()
 
         // Verify explicit dismissal as well as selecting a bundled firmware row.
         try open("selection")
@@ -157,14 +155,15 @@ final class FirmwarePopupUITests: XCTestCase {
         // A final real tap proves the lower entry did not strand the earlier controls.
         try open("preflight", suffix: "after-options")
         try close("preflight")
-        try require("Closing drawers restores all six real operation buttons") {
+        try require("Closing drawers restores all five real operation buttons") {
             [self.trigger("preflight"), self.trigger("options"),
              self.app.buttons["选择固件文件（.bin）"],
              self.app.buttons["我知道刷写有风险：中途断电会停在 bootloader，回退需重刷官方原版。"],
-             self.app.buttons["开始刷写"], self.app.buttons["解除写通道锁定"]].allSatisfy {
+             self.app.buttons["开始刷写"]].allSatisfy {
                 $0.exists && $0.frame.height > 0 && (!$0.isEnabled || $0.isHittable)
             }
         }
+        assertNoManualRecovery()
         capture("completed")
         try verifyDisconnectedSwitches()
         try verifyLogPage()
@@ -178,6 +177,25 @@ final class FirmwarePopupUITests: XCTestCase {
         let allOff = app.buttons["switch-all-off"]
         try require("Switch page shows its real bulk control") { allOff.exists }
         XCTAssertFalse(allOff.isEnabled, "Offline bulk action must remain disabled")
+        XCTAssertEqual(allOff.label, "全部关闭（仅保留 0x08 / 0x10）")
+        let ruleDescriptions = [
+            "开启时同步开启高速自动暂停。",
+            "启用 AP 自动变道；与 EAP 界面层级注入互斥，开启时关闭 EAP，后打开的生效。",
+            "需固件支持：启用界面层级注入与自动泊车；与 AP自动变道互斥，开启时关闭 AP，后打开的生效。0x3FD mux1 层级改 7+b47，同时启用 0x331 收→改→重发（TLSSC 免重启）。",
+            "需固件支持，并同时启用 EAP；通过 0x3FD mux1 清 b19。",
+            "「全部关闭」保留绿灯续行（0x08）和高速自动暂停（0x10）的当前状态，其余开关全部关闭，包括 EAP 界面层级注入和召唤解锁。"
+        ]
+        for description in ruleDescriptions {
+            XCTAssertTrue(app.staticTexts[description].exists,
+                          "Switch explanations must describe the current rules: \(description)")
+        }
+        for legacyLabel in ["0x293 全程 AP", "0x3FD 红绿灯启停", "0x3C2 免打扰", "↳ 绿灯续行使能",
+                            "⚠ 闸门使能未开，此功能不会生效"] {
+            XCTAssertFalse(app.staticTexts[legacyLabel].exists, "Retired switch copy must stay absent")
+        }
+        for id in ["switch-v3-entry", "switch-v3-reset", "switch-state-refresh"] {
+            XCTAssertFalse(app.buttons[id].exists, "Offline layout must not expose connected-only V3 controls")
+        }
         // Compare AX geometry in actual screenshot pixels. The UI keeps its explicit 52x44pt
         // frame; the captured @3x failure differed by one pixel plus floating-point noise.
         let raster = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
@@ -192,9 +210,12 @@ final class FirmwarePopupUITests: XCTestCase {
                        "Full-screen screenshot and AX window must share a scale")
         let floatingPointSlackPx: CGFloat = 0.000001
         let keys = ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE","EAP","SUMMON"]
-        for key in keys {
+        let labels = ["AP自动变道", "红绿灯自动启停", "辅助AP提醒", "🚦 绿灯续行",
+                      "高速自动暂停", "EAP 界面层级注入", "召唤解锁"]
+        for (key, label) in zip(keys, labels) {
             let control = app.buttons["feature-switch-\(key)"]
             try require("Offline \(key) remains visible in the accessibility tree") { control.exists }
+            XCTAssertEqual(control.label, label, "Switch accessibility label must use its current name")
             XCTAssertFalse(control.isEnabled, "Offline or unidentified switches must remain disabled")
             XCTAssertEqual(control.value as? String, "未连接，状态未知",
                            "Offline control must retain unknown value rather than a false OFF state")
@@ -209,18 +230,134 @@ final class FirmwarePopupUITests: XCTestCase {
 
     /// Uses real firmware-selection events already produced above; no fake BLE state or injected logs.
     private func verifyLogPage() throws {
-        let logTab = app.buttons["日志"]
-        try require("Log dock button remains reachable") { logTab.exists && logTab.isHittable }
-        logTab.tap()
+        let diagnosticsTab = app.buttons["诊断"]
+        try require("Renamed Diagnostics dock button is reachable") {
+            diagnosticsTab.exists && diagnosticsTab.isHittable
+        }
+        XCTAssertFalse(app.buttons["日志"].exists, "The old dock label is retired")
+        diagnosticsTab.tap()
+
+        let diagnostics = app.scrollViews["diagnostics.list"]
+        let heading = app.staticTexts["诊断与通信"]
+        let lastRow = app.staticTexts["v5 / 0x82 分页"]
+        let disclosure = app.buttons["log.disclosure"]
+        let panel = app.descendants(matching: .any).matching(identifier: "log.panel").firstMatch
         let mode = app.segmentedControls["log.mode"]
         let summary = app.scrollViews["log.summary.list"]
         let detail = app.scrollViews["log.detail.list"]
         let export = app.buttons["log.export"]
-        let follow = app.buttons["log.follow"]
-        try require("Logs default to concise mode with export and follow visible") {
-            mode.exists && mode.buttons["简洁"].isSelected && summary.exists
-                && export.exists && export.isHittable && follow.exists && follow.isHittable
+        let copy = app.buttons["log.copy"]
+        try require("Diagnostics appear immediately; runtime logs are collapsed") {
+            heading.exists && heading.isHittable && disclosure.exists && disclosure.isHittable
+                && (disclosure.value as? String)?.contains("已收起") == true
+                && !panel.exists && !mode.exists && !summary.exists && !export.exists && !copy.exists
         }
+        XCTAssertFalse(app.buttons["diagnostics.drawer"].exists, "Diagnostics is a card, not a disclosure")
+        XCTAssertTrue((disclosure.value as? String)?.contains("关键事件") == true)
+
+        XCTAssertFalse(app.buttons["diagnostics.details.open"].exists, "All four build19 groups stay on the page")
+        if variant == "default" {
+            try require("All diagnosis groups fit without scrolling on the 13 Pro Max at default size") {
+                !diagnostics.exists && lastRow.isHittable
+            }
+        }
+
+        let entryBeforeScroll = disclosure.frame
+        if variant == "default" {
+            let note = app.staticTexts["计数来自盒子状态页；它们用于观察回读结果，不代表车辆功能已经通过实车验证。"]
+            let nextGroup = app.staticTexts["App 本地记录"]
+            try require("Tight diagnostic group boundary is visible") { note.isHittable && nextGroup.isHittable }
+            let groupGap = nextGroup.frame.minY - note.frame.maxY
+            XCTAssertGreaterThanOrEqual(groupGap, 10)
+            XCTAssertLessThanOrEqual(groupGap, 18, "Adjacent groups must not stretch apart to fill the viewport")
+        }
+        let labels = ["盒子回报", "固件 flags", "3FD 设位计数", "3FD 清位计数", "App 本地记录",
+                      "保存指令被 App 拦截", "扩展诊断", "D1 固件调试帧", "0x370 EPAS 数据",
+                      "通信通道", "144/0 隐道分页", "v5 / 0x82 分页"]
+        for label in labels {
+            let field = app.staticTexts[label]
+            if diagnostics.exists { try reveal(field, in: diagnostics) }
+            else { XCTAssertTrue(field.isHittable, "Diagnostic field should fit: \(label)") }
+        }
+        if diagnostics.exists {
+            // A partly visible label isn't enough: align the last row fully inside the viewport.
+            for _ in 0..<3 where lastRow.frame.maxY > diagnostics.frame.maxY + 1 {
+                diagnostics.swipeUp(velocity: .slow)
+            }
+        }
+        let diagnosticGap = entryBeforeScroll.minY - lastRow.frame.maxY
+        let dockGap = diagnosticsTab.frame.minY - entryBeforeScroll.maxY
+        XCTAssertTrue(lastRow.isHittable)
+        XCTAssertGreaterThanOrEqual(diagnosticGap, -1)
+        XCTAssertLessThanOrEqual(diagnosticGap, 28, "No filler below the last diagnostic row")
+        XCTAssertGreaterThanOrEqual(dockGap, -1)
+        XCTAssertLessThanOrEqual(dockGap, 10, "The log entry should sit directly above the dock")
+        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1,
+                       "Reading diagnostics must not move the bottom log trigger")
+        XCTAssertTrue(app.staticTexts.matching(identifier: "未读取").firstMatch.exists,
+                      "Unread extension data must be explicit")
+        XCTAssertFalse(app.staticTexts["最后命中层级 b40-42"].exists,
+                       "The unread extension offset must not be presented as a valid metric")
+        XCTAssertFalse(app.staticTexts["0x370 EPAS 侦察"].exists,
+                       "The UI must not claim that EPAS telemetry is implemented")
+
+        if diagnostics.exists {
+            capture("diagnostics-tail")
+            try reveal(heading, in: diagnostics)
+        } else {
+            // Both directions, along the inner card edge and away from controls.
+            let lastRowBeforeDrag = lastRow.frame
+            let headingBeforeDrag = heading.frame
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let x = app.windows.firstMatch.frame.maxX - 24
+            let start = origin.withOffset(CGVector(dx: x, dy: lastRowBeforeDrag.midY))
+            let end = origin.withOffset(CGVector(dx: x, dy: headingBeforeDrag.midY))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            XCTAssertEqual(lastRow.frame.minY, lastRowBeforeDrag.minY, accuracy: 1)
+            end.press(forDuration: 0.05, thenDragTo: start)
+            XCTAssertEqual(heading.frame.minY, headingBeforeDrag.minY, accuracy: 1)
+            XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
+        }
+        let headingBeforeOpen = heading.frame
+        capture("log-collapsed")
+
+        disclosure.tap()
+        try require("Runtime logs open in concise mode with both actions and the dock reachable") {
+            (disclosure.value as? String)?.contains("已展开") == true
+                && panel.exists && mode.exists && mode.buttons["简洁"].isSelected && summary.isHittable
+                && export.exists && export.isHittable && copy.exists && copy.isHittable
+                && self.app.buttons["固件"].isHittable
+        }
+        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
+        XCTAssertEqual(disclosure.frame.height, entryBeforeScroll.height, accuracy: 1,
+                       "Expanding the logs must not move or resize the taller trigger")
+        if variant == "default" {
+            XCTAssertGreaterThanOrEqual(panel.frame.height, 400, "Use more of the available page to show logs")
+        }
+        XCTAssertLessThan(mode.frame.minY, disclosure.frame.minY, "The log timeline opens above its trigger")
+        XCTAssertLessThanOrEqual(copy.frame.maxY, disclosure.frame.minY + 1,
+                                 "The panel must not overlap its trigger or the dock")
+        XCTAssertEqual(copy.label, "复制日志")
+        XCTAssertFalse(app.buttons["log.follow"].exists, "The old follow control is replaced by copy")
+        let raster = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(window.width, 0)
+        XCTAssertGreaterThan(window.height, 0)
+        let scaleX = CGFloat(raster.width) / window.width
+        let scaleY = CGFloat(raster.height) / window.height
+        XCTAssertTrue(scaleX.isFinite && scaleX >= 1)
+        XCTAssertTrue(scaleY.isFinite && scaleY >= 1)
+        XCTAssertEqual(scaleX, scaleY, accuracy: 0.000001)
+        XCTAssertGreaterThanOrEqual(entryBeforeScroll.height * scaleY, 56 * scaleY - 1 - 0.000001,
+                                    "Collapsed log trigger must be at least 56 pt; allow 1px AX error")
+        XCTAssertGreaterThanOrEqual(disclosure.frame.height * scaleY, 56 * scaleY - 1 - 0.000001)
+        for control in [disclosure, export, copy] {
+            XCTAssertGreaterThanOrEqual(control.frame.height * scaleY, 44 * scaleY - 1 - 0.000001,
+                                        "Log controls preserve 44pt; AX tolerance is at most 1px")
+            XCTAssertGreaterThanOrEqual(control.frame.width * scaleX, 44 * scaleX - 1 - 0.000001)
+        }
+        XCTAssertGreaterThanOrEqual(copy.frame.minX, export.frame.maxX,
+                                    "Copy stays to the right of export")
         let crcDetails = NSPredicate(format: "label CONTAINS %@", " · CRC ")
         XCTAssertEqual(summary.staticTexts.matching(crcDetails).count, 0,
                        "Concise logs must hide firmware checksum metadata")
@@ -235,16 +372,59 @@ final class FirmwarePopupUITests: XCTestCase {
             export.isHittable && self.app.buttons["固件"].isHittable
         }
         capture("log-detailed")
-        follow.tap()
-        try require("Following logs can be paused without losing the selected mode") {
-            (follow.value as? String) == "已暂停" && mode.buttons["详细"].isSelected
+        // Exercise the real copy action. An AX receipt verifies the app handled the tap;
+        // it does not pretend a cross-process UIPasteboard read proved paste success.
+        let actualCRCLines = detail.staticTexts.matching(crcDetails).allElementsBoundByIndex.map { $0.label }
+        copy.tap()
+        try require("Copy reports completion inline without changing detailed mode") {
+            (copy.value as? String) == "已复制" && mode.buttons["详细"].isSelected
+                && detail.exists && copy.isHittable && export.isHittable
         }
+        XCTAssertEqual(detail.staticTexts.matching(crcDetails).allElementsBoundByIndex.map { $0.label },
+                       actualCRCLines, "Copy must preserve the real firmware checksum log fixture")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Copy feedback must not block the log page")
+        XCTAssertFalse(app.sheets.firstMatch.exists, "Copy must not open sharing")
+        capture("log-copied")
+
+        // Drag still pauses internal following; changing mode resumes it (source-checked).
+        detail.swipeDown(velocity: .slow)
         mode.buttons["简洁"].tap()
-        try require("Returning to concise logs preserves the paused reading position") {
-            summary.exists && mode.buttons["简洁"].isSelected && (follow.value as? String) == "已暂停"
+        try require("Returning to concise logs leaves copy and export reachable") {
+            summary.exists && mode.buttons["简洁"].isSelected && copy.isHittable && export.isHittable
         }
-        follow.tap()
-        try require("Following newest logs can be resumed") { (follow.value as? String) == "开启" }
+        copy.tap()
+        try require("Copy also works in concise mode without changing mode") {
+            (copy.value as? String) == "已复制" && mode.buttons["简洁"].isSelected
+                && self.app.buttons["固件"].isHittable
+        }
+        XCTAssertEqual(summary.staticTexts.matching(crcDetails).count, 0,
+                       "Copy must not expose raw CRC metadata in concise mode")
+
+        disclosure.tap()
+        try require("The same trigger closes the panel and reveals diagnostics again") {
+            !panel.exists && !mode.exists && !summary.exists && !copy.exists
+                && heading.isHittable && (disclosure.value as? String)?.contains("已收起") == true
+        }
+        XCTAssertEqual(heading.frame.minY, headingBeforeOpen.minY, accuracy: 1,
+                       "Opening and closing logs must not reposition the diagnostics card")
+        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
+
+        disclosure.tap()
+        try require("Logs reopen without stale copy feedback") {
+            panel.exists && mode.buttons["简洁"].isSelected && (copy.value as? String) == "尚未复制"
+        }
+        mode.buttons["详细"].tap()
+        try require("Closing and reopening preserves the actual collected log records") {
+            detail.exists && detail.staticTexts.matching(crcDetails).firstMatch.exists
+        }
+        let firmwareTab = app.buttons["固件"]
+        try require("Dock remains tappable while the panel is open") { firmwareTab.isHittable }
+        firmwareTab.tap()
+        try require("Leaving Diagnostics dismisses the log panel") { !panel.exists && !disclosure.exists }
+        diagnosticsTab.tap()
+        try require("Returning to Diagnostics starts with runtime logs collapsed") {
+            heading.isHittable && (disclosure.value as? String)?.contains("已收起") == true && !panel.exists
+        }
     }
 
     private func verifyMergedNotes(firmwareID: String, prefix: String, suffix: String,
@@ -299,7 +479,7 @@ final class FirmwarePopupUITests: XCTestCase {
         let controls = [trigger("preflight"), trigger("options"),
                         app.buttons["选择固件文件（.bin）"],
                         app.buttons["我知道刷写有风险：中途断电会停在 bootloader，回退需重刷官方原版。"],
-                        app.buttons["开始刷写"], app.buttons["解除写通道锁定"]]
+                        app.buttons["开始刷写"]]
         try require("All fixed firmware controls are visible without scrolling") {
             warning.exists && warning.isHittable && controls.allSatisfy {
                 $0.exists && (!$0.isEnabled || $0.isHittable) && $0.frame.height > 0
@@ -330,6 +510,15 @@ final class FirmwarePopupUITests: XCTestCase {
         XCTAssertLessThanOrEqual(warning.frame.maxY, dock.minY + 1,
                                  "Complete warning must remain above the dock")
         capture("fixed-area-after-drag")
+    }
+
+    private func assertNoManualRecovery() {
+        XCTAssertFalse(app.buttons["firmware.operation.recover"].exists,
+                       "Automatic finish must expose no manual recovery action")
+        XCTAssertFalse(app.buttons["解除写通道锁定"].exists)
+        XCTAssertFalse(app.staticTexts["解除写通道锁定"].exists,
+                       "The removed recovery control must leave no placeholder")
+        XCTAssertFalse(app.buttons["正在恢复写通道…"].exists)
     }
 
     private func assertNoStandaloneNotes() {
@@ -364,6 +553,7 @@ final class FirmwarePopupUITests: XCTestCase {
     private func open(_ key: String, suffix: String = "open") throws {
         let entry = trigger(key)
         try reveal(entry, in: app.scrollViews.firstMatch)
+        let entryBeforeOpening = entry.frame
         entry.tap()
         let panel = popup(key)
         let closeButton = app.buttons["firmware.popup.close.\(key)"]
@@ -377,6 +567,9 @@ final class FirmwarePopupUITests: XCTestCase {
                 && visibleEntry.frame.height > 0 && panel.frame.height >= 76
                 && visibleEntry.frame.maxY <= panel.frame.minY + 2
         }
+        let liveEntry = trigger(key)
+        XCTAssertEqual(liveEntry.frame.minY, entryBeforeOpening.minY, accuracy: 1,
+                       "The animated drawer must not move its trigger")
         let window = app.windows.firstMatch.frame
         let bounds = panel.frame
         XCTAssertGreaterThanOrEqual(bounds.minX, window.minX - 1)

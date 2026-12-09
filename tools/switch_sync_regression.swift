@@ -3,7 +3,40 @@
 import Foundation
 import Combine
 
-enum XTConnState: Equatable { case idle, ready }
+enum XTConnState: Equatable { case idle, ready, scanning, connecting, discovering }
+
+/// Only the regression owns this clock. No wall-clock 3.5s/180s sleeps are used.
+@MainActor
+final class FlashTestClock {
+    struct Waiter {
+        let delay: UInt64
+        let continuation: CheckedContinuation<Void, Error>
+    }
+    var waiters: [Waiter] = []
+    var holdRetries = false
+    func sleep(_ delay: UInt64) async throws {
+        try Task.checkCancellation()
+        if delay < 3_500_000_000, !holdRetries {
+            await Task.yield()
+        } else {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                waiters.append(Waiter(delay: delay, continuation: continuation))
+            }
+        }
+        try Task.checkCancellation()
+    }
+    func count(_ delay: UInt64) -> Int { waiters.filter { $0.delay == delay }.count }
+    func advance(_ delay: UInt64) {
+        let ready = waiters.filter { $0.delay == delay }
+        waiters.removeAll { $0.delay == delay }
+        for waiter in ready { waiter.continuation.resume() }
+    }
+    func finish() {
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending { waiter.continuation.resume(throwing: CancellationError()) }
+    }
+}
 enum XTBLEError: LocalizedError {
     case notReady, timeout, disconnected, unexpected(String)
     var errorDescription: String? {
@@ -18,9 +51,20 @@ enum XTBLEError: LocalizedError {
 
 @MainActor
 final class XTBoxBLE: ObservableObject {
-    @Published var state: XTConnState = .idle
+    @Published var state: XTConnState = .idle {
+        willSet { if newValue != state { connectionGeneration = UUID() } }
+    }
+    private(set) var connectionGeneration = UUID()
+    private(set) var userDisconnectGeneration = UUID()
+    var deviceIdentity = UUID()
+    var connectedDeviceID: UUID? { state == .ready ? deviceIdentity : nil }
+    let flashClock = FlashTestClock()
+    var reconnectAttempts = 0
+    var userDisconnected = false
     @Published var dangerBlockedCount = 0
     var firmwareVersion = ""
+    var reportedVersion = "MCU_V0.1.R4_test"
+    var failVersion = false
     var covertConfirmed = false
     var deviceFlags: UInt8 = 0x77
     var diagPatched = true
@@ -48,6 +92,11 @@ final class XTBoxBLE: ObservableObject {
     var holdNextOTAInfo = false
     var heldOTAInfo: CheckedContinuation<Void, Never>?
     var otaEntryRequests = 0
+    var holdNextOTAPacket: Int?
+    var heldOTAPacket: CheckedContinuation<Void, Never>?
+    var holdNextOTAResult = false
+    var heldOTAResult: CheckedContinuation<Void, Never>?
+    var disconnectOnResult = false
     var holdNextSave = false
     var heldSaveReply: (CheckedContinuation<[UInt8], Never>, [UInt8])?
     var requests: [[UInt8]] = []
@@ -59,7 +108,16 @@ final class XTBoxBLE: ObservableObject {
 
     func log(_ text: String) { logs.append(text) }
     func updateFirmwareVersion(_ text: String) { firmwareVersion = text }
-    func wantReconnectAfterOTA() {}
+    func wantReconnectAfterOTA() {
+        guard !userDisconnected, state == .idle else { return }
+        reconnectAttempts += 1
+    }
+    func disconnect() {
+        userDisconnected = true
+        userDisconnectGeneration = UUID()
+        state = .idle
+    }
+    func invalidateTransport() { connectionGeneration = UUID() }
 
     private func page(_ index: Int) -> [UInt8] {
         var image = [UInt8](repeating: 0, count: max(4, pageCount) * 12)
@@ -90,7 +148,8 @@ final class XTBoxBLE: ObservableObject {
             guard expect.contains(where: { $0.0 == 0x72 && $0.1 == 0x01 }) else {
                 throw XTBLEError.unexpected("OTA entrance must not wait for a version frame")
             }
-            return [0x01] + Array("MCU_V0.1.R4_test".utf8)
+            if failVersion { throw XTBLEError.timeout }
+            return [0x01] + Array(reportedVersion.utf8)
         }
         if info.cmd == 0x72, info.sub == 0x02 {
             guard expect.count == 2,
@@ -114,12 +173,24 @@ final class XTBoxBLE: ObservableObject {
             let sequence = Int(payload[3]) << 8 | Int(payload[4])
             guard sequence >= 1 else { throw XTBLEError.unexpected("OTA packets are numbered from 1") }
             otaPackets.append(sequence)
+            if holdNextOTAPacket == sequence {
+                holdNextOTAPacket = nil
+                await withCheckedContinuation { heldOTAPacket = $0 }
+            }
             if sequence == failOTAPacket { throw XTBLEError.timeout }
             return packetStatus.map { [$0] } ?? []
         }
         if info.cmd == 0x72, info.sub == 0x04 {
             guard expect.contains(where: { $0.0 == 0x72 && $0.1 == 0x04 }) else {
                 throw XTBLEError.unexpected("wrong OTA result reply key")
+            }
+            if holdNextOTAResult {
+                holdNextOTAResult = false
+                await withCheckedContinuation { heldOTAResult = $0 }
+            }
+            if disconnectOnResult {
+                state = .idle
+                throw XTBLEError.disconnected
             }
             if let resultError { throw resultError }
             if failOTAResult { throw XTBLEError.timeout }
@@ -194,42 +265,34 @@ struct SwitchSyncRegression {
         let ble = XTBoxBLE()
         configure(ble)
         let engine = XTBoxEngine(ble: ble)
+        engine.flashSleep = { try await ble.flashClock.sleep($0) }
         ble.state = .ready
         try await settle { engine.status != nil && !engine.isReading }
         return (ble, engine)
     }
-    static var recoveryAssertions = 0
-    static var recoveryCases: [String] = []
+    static var cleanupAssertions = 0
+    static var cleanupCases: [String] = []
 
-    static func recoveryCheck(_ condition: @autoclosure () -> Bool, _ message: String) throws {
-        recoveryAssertions += 1
-        if !condition() { throw XTBLEError.unexpected("write-channel recovery: " + message) }
+    static func cleanupCheck(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+        cleanupAssertions += 1
+        if !condition() { throw XTBLEError.unexpected("automatic flash cleanup: " + message) }
     }
 
     static func minimumFirmware() -> XTBoxEngine.Firmware {
-        // Smallest complete header (0x26A bytes), legal length/vector fields and
-        // MD5[8:24] after zeroing 0x25A..<0x26A, matching the production format.
+        // Same complete header/vector/length/md5t fixture as the previous OTA regression.
         var bytes = [UInt8](repeating: 0, count: 0x26A)
         bytes.replaceSubrange(0..<8, with: [0x00,0x10,0x00,0x20,0x01,0x02,0x00,0x08])
         bytes[0x258] = UInt8(bytes.count & 0xFF)
         bytes[0x259] = UInt8(bytes.count >> 8)
         bytes.replaceSubrange(0x25A..<0x26A, with: Array("B0C2A8B1F45687FF".utf8))
-        return XTBoxEngine.Firmware(id: "recovery_fixture", label: "Recovery fixture",
+        return XTBoxEngine.Firmware(id: "automatic_cleanup_fixture", label: "Automatic cleanup fixture",
                                     note: "", group: "Tests", url: nil, data: bytes)
     }
 
-    static func recovering(_ partialProgress: Bool = false) async throws -> (XTBoxBLE, XTBoxEngine) {
-        let (ble, engine) = try await connected()
+    static func flashPeer(_ configure: (XTBoxBLE) -> Void = { _ in }) async throws -> (XTBoxBLE, XTBoxEngine) {
+        let (ble, engine) = try await connected(configure)
         engine.selectedFirmware = minimumFirmware()
         engine.flashRetries = 1
-        ble.failOTAInfo = !partialProgress
-        ble.failOTAPacket = partialProgress ? 2 : nil
-        await engine.flash()
-        try recoveryCheck(engine.otaState == .recovering, "real flash failure did not enter recovering")
-        try recoveryCheck(ble.otaEntryRequests == 1, "fixture did not execute the real OTA info handshake")
-        if partialProgress {
-            try recoveryCheck(engine.otaProgress > 0, "partial OTA fixture never advanced progress")
-        }
         return (ble, engine)
     }
 
@@ -241,16 +304,24 @@ struct SwitchSyncRegression {
         continuation.resume(returning: payload)
     }
 
-    static func unlockSuccessCount(_ ble: XTBoxBLE) -> Int {
-        ble.logs.filter { $0.contains("🔓 已解除写通道锁定") }.count
+    static func resumeInfo(_ ble: XTBoxBLE) throws {
+        guard let continuation = ble.heldOTAInfo else {
+            throw XTBLEError.unexpected("expected a suspended OTA info response")
+        }
+        ble.heldOTAInfo = nil
+        continuation.resume()
     }
 
-    static func pureRecoveryQueries(_ ble: XTBoxBLE, since start: Int, entrances: Int) throws {
-        try recoveryCheck(ble.otaEntryRequests == entrances, "recovery started a firmware transfer")
-        try recoveryCheck(ble.writes.isEmpty, "recovery sent a switch setting")
+    static func refreshedCount(_ ble: XTBoxBLE) -> Int {
+        ble.logs.filter { $0 == "小特盒子已重新连接，状态已刷新" }.count
+    }
+
+    static func pureCleanupQueries(_ ble: XTBoxBLE, since start: Int, entrances: Int) throws {
+        try cleanupCheck(ble.otaEntryRequests == entrances, "cleanup started another firmware transfer")
+        try cleanupCheck(ble.writes.isEmpty, "cleanup sent a switch setting")
         for frame in ble.requests.dropFirst(start) {
             guard let parsed = XTFrame.inspect(frame) else {
-                throw XTBLEError.unexpected("recovery emitted an invalid frame")
+                throw XTBLEError.unexpected("cleanup emitted an invalid frame")
             }
             let payload = parsed.gateBytes
             let version = parsed.cmd == 0x72 && parsed.sub == 0x00
@@ -258,345 +329,317 @@ struct SwitchSyncRegression {
             let standard = parsed.cmd == 0x82 && parsed.sub == 0x02
             let covert = parsed.cmd == 0x90 && parsed.sub == 0x00
                 && payload.count == 6 && payload[5] & 0x30 == 0x30
-            try recoveryCheck(version || settings || standard || covert,
-                              "recovery sent a setting, authorization or other non-query frame")
+            try cleanupCheck(version || settings || standard || covert,
+                             "cleanup sent a setting, authorization or other non-query frame")
         }
     }
 
-    static func writeChannelRecovery() async throws {
-        // Idle and missing-transport calls must not produce a false unlock result.
-        do {
-            let (ble, engine) = try await connected()
-            let before = ble.requests.count
-            let confirmed = engine.r79Unlocked
-            try recoveryCheck(!engine.canRecoverWriteChannel, "idle exposes recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && engine.otaState == .idle, "idle recovery reported success")
-            try recoveryCheck(ble.requests.count == before && unlockSuccessCount(ble) == 0,
-                              "idle recovery touched transport or logged success")
-            try recoveryCheck(engine.r79Unlocked == confirmed, "idle recovery manufactured confirmation")
-            recoveryCases.append("idle")
-        }
+    static func failureReleased(_ engine: XTBoxEngine) throws {
+        try cleanupCheck(engine.otaState == .idle && engine.otaProgress == 0,
+                         "failed task retained OTA state or progress")
+        try cleanupCheck(engine.otaFailed && !engine.isFinishingFlash && !engine.isReading,
+                         "failure reason color was lost or cleanup remained busy")
+        try cleanupCheck(!engine.otaMessage.isEmpty, "failed task discarded its failure reason")
+    }
+
+    static func drain() async { for _ in 0..<30 { await Task.yield() } }
+    static func finishTimers(_ ble: XTBoxBLE, _ engine: XTBoxEngine) async {
+        engine.ble = nil
+        ble.flashClock.finish()
+        await drain()
+    }
+    static func timersStarted(_ ble: XTBoxBLE) async throws {
+        try await settle { ble.flashClock.count(3_500_000_000) > 0 && ble.flashClock.count(180_000_000_000) > 0 }
+    }
+
+    static func automaticFlashCleanup() async throws {
+        // Every case enters production operations; no private state setters are used.
         do {
             let engine = XTBoxEngine()
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && !engine.canRecoverWriteChannel, "no-BLE idle recovery succeeded")
-            try recoveryCheck(!engine.r79Unlocked && engine.status == nil, "no-BLE recovery invented state")
-            recoveryCases.append("no_ble")
-        }
-        do {
-            let (ble, engine) = try await recovering()
-            ble.state = .idle
-            let before = ble.requests.count
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && !engine.canRecoverWriteChannel, "offline recovery succeeded")
-            try recoveryCheck(engine.otaState == .recovering && engine.status == nil,
-                              "offline recovery cleared the error or preserved a confirmed snapshot")
-            try recoveryCheck(ble.requests.count == before && unlockSuccessCount(ble) == 0,
-                              "offline recovery sent requests or logged success")
-            engine.ble = nil
-            let detached = await engine.unlockWriteChannel()
-            try recoveryCheck(!detached && !engine.isRecoveringWriteChannel,
-                              "detached transport recovery reported success or stayed busy")
-            recoveryCases.append("offline_and_detached")
-        }
-
-        // Enter all busy paths through production operations, never private setters.
-        do {
-            let (ble, engine) = try await recovering()
-            ble.holdNextPageOne = true
-            let read = Task { await engine.readState() }
-            try await settle { ble.heldReply != nil }
-            let before = ble.requests.count
-            try recoveryCheck(engine.isReading && !engine.canRecoverWriteChannel, "read did not interlock recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && ble.requests.count == before, "read-busy recovery started extra work")
-            try resumePage(ble)
-            let readResult = await read.value
-            try recoveryCheck(readResult && engine.otaState == .recovering, "ordinary read incorrectly completed recovery")
-            try recoveryCheck(unlockSuccessCount(ble) == 0, "read-busy path logged unlock success")
-            recoveryCases.append("read_busy")
-        }
-        do {
-            let (ble, engine) = try await recovering()
-            let populated = await engine.readState()
-            try recoveryCheck(populated, "switch-busy fixture has no confirmed device state")
-            ble.holdNextSave = true
-            let write = Task { await engine.toggle("AP_293") }
-            try await settle { ble.heldSaveReply != nil }
-            let before = ble.requests.count
-            try recoveryCheck(engine.pendingSwitch != nil && !engine.canRecoverWriteChannel,
-                              "switch write did not interlock recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && ble.requests.count == before, "switch-busy recovery started extra work")
-            guard let (continuation, payload) = ble.heldSaveReply else {
-                throw XTBLEError.unexpected("expected a suspended switch-save response")
-            }
-            ble.heldSaveReply = nil
-            continuation.resume(returning: payload)
-            await write.value
-            try recoveryCheck(engine.otaState == .recovering && unlockSuccessCount(ble) == 0,
-                              "switch-busy path cleared recovery or logged success")
-            recoveryCases.append("switch_busy")
-        }
-        do {
-            let (ble, engine) = try await recovering()
-            let populated = await engine.readState()
-            try recoveryCheck(populated, "allOff fixture has no confirmed device state")
-            ble.holdNextPageOne = true
-            let allOff = Task { await engine.allOff() }
-            try await settle { ble.heldReply != nil }
-            let before = ble.requests.count
-            try recoveryCheck(engine.allOffBusy && !engine.canRecoverWriteChannel,
-                              "allOff did not interlock recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && ble.requests.count == before, "allOff-busy recovery started extra work")
-            try resumePage(ble)
-            await allOff.value
-            try recoveryCheck(engine.otaState == .recovering && unlockSuccessCount(ble) == 0,
-                              "allOff-busy path cleared recovery or logged success")
-            recoveryCases.append("all_off_busy")
-        }
-        do {
-            let (ble, engine) = try await connected()
             engine.selectedFirmware = minimumFirmware()
-            engine.flashRetries = 1
-            ble.failOTAInfo = true
-            ble.holdNextOTAInfo = true
-            let flash = Task { await engine.flash() }
-            try await settle { ble.heldOTAInfo != nil }
-            let before = ble.requests.count
-            try recoveryCheck(engine.otaState == .enteringOTA && !engine.canRecoverWriteChannel,
-                              "active OTA exposed recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && ble.requests.count == before && engine.otaState == .enteringOTA,
-                              "active OTA recovery changed state or sent requests")
-            guard let continuation = ble.heldOTAInfo else {
-                throw XTBLEError.unexpected("expected a suspended OTA info handshake")
-            }
-            ble.heldOTAInfo = nil
-            continuation.resume()
-            await flash.value
-            try recoveryCheck(engine.otaState == .recovering && unlockSuccessCount(ble) == 0,
-                              "OTA fixture did not fail through the production path")
-            recoveryCases.append("active_ota")
-        }
-
-        for patched in [false, true] {
-            let (ble, engine) = try await recovering()
-            let expected: UInt8 = patched ? 0x4A : 0x21
-            ble.deviceFlags = expected
-            ble.diagPatched = patched
-            let before = ble.requests.count
-            let entrances = ble.otaEntryRequests
-            try recoveryCheck(engine.canRecoverWriteChannel, "ready recovering state did not expose recovery")
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(result && engine.otaState == .idle && !engine.isRecoveringWriteChannel,
-                              "complete real read did not finish recovery")
-            try recoveryCheck(engine.status?.flags == expected && engine.flags == expected
-                              && engine.intentFlags == expected, "recovery reused stale switch flags")
-            try recoveryCheck(engine.status?.diagPatched == patched && engine.r79Unlocked == patched,
-                              "recovery diagnostic confirmation differs from the device")
-            try recoveryCheck(engine.otaProgress == 0 && !engine.canRecoverWriteChannel,
-                              "successful recovery left progress or remained recoverable")
-            try recoveryCheck(unlockSuccessCount(ble) == 1, "successful recovery did not log exactly once")
-            try pureRecoveryQueries(ble, since: before, entrances: entrances)
-            recoveryCases.append(patched ? "success_diag_true" : "success_diag_false")
-        }
-        do {
-            let (ble, engine) = try await recovering()
-            ble.failReads = true
-            let before = ble.requests.count
-            let entrances = ble.otaEntryRequests
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && engine.otaState == .recovering && !engine.isRecoveringWriteChannel,
-                              "failed recovery became idle or stayed permanently busy")
-            try recoveryCheck(engine.status == nil && !engine.r79Unlocked,
-                              "failed recovery retained stale device confirmation")
-            try recoveryCheck(engine.otaMessage.contains("重新连接") || engine.otaMessage.contains("重连"),
-                              "failed recovery did not explain reconnection")
-            try recoveryCheck(unlockSuccessCount(ble) == 0 && engine.canRecoverWriteChannel,
-                              "failed recovery logged success or prevented retry")
-            ble.failReads = false
-            ble.deviceFlags = 0x62
-            ble.diagPatched = false
-            let retried = await engine.unlockWriteChannel()
-            try recoveryCheck(retried && engine.otaState == .idle && engine.status?.flags == 0x62,
-                              "recovery retry did not read the current device state")
-            try recoveryCheck(!engine.r79Unlocked && unlockSuccessCount(ble) == 1,
-                              "recovery retry invented a diagnostic patch or duplicated success")
-            try pureRecoveryQueries(ble, since: before, entrances: entrances)
-            recoveryCases.append("read_failure_and_retry")
-        }
-        do {
-            let (ble, engine) = try await recovering()
-            ble.corruptPage = 1
-            let before = ble.requests.count
-            let result = await engine.unlockWriteChannel()
-            try recoveryCheck(!result && engine.otaState == .recovering && engine.status == nil,
-                              "malformed state pages falsely completed recovery")
-            try recoveryCheck(!engine.r79Unlocked && !engine.isRecoveringWriteChannel
-                              && unlockSuccessCount(ble) == 0, "malformed pages preserved confirmation or success")
-            try pureRecoveryQueries(ble, since: before, entrances: 1)
-            recoveryCases.append("malformed_pages")
-        }
-
-        // A real partially completed OTA proves progress and old confirmations are
-        // cleared before the asynchronous recovery read completes.
-        do {
-            let (ble, engine) = try await recovering(true)
-            ble.deviceFlags = 0x25
-            ble.diagPatched = false
-            ble.holdNextPageOne = true
-            let before = ble.requests.count
-            let task = Task { await engine.unlockWriteChannel() }
-            try await settle { ble.heldReply != nil }
-            try recoveryCheck(engine.isRecoveringWriteChannel && engine.isReading
-                              && engine.otaState == .recovering && !engine.canRecoverWriteChannel,
-                              "in-flight recovery became idle or exposed another recovery")
-            try recoveryCheck(engine.status == nil && !engine.r79Unlocked && engine.otaProgress == 0,
-                              "in-flight recovery retained stale confirmation or progress")
-            try recoveryCheck(!engine.otaMessage.isEmpty && unlockSuccessCount(ble) == 0,
-                              "in-flight recovery has no progress message or logged success early")
-            let heldRequestCount = ble.requests.count
-            let repeated = await engine.unlockWriteChannel()
-            await engine.toggle("AP_293")
-            await engine.allOff()
-            await engine.setR79Flag(0x40, on: true)
             await engine.flash()
-            try recoveryCheck(!repeated && ble.requests.count == heldRequestCount
-                              && ble.otaEntryRequests == 1 && ble.writes.isEmpty,
-                              "in-flight recovery allowed duplicate recovery, switch or firmware writes")
-            try resumePage(ble)
-            let result = await task.value
-            try recoveryCheck(result && engine.otaState == .idle && engine.status?.flags == 0x25,
-                              "held recovery failed to apply the complete current snapshot")
-            try recoveryCheck(!engine.r79Unlocked && unlockSuccessCount(ble) == 1,
-                              "held recovery invented diagnostic authorization or success")
-            try pureRecoveryQueries(ble, since: before, entrances: 1)
-            recoveryCases.append("inflight_interlocks_and_progress")
+            try cleanupCheck(engine.otaState == .idle && !engine.isFinishingFlash && engine.status == nil,
+                             "missing transport invented a task or snapshot")
+            cleanupCases.append("no_ble")
         }
-
-        // Keep an old connection's suspended response alive while a new recovery
-        // is running. Neither its read continuation nor its recovery defer may
-        // mutate the new operation's status, busy flag or success log.
-        do {
-            let (ble, engine) = try await recovering()
-            ble.holdNextPageOne = true
+        for invalid in ["offline", "empty", "short_header", "oversize", "catalog_crc"] {
+            let (ble, engine) = try await flashPeer()
+            if invalid == "offline" { ble.state = .idle }
+            var data = minimumFirmware().data
+            var id = "invalid_fixture"
+            if invalid == "empty" { data = [] }
+            if invalid == "short_header" { data = [1,2,3] }
+            if invalid == "oversize" { data = [UInt8](repeating: 0, count: XTO.maxFirmwareBytes + 1) }
+            if invalid == "catalog_crc" { id = XTFirmwareCatalog.all[0].id }
+            engine.selectedFirmware = XTBoxEngine.Firmware(id: id, label: invalid, note: "", group: "Tests", url: nil, data: data)
             let before = ble.requests.count
-            let oldRecovery = Task { await engine.unlockWriteChannel() }
-            try await settle { ble.heldReply != nil }
-            guard let (oldContinuation, oldPayload) = ble.heldReply else {
-                throw XTBLEError.unexpected("expected an old-session recovery response")
-            }
-            ble.heldReply = nil
-            ble.state = .idle
-            try recoveryCheck(engine.status == nil && !engine.r79Unlocked,
-                              "disconnect kept old recovery state confirmed")
-            ble.deviceFlags = 0x52
-            ble.diagPatched = false
-            ble.state = .ready
-            try await settle { engine.status?.flags == 0x52 && !engine.isReading }
-            try recoveryCheck(engine.otaState == .recovering && engine.canRecoverWriteChannel,
-                              "new connection inherited a stale recovery lock or false completion")
-            ble.holdNextPageOne = true
-            let newRecovery = Task { await engine.unlockWriteChannel() }
-            try await settle { ble.heldReply != nil }
-            oldContinuation.resume(returning: oldPayload)
-            let staleResult = await oldRecovery.value
-            try recoveryCheck(!staleResult && engine.isRecoveringWriteChannel
-                              && engine.isReading && engine.otaState == .recovering,
-                              "old recovery completed or released the new recovery's lock")
-            try recoveryCheck(engine.status == nil && !engine.r79Unlocked && unlockSuccessCount(ble) == 0,
-                              "old recovery reply confirmed stale state or logged success")
-            try resumePage(ble)
-            let currentResult = await newRecovery.value
-            try recoveryCheck(currentResult && engine.otaState == .idle && !engine.isRecoveringWriteChannel,
-                              "new recovery was disrupted by the old continuation")
-            try recoveryCheck(engine.status?.flags == 0x52 && engine.flags == 0x52
-                              && !engine.r79Unlocked && unlockSuccessCount(ble) == 1,
-                              "new recovery did not exclusively confirm the new device state")
-            try pureRecoveryQueries(ble, since: before, entrances: 1)
-            recoveryCases.append("stale_connection_and_new_recovery")
-        }
-
-        // OTA response keys are independently pinned to the original IPA and mirror:
-        // info TX72/02 -> RX72/04 or72/01; data TX72/03 -> RX72/04.
-        let otaCaseStart = recoveryCases.count
-        try recoveryCheck(XTO.maxFirmwareBytes == 0xFFFF00, "16-bit packet-count limit differs")
-        do {
-            let (ble, engine) = try await connected()
-            engine.selectedFirmware = minimumFirmware()
-            engine.flashRetries = 3
-            ble.infoStatus = 0x00
-            let start = ble.requests.count
             await engine.flash()
-            try recoveryCheck(engine.otaState == .recovering, "rejected entrance did not fail")
-            try recoveryCheck(ble.otaEntryRequests == 3, "entrance rejection did not retry every attempt")
-            try recoveryCheck(ble.otaPackets.isEmpty, "rejected entrance still streamed packets")
-            try recoveryCheck(engine.otaMessage.contains("未进入升级模式"), "rejected entrance has no reason")
-            try recoveryCheck(ble.requests.dropFirst(start).allSatisfy { $0[2] != 0x72 || $0[3] == 0x02 },
-                              "rejected entrance sent a non-info OTA frame")
-            recoveryCases.append("entry_status_rejected")
+            try failureReleased(engine)
+            try cleanupCheck(ble.requests.count == before && ble.otaEntryRequests == 0 && ble.otaPackets.isEmpty,
+                             "preflight started an update or unnecessary query")
+            cleanupCases.append("preflight_" + invalid)
         }
-        do {
-            let (ble, engine) = try await connected()
-            engine.selectedFirmware = minimumFirmware()
+        for partial in [false, true] {
+            for patched in [false, true] {
+                let (ble, engine) = try await flashPeer {
+                    $0.failOTAInfo = !partial; $0.failOTAPacket = partial ? 2 : nil
+                }
+                ble.deviceFlags = patched ? 0x4A : 0x21
+                ble.diagPatched = patched
+                let start = ble.requests.count
+                await engine.flash()
+                try failureReleased(engine)
+                try cleanupCheck(ble.otaEntryRequests == 1 && ble.otaPackets == (partial ? [1,2] : []),
+                                 "failure sent unexpected OTA work")
+                try cleanupCheck(engine.flags == ble.deviceFlags && engine.intentFlags == ble.deviceFlags
+                                 && engine.status?.flags == ble.deviceFlags && engine.r79Unlocked == patched,
+                                 "automatic cleanup reused stale flags/diagnostic confirmation")
+                let tail = (ble.requests.lastIndex { $0[2] == 0x72 && $0[3] != 0x00 } ?? (start - 1)) + 1
+                try pureCleanupQueries(ble, since: tail, entrances: 1)
+                let reason = engine.otaMessage
+                let refreshed = await engine.readState()
+                try cleanupCheck(refreshed && engine.otaMessage == reason && engine.otaFailed,
+                                 "ordinary refresh erased the flash failure")
+                cleanupCases.append("\(partial ? "middle_packet" : "entry")_diag_\(patched)")
+            }
+        }
+        for malformed in [false, true] {
+            let (ble, engine) = try await flashPeer { $0.failOTAInfo = true }
+            if malformed { ble.corruptPage = 1 } else { ble.failReads = true }
+            await engine.flash()
+            try failureReleased(engine)
+            try cleanupCheck(engine.status == nil && !engine.r79Unlocked && engine.recognizedSwitchMask == 0
+                             && engine.support == .unknown && engine.flags == 0 && engine.intentFlags == 0,
+                             "failed/malformed cleanup left stale confirmed state")
+            let reason = engine.otaMessage
+            ble.corruptPage = nil; ble.failReads = false
+            let refreshed = await engine.readState()
+            try cleanupCheck(refreshed && engine.canEditRecognizedSwitches && engine.otaMessage == reason,
+                             "failed cleanup prevented a later pure refresh or lost reason")
+            ble.failOTAInfo = false
             ble.resultStatus = 0x02
             await engine.flash()
-            try recoveryCheck(ble.otaPackets == [1, 2, 3], "packets must be numbered 1...totalNumber")
-            try recoveryCheck(engine.otaState == .recovering, "reported upgrade failure was accepted")
-            try recoveryCheck(!ble.logs.contains { $0.contains("✅ 固件更新完成") }, "failure logged success")
-            try recoveryCheck(ble.logs.contains { $0.contains("❌ 更新失败") }, "failure was not logged")
-            recoveryCases.append("result_status_failure")
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaEntryRequests == 2 && ble.otaPackets == [1,2,3],
+                             "released failed cleanup prevented an explicit reflash")
+            cleanupCases.append(malformed ? "malformed_pages_and_retry" : "read_failure_and_retry")
         }
         do {
-            let (ble, engine) = try await connected()
-            engine.selectedFirmware = minimumFirmware()
-            ble.failOTAResult = true
-            await engine.flash()
-            try recoveryCheck(engine.otaState == .rebooting, "missing result after last packet is not a reboot")
-            try recoveryCheck(engine.otaProgress == 1, "complete transfer did not report full progress")
-            try recoveryCheck(ble.logs.contains { $0.contains("✅ 固件更新完成") }, "reboot path logged no success")
-            try recoveryCheck(!engine.canRecoverWriteChannel, "reboot exposed write-channel recovery")
-            recoveryCases.append("result_timeout_reboot")
+            let (ble, engine) = try await flashPeer { $0.failOTAPacket = 2 }
+            ble.holdNextPageOne = true
+            let flash = Task { await engine.flash() }
+            try await settle { ble.heldReply != nil }
+            try cleanupCheck(engine.otaState == .idle && engine.otaProgress == 0 && engine.otaFailed
+                             && engine.isFinishingFlash && engine.isReading && engine.status == nil
+                             && !engine.r79Unlocked && !engine.canEditRecognizedSwitches,
+                             "cleanup did not release OTA before clearing stale state and acquiring query lock")
+            let before = ble.requests.count
+            let reason = engine.otaMessage
+            await engine.flash(); await engine.toggle("AP_293"); await engine.allOff()
+            await engine.setR79Flag(0x01, on: true)
+            let duplicateRead = await engine.readState()
+            try cleanupCheck(!duplicateRead && ble.requests.count == before && ble.otaEntryRequests == 1
+                             && ble.writes.isEmpty, "cleanup allowed duplicate flash/read/switch work")
+            try resumePage(ble)
+            await flash.value
+            try failureReleased(engine)
+            try cleanupCheck(engine.otaMessage == reason && engine.status != nil,
+                             "complete cleanup query replaced the failure reason")
+            cleanupCases.append("inflight_cleanup_interlocks_progress")
         }
-        do {
-            let (ble, engine) = try await connected()
-            let bytes = minimumFirmware().data
-            engine.selectedFirmware = minimumFirmware()
-            let start = ble.requests.count
-            await engine.flash()
-            try recoveryCheck(ble.otaPackets == [1, 2, 3], "happy path packet order differs")
-            var lengths: [Int] = []
-            var seqs: [Int] = []
-            for frame in ble.requests where frame[2] == 0x72 && frame[3] == 0x03 {
-                guard let inspected = XTFrame.inspect(frame) else {
-                    throw XTBLEError.unexpected("packet frame failed to parse")
+        for busy in ["read", "save", "alloff", "flash"] {
+            let (ble, engine) = try await flashPeer { $0.deviceFlags = 0 }
+            let operation: Task<Void, Never>
+            if busy == "read" || busy == "alloff" {
+                ble.holdNextPageOne = true
+                operation = Task {
+                    if busy == "read" { _ = await engine.readState() } else { await engine.allOff() }
                 }
-                let payload = inspected.gateBytes
-                lengths.append(Int(payload[1]) << 8 | Int(payload[2]))
-                seqs.append(Int(payload[3]) << 8 | Int(payload[4]))
+                try await settle { ble.heldReply != nil }
+            } else if busy == "save" {
+                ble.holdNextSave = true
+                operation = Task { await engine.toggle("AP_293") }
+                try await settle { ble.heldSaveReply != nil }
+            } else {
+                ble.holdNextOTAInfo = true; ble.failOTAInfo = true
+                operation = Task { await engine.flash() }
+                try await settle { ble.heldOTAInfo != nil }
             }
-            try recoveryCheck(seqs == [1, 2, 3], "data frame sequence header differs from the fixture")
-            try recoveryCheck(lengths == [256, 256, bytes.count - 512], "data frame chunk lengths differ")
-            try recoveryCheck(engine.otaState == .rebooting && engine.otaProgress == 1, "happy path did not finish")
-            try recoveryCheck(ble.requests.dropFirst(start).first { $0[2] == 0x72 }?[3] == 0x02,
-                              "first OTA frame must be the info frame, not a version probe")
-            recoveryCases.append("happy_path_packet_walk")
+            let before = ble.requests.count
+            await engine.flash()
+            if busy == "save" || busy == "alloff" {
+                let blockedRead = await engine.readState()
+                try cleanupCheck(!blockedRead, "ordinary public read interleaved with a switch save operation")
+            }
+            if busy == "flash" {
+                let blockedRead = await engine.readState()
+                await engine.toggle("AP_293"); await engine.allOff(); await engine.setR79Flag(1, on: true)
+                try cleanupCheck(!blockedRead, "active flash allowed a read")
+            }
+            try cleanupCheck(ble.requests.count == before, "busy engine allowed concurrent firmware or setting work")
+            if busy == "read" || busy == "alloff" { try resumePage(ble) }
+            else if busy == "save", let (continuation, payload) = ble.heldSaveReply {
+                ble.heldSaveReply = nil; continuation.resume(returning: payload)
+            } else { try resumeInfo(ble) }
+            await operation.value
+            try cleanupCheck(!engine.isFinishingFlash && !engine.isReading, "busy operation never released")
+            cleanupCases.append("entry_interlock_" + busy)
+        }
+        do {
+            let (ble, engine) = try await flashPeer { $0.failOTAInfo = true }
+            ble.holdNextPageOne = true
+            let old = Task { await engine.flash() }
+            try await settle { ble.heldReply != nil }
+            guard let (oldContinuation, oldPayload) = ble.heldReply else { fatalError("held page missing") }
+            ble.heldReply = nil
+            ble.state = .idle; ble.deviceFlags = 0x52; ble.diagPatched = false; ble.state = .ready
+            try await settle { engine.status?.flags == 0x52 && !engine.isReading }
+            ble.holdNextPageOne = true
+            let fresh = Task { await engine.flash() }
+            try await settle { ble.heldReply != nil }
+            let reason = engine.otaMessage
+            oldContinuation.resume(returning: oldPayload)
+            await old.value
+            try cleanupCheck(engine.isFinishingFlash && engine.isReading && engine.status == nil
+                             && !engine.r79Unlocked && engine.otaMessage == reason,
+                             "late old cleanup overwrote or released the new task")
+            try resumePage(ble); await fresh.value
+            try failureReleased(engine)
+            try cleanupCheck(engine.status?.flags == 0x52 && !engine.r79Unlocked,
+                             "new cleanup was disrupted by the old connection")
+            cleanupCases.append("old_read_late_new_cleanup")
+        }
+        for phase in ["info", "packet", "result"] {
+            let (ble, engine) = try await flashPeer()
+            if phase == "info" { ble.holdNextOTAInfo = true }
+            if phase == "packet" { ble.holdNextOTAPacket = 2 }
+            if phase == "result" { ble.holdNextOTAResult = true; ble.resultError = .timeout }
+            let task = Task { await engine.flash() }
+            try await settle { ble.heldOTAInfo != nil || ble.heldOTAPacket != nil || ble.heldOTAResult != nil }
+            ble.state = .idle; ble.deviceFlags = 0x12; ble.diagPatched = false
+            ble.deviceIdentity = UUID(); ble.state = .ready
+            try await settle { engine.status?.flags == 0x12 && !engine.isReading }
+            let reason = engine.otaMessage
+            let before = ble.requests.count
+            if phase == "info" { try resumeInfo(ble) }
+            if let continuation = ble.heldOTAPacket { ble.heldOTAPacket = nil; continuation.resume() }
+            if let continuation = ble.heldOTAResult { ble.heldOTAResult = nil; continuation.resume() }
+            await task.value
+            try cleanupCheck(engine.otaState == .idle && !engine.isFinishingFlash && engine.otaFailed
+                             && engine.status?.flags == 0x12 && engine.otaMessage == reason,
+                             "late OTA continuation mutated a new connection")
+            try cleanupCheck(ble.requests.count == before && !ble.logs.contains { $0.contains("✅ 固件更新完成") },
+                             "late OTA sent more frames or reported success on another device")
+            cleanupCases.append("late_" + phase + "_different_device")
+        }
+        do {
+            let (oldBLE, engine) = try await flashPeer { $0.holdNextOTAInfo = true }
+            let task = Task { await engine.flash() }
+            try await settle { oldBLE.heldOTAInfo != nil }
+            let freshBLE = XTBoxBLE(); freshBLE.deviceFlags = 0x48; freshBLE.diagPatched = false
+            engine.ble = freshBLE
+            engine.flashSleep = { try await freshBLE.flashClock.sleep($0) }
+            freshBLE.state = .ready
+            try await settle { engine.status?.flags == 0x48 && !engine.isReading }
+            let before = freshBLE.requests.count
+            try resumeInfo(oldBLE); await task.value
+            try cleanupCheck(engine.status?.flags == 0x48 && freshBLE.requests.count == before
+                             && oldBLE.otaPackets.isEmpty, "old transport request affected a replacement BLE")
+            cleanupCases.append("transport_replacement_late_info")
+        }
+        for phase in ["retry", "gap"] {
+            let (ble, engine) = try await flashPeer()
+            ble.flashClock.holdRetries = true
+            if phase == "retry" { ble.failOTAInfo = true; engine.flashRetries = 3 }
+            else { engine.flashGapMs = 100 }
+            let task = Task { await engine.flash() }
+            let delay: UInt64 = phase == "retry" ? 120_000_000 : 100_000_000
+            try await settle { ble.flashClock.count(delay) == 1 }
+            let before = ble.requests.count
+            task.cancel(); ble.flashClock.advance(delay); await task.value
+            try failureReleased(engine)
+            try cleanupCheck(ble.requests.count == before && ble.otaEntryRequests == 1,
+                             "cancelled sleep continued an old retry or packet loop")
+            cleanupCases.append("cancel_" + phase + "_sleep")
+        }
+
+        // Original OTA ACK keys, packet bytes/order and fallback matrix remain pinned.
+        let otaCaseStart = cleanupCases.count
+        try cleanupCheck(XTO.maxFirmwareBytes == 0xFFFF00, "16-bit packet-count limit differs")
+        do {
+            let (ble, engine) = try await flashPeer { $0.infoStatus = 0 }
+            engine.flashRetries = 3
+            await engine.flash()
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaEntryRequests == 3 && ble.otaPackets.isEmpty
+                             && engine.otaMessage.contains("未进入升级模式"), "entrance rejection retry behavior differs")
+            try cleanupCheck(ble.requests.filter { $0[2] == 0x72 && $0[3] != 0 }.allSatisfy { $0[3] == 2 },
+                             "rejected entry sent non-info OTA frames")
+            cleanupCases.append("entry_status_rejected")
         }
         for status: UInt8 in [0x02, 0x03] {
-            let (ble, engine) = try await connected()
-            engine.selectedFirmware = minimumFirmware()
-            engine.flashRetries = 2
-            ble.packetStatus = status
+            let (ble, engine) = try await flashPeer { $0.resultStatus = status }
             await engine.flash()
-            try recoveryCheck(engine.otaState == .recovering && engine.otaProgress == 0,
-                              "rejected data packet advanced or completed")
-            try recoveryCheck(ble.otaPackets == [1, 1], "rejected data packet did not retry the same sequence")
-            try recoveryCheck(!ble.requests.contains { $0[2] == 0x72 && $0[3] == 0x04 },
-                              "rejected data packet still requested final verification")
-            recoveryCases.append("packet_rejected_\(status)")
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaPackets == [1,2,3] && engine.otaMessage.contains(String(format: "%02X", status)),
+                             "reported result failure lost packet order or reason")
+            try cleanupCheck(!ble.logs.contains { $0.contains("✅ 固件更新完成") }, "result failure logged success")
+            cleanupCases.append("result_status_\(status)")
+        }
+        do {
+            let (ble, engine) = try await flashPeer { $0.failOTAResult = true }
+            await engine.flash()
+            try cleanupCheck(engine.otaState == .idle && engine.otaProgress == 0 && !engine.otaFailed,
+                             "confirmed final ACK timeout retained busy or failed")
+            try await timersStarted(ble)
+            await finishTimers(ble, engine)
+            cleanupCases.append("result_timeout_reboot")
+        }
+        do {
+            let (ble, engine) = try await flashPeer()
+            let bytes = minimumFirmware().data
+            let start = ble.requests.count
+            await engine.flash()
+            var lengths: [Int] = []; var seqs: [Int] = []; var chunks: [[UInt8]] = []
+            for frame in ble.requests where frame[2] == 0x72 && frame[3] == 0x03 {
+                guard let parsed = XTFrame.inspect(frame) else { fatalError("invalid data frame") }
+                let payload = parsed.gateBytes
+                lengths.append(Int(payload[1]) << 8 | Int(payload[2]))
+                seqs.append(Int(payload[3]) << 8 | Int(payload[4]))
+                chunks.append(Array(payload.dropFirst(5)))
+            }
+            try cleanupCheck(seqs == [1,2,3] && ble.otaPackets == seqs
+                             && lengths == [256,256,bytes.count - 512] && chunks.flatMap { $0 } == bytes,
+                             "data frame order/length/endian/payload differs from fixture")
+            try cleanupCheck(ble.requests.dropFirst(start).first { $0[2] == 0x72 }?[3] == 2,
+                             "first OTA frame is not info")
+            try cleanupCheck(engine.otaState == .idle && engine.otaProgress == 0 && !engine.otaFailed
+                             && !engine.isFinishingFlash && engine.otaMessage.contains("自动重启"),
+                             "successful transfer did not immediately release busy")
+            try await timersStarted(ble)
+            let before = ble.requests.count
+            ble.deviceFlags = 0x25; ble.diagPatched = false
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { refreshedCount(ble) == 1 && !engine.isFinishingFlash }
+            try cleanupCheck(engine.status?.flags == 0x25 && !engine.r79Unlocked && !engine.otaFailed,
+                             "3.5s refresh did not use complete device state")
+            try pureCleanupQueries(ble, since: before, entrances: 1)
+            let reason = engine.otaMessage
+            ble.flashClock.advance(180_000_000_000); await drain()
+            try cleanupCheck(engine.otaMessage == reason && refreshedCount(ble) == 1,
+                             "cancelled watchdog overwrote refreshed success")
+            await finishTimers(ble, engine)
+            cleanupCases.append("happy_path_packet_walk_and_delayed_refresh")
+        }
+        for status: UInt8 in [0x02, 0x03] {
+            let (ble, engine) = try await flashPeer { $0.packetStatus = status }
+            engine.flashRetries = 2
+            await engine.flash()
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaPackets == [1,1]
+                             && !ble.requests.contains { $0[2] == 0x72 && $0[3] == 4 },
+                             "rejected data packet advanced or skipped retry")
+            cleanupCases.append("packet_rejected_\(status)")
         }
         let resultScenarios: [(String, UInt8?, XTBLEError, Bool)] = [
             ("timeout_nonzero_ack", 0x01, .timeout, false),
@@ -606,21 +649,553 @@ struct SwitchSyncRegression {
             ("not_ready_after_ack", 0x00, .notReady, true)
         ]
         for (name, status, error, reboot) in resultScenarios {
-            let (ble, engine) = try await connected()
-            engine.selectedFirmware = minimumFirmware()
-            ble.packetStatus = status
-            ble.resultError = error
+            let (ble, engine) = try await flashPeer { $0.packetStatus = status; $0.resultError = error }
             await engine.flash()
-            try recoveryCheck(ble.otaPackets == [1, 2, 3], "result fixture never reached the final packet")
-            try recoveryCheck(engine.otaState == (reboot ? .rebooting : .recovering),
-                              "result error fallback accepted an unconfirmed transfer or rejected a confirmed reboot")
-            try recoveryCheck(ble.logs.contains { $0.contains("✅ 固件更新完成") } == reboot,
-                              "result fallback success log differs from confirmed outcome")
-            recoveryCases.append(name)
+            try cleanupCheck(ble.otaPackets == [1,2,3] && engine.otaState == .idle
+                             && engine.otaProgress == 0 && engine.otaFailed == !reboot,
+                             "result fallback accepted unconfirmed transfer or rejected confirmed reboot")
+            try cleanupCheck(ble.logs.contains { $0.contains("✅ 固件更新完成") } == reboot,
+                             "fallback success log differs from confirmed outcome")
+            if reboot { try await timersStarted(ble); await finishTimers(ble, engine) }
+            else { try failureReleased(engine) }
+            cleanupCases.append(name)
         }
-        let otaCases = Array(recoveryCases.dropFirst(otaCaseStart))
+        do {
+            let (ble, engine) = try await flashPeer { $0.disconnectOnResult = true }
+            await engine.flash()
+            try cleanupCheck(engine.otaState == .idle && !engine.otaFailed && engine.status == nil,
+                             "observed bootloader disconnect after ACK=0 was not released as reboot")
+            try await timersStarted(ble)
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { ble.reconnectAttempts == 1 }
+            try cleanupCheck(ble.otaPackets == [1,2,3] && ble.writes.isEmpty,
+                             "offline success continued OTA/settings instead of reconnect")
+            ble.disconnectOnResult = false; ble.state = .ready
+            try await settle { refreshedCount(ble) == 1 && !engine.isFinishingFlash }
+            await finishTimers(ble, engine)
+            cleanupCases.append("real_disconnect_after_ack_offline_reconnect")
+        }
+        let otaCases = Array(cleanupCases.dropFirst(otaCaseStart))
         print("OTA_REGRESSION_OK cases=\(otaCases.count) scenarios=\(otaCases.joined(separator: ","))")
-        print("WRITE_CHANNEL_RECOVERY_REGRESSION_OK cases=\(recoveryCases.count) assertions=\(recoveryAssertions) scenarios=\(recoveryCases.joined(separator: ","))")
+
+        for malformed in [false, true] {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            if malformed { ble.corruptPage = 1 } else { ble.failReads = true }
+            ble.state = .idle; ble.state = .ready
+            try await settle { !engine.isReading && engine.otaMessage.contains("状态未同步") }
+            try cleanupCheck(engine.status == nil && engine.support == .unknown && !engine.r79Unlocked
+                             && refreshedCount(ble) == 0 && engine.otaState == .idle && !engine.isFinishingFlash,
+                             "ready auto-read failure falsely reported refreshed success or kept stale state")
+            ble.flashClock.advance(180_000_000_000)
+            try await settle { engine.otaFailed && engine.otaMessage == "重连超时，请重新连接" }
+            try cleanupCheck(!engine.isFinishingFlash && !engine.isReading && engine.otaProgress == 0,
+                             "reconnect timeout retained local busy")
+            await finishTimers(ble, engine)
+            cleanupCases.append(malformed ? "ready_malformed_read_watchdog" : "ready_failed_read_watchdog")
+        }
+        do {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            ble.holdNextPageOne = true
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { ble.heldReply != nil && engine.isFinishingFlash }
+            ble.flashClock.advance(180_000_000_000)
+            try await settle { engine.otaMessage == "重连超时，请重新连接" }
+            try cleanupCheck(!engine.isFinishingFlash && !engine.isReading && engine.status == nil,
+                             "watchdog did not invalidate a suspended automatic query")
+            try resumePage(ble); await drain()
+            try cleanupCheck(engine.status == nil && refreshedCount(ble) == 0 && engine.otaFailed,
+                             "late watchdog-era query overwrote timeout")
+            await finishTimers(ble, engine)
+            cleanupCases.append("watchdog_held_read_late")
+        }
+        for change in ["manual_disconnect", "different_device", "transport_generation", "transport_replacement", "new_flash"] {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            let oldRequests = ble.requests.count
+            var newer: Task<Void, Never>?
+            if change == "manual_disconnect" { ble.disconnect() }
+            if change == "different_device" {
+                ble.state = .idle; ble.deviceIdentity = UUID(); ble.deviceFlags = 0x12; ble.state = .ready
+                try await settle { engine.status?.flags == 0x12 && !engine.isReading }
+            }
+            if change == "transport_generation" { ble.invalidateTransport() }
+            if change == "transport_replacement" { engine.ble = nil }
+            if change == "new_flash" {
+                ble.holdNextOTAInfo = true; ble.failOTAInfo = true
+                newer = Task { await engine.flash() }
+                try await settle { ble.heldOTAInfo != nil }
+            }
+            let before = ble.requests.count
+            let reason = engine.otaMessage
+            ble.flashClock.advance(3_500_000_000); ble.flashClock.advance(180_000_000_000)
+            await drain()
+            try cleanupCheck(ble.requests.count == before && ble.reconnectAttempts == 0
+                             && engine.otaMessage == reason && refreshedCount(ble) == 0,
+                             "old delay/watchdog acted after user/new-device/new-task/transport change")
+            if change == "different_device" { try cleanupCheck(engine.status?.flags == 0x12, "different device snapshot lost") }
+            if change == "new_flash" {
+                try cleanupCheck(engine.otaState == .enteringOTA && ble.otaEntryRequests == 2,
+                                 "old watchdog released or overwrote the new flash")
+                try resumeInfo(ble)
+                if let newer { await newer.value }
+                try failureReleased(engine)
+            }
+            try cleanupCheck(ble.requests.count >= oldRequests, "request log unexpectedly reset")
+            await finishTimers(ble, engine)
+            cleanupCases.append("timer_invalidated_" + change)
+        }
+        do {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            ble.holdNextPageOne = true
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { ble.heldReply != nil }
+            guard let (continuation, payload) = ble.heldReply else { fatalError("held page missing") }
+            ble.heldReply = nil
+            ble.state = .idle; ble.deviceFlags = 0x48; ble.diagPatched = false; ble.state = .ready
+            try await settle { engine.status?.flags == 0x48 && refreshedCount(ble) == 1 && !engine.isFinishingFlash }
+            continuation.resume(returning: payload); await drain()
+            try cleanupCheck(engine.status?.flags == 0x48 && !engine.r79Unlocked && refreshedCount(ble) == 1,
+                             "late success refresh confirmed the old snapshot or duplicated success")
+            await finishTimers(ble, engine)
+            cleanupCases.append("success_old_read_late_new_ready")
+        }
+        for readPath in ["retry_after_failed_auto_read", "ordinary_read_overlaps_delay"] {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            if readPath == "retry_after_failed_auto_read" {
+                ble.failReads = true
+                ble.flashClock.advance(3_500_000_000)
+                try await settle { engine.otaMessage.contains("状态未同步") && !engine.isFinishingFlash }
+                ble.failReads = false
+            }
+            ble.deviceFlags = 0x42; ble.diagPatched = false; ble.holdNextPageOne = true
+            let reading = Task { await engine.readState() }
+            try await settle { ble.heldReply != nil }
+            if readPath == "ordinary_read_overlaps_delay" {
+                ble.flashClock.advance(3_500_000_000); await drain()
+            }
+            try resumePage(ble)
+            let complete = await reading.value
+            try cleanupCheck(complete && engine.status?.flags == 0x42 && refreshedCount(ble) == 1,
+                             "complete manual/overlapping read did not end reboot wait")
+            let reason = engine.otaMessage
+            ble.flashClock.advance(180_000_000_000); await drain()
+            try cleanupCheck(engine.otaMessage == reason && !engine.otaFailed && !engine.isFinishingFlash,
+                             "old watchdog overwrote a successful public refresh")
+            await finishTimers(ble, engine)
+            cleanupCases.append(readPath)
+        }
+        print("AUTO_FLASH_CLEANUP_REGRESSION_OK cases=\(cleanupCases.count) assertions=\(cleanupAssertions) scenarios=\(cleanupCases.joined(separator: ","))")
+    }
+
+    // Independent oracle: expand bytes into Boolean cells instead of reusing production masks/helpers.
+    static func referenceRawTarget(_ flags: UInt8, mask: UInt8, on: Bool) -> UInt8? {
+        guard mask != 0 else { return nil }
+        var cells = (0..<8).map { (Int(flags) / (1 << $0)) % 2 == 1 }
+        let selected = (0..<8).map { (Int(mask) / (1 << $0)) % 2 == 1 }
+        if on && selected[0] && selected[5] { return nil }
+        for index in 0..<8 where selected[index] { cells[index] = on }
+        if on && selected[0] { cells[5] = false }
+        if on && selected[5] { cells[0] = false }
+        if cells[0] && cells[5] { return nil }
+        return UInt8(cells.enumerated().reduce(0) { $0 + ($1.element ? 1 << $1.offset : 0) })
+    }
+
+    static func referenceNamedTarget(_ flags: UInt8, _ key: String, on: Bool) -> UInt8? {
+        let bits = ["AP_293": 0, "TLSSC_3FD": 1, "DND": 2, "GOG": 3,
+                    "GOG_GATE": 4, "EAP": 5, "SUMMON": 6]
+        guard let bit = bits[key],
+              var target = referenceRawTarget(flags, mask: UInt8(1 << bit), on: key == "GOG" ? !on : on) else {
+            return nil
+        }
+        if key == "GOG" && on && (Int(target) / 16) % 2 == 0 { target += 16 }
+        return target
+    }
+
+    static var switchRulesAssertions = 0
+    static func rulesCheck(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+        switchRulesAssertions += 1
+        if !condition() { throw XTBLEError.unexpected("switch rules: " + message) }
+    }
+
+    static func settingFrameCount(_ ble: XTBoxBLE) -> Int {
+        ble.requests.filter { frame in
+            guard let info = XTFrame.inspect(frame) else { return false }
+            return (info.cmd == 0x82 && info.sub == 0x01)
+                || (info.cmd == 0x90 && info.sub == 0x00 && info.gateBytes.count == 6
+                    && info.gateBytes[5] & 0x30 == 0x20)
+        }.count
+    }
+
+    static func switchSuccessCount(_ ble: XTBoxBLE) -> Int {
+        ble.logs.filter { $0.contains("回读一致") || $0.contains("全部关闭完成") }.count
+    }
+
+    static func switchRulesRegression() async throws {
+        let keys = ["AP_293", "TLSSC_3FD", "DND", "GOG", "GOG_GATE", "EAP", "SUMMON"]
+        var cases: [String] = []
+        var pureTargets = 0
+        for raw in 0...255 {
+            let flags = UInt8(raw)
+            for key in keys {
+                for on in [false, true] {
+                    let expected = referenceNamedTarget(flags, key, on: on)
+                    try rulesCheck(XTBoxEngine.switchTarget(flags, key, on: on) == expected,
+                                   "named oracle differs flags=\(raw) key=\(key) on=\(on)")
+                    pureTargets += 1
+                }
+            }
+            for mask in 0...255 {
+                for on in [false, true] {
+                    let expected = referenceRawTarget(flags, mask: UInt8(mask), on: on)
+                    let actual = XTBoxEngine.switchTarget(flags, mask: UInt8(mask), on: on)
+                    try rulesCheck(actual == expected, "raw oracle differs flags=\(raw) mask=\(mask) on=\(on)")
+                    if let actual {
+                        let affected = UInt8(mask) | (on && mask & 0x21 != 0 ? 0x21 : 0)
+                        try rulesCheck(actual & ~affected == flags & ~affected,
+                                       "raw mask changed an unrelated bit")
+                        try rulesCheck(actual & 0x21 != 0x21, "raw mask produced AP/EAP conflict")
+                    }
+                    pureTargets += 1
+                }
+            }
+            // Modulo/division oracle preserves only original bit cells 3 and 4.
+            let expectedOff = UInt8(((raw / 8) % 2) * 8 + ((raw / 16) % 2) * 16)
+            try rulesCheck(XTBoxEngine.allOffTarget(flags) == expectedOff, "allOff oracle differs flags=\(raw)")
+            pureTargets += 1
+            for on in [false, true] {
+                try rulesCheck(XTBoxEngine.switchTarget(flags, "UNKNOWN", on: on) == nil,
+                               "unknown named target was accepted")
+                pureTargets += 1
+            }
+        }
+        cases.append("exhaustive_named_raw_alloff_256")
+
+        for covert in [false, true] {
+            let channel = covert ? "covert" : "v5"
+            // Firmware declaration changes recognition, never the bulk-clear mask.
+            for confirmed in [false, true] {
+                for fresh: UInt8 in [0xFF, 0xF7, 0xEF, 0xE7] {
+                    let (ble, engine) = try await connected {
+                        $0.deviceFlags = 0; $0.covertAvailable = covert
+                    }
+                    if confirmed { try rulesCheck(engine.confirmCurrentV3Firmware(), "allOff V3 declaration failed") }
+                    try rulesCheck(engine.recognizedSwitchMask == (confirmed ? 0x77 : 0x17),
+                                   "allOff fixture changed recognition policy")
+                    try rulesCheck(engine.recognizedSwitchValue("GOG") == nil, "GOG became recognized")
+                    let beforeUnknown = ble.requests.count
+                    await engine.toggle("GOG")
+                    await engine.setR79Flag(0x08, on: true)
+                    await engine.setR79Flag(0x08, on: false)
+                    try rulesCheck(ble.requests.count == beforeUnknown && settingFrameCount(ble) == 0,
+                                   "GOG inversion/prerequisite rule expanded recognition permission")
+                    ble.deviceFlags = fresh
+                    await engine.allOff()
+                    let expected = fresh & 0x18
+                    try rulesCheck(ble.writes == [expected] && ble.deviceFlags == expected
+                                   && engine.flags == expected && engine.intentFlags == expected,
+                                   "allOff failed exact 0x18 keep mask after external change")
+                    try rulesCheck(settingFrameCount(ble) == 1 && switchSuccessCount(ble) > 0,
+                                   "allOff did not issue exactly one verified setting")
+                    cases.append("\(channel)_alloff_\(confirmed ? "confirmed" : "base")_\(fresh)")
+                }
+            }
+
+            // Exercise the real wrappers in both directions, including closing one side alone.
+            for direct in [false, true] {
+                let (ble, engine) = try await connected {
+                    $0.deviceFlags = 0xE8; $0.covertAvailable = covert
+                }
+                try rulesCheck(engine.confirmCurrentV3Firmware(), "mutual-exclusion declaration failed")
+                let steps: [(String, UInt8, Bool, UInt8)] = [
+                    ("AP_293", 0x01, true, 0xC9), ("AP_293", 0x01, false, 0xC8),
+                    ("EAP", 0x20, true, 0xE8), ("EAP", 0x20, false, 0xC8),
+                    ("AP_293", 0x01, true, 0xC9), ("EAP", 0x20, true, 0xE8),
+                    ("AP_293", 0x01, true, 0xC9)
+                ]
+                var expectedWrites: [UInt8] = []
+                for (key, mask, on, expected) in steps {
+                    if direct { await engine.setR79Flag(mask, on: on) } else { await engine.toggle(key) }
+                    expectedWrites.append(expected)
+                    try rulesCheck(ble.writes == expectedWrites && engine.flags == expected
+                                   && engine.intentFlags == expected && ble.deviceFlags == expected,
+                                   "real wrapper did not honor last-opened-wins or verified state")
+                    try rulesCheck(engine.flags & 0xDE == 0xC8, "real wrapper changed an unrelated bit")
+                }
+                // Closing an already-OFF side must preserve the active opposite side.
+                await engine.setR79Flag(0x20, on: false)
+                try rulesCheck(ble.writes.last == 0xC9 && engine.flags == 0xC9, "closing EAP also closed AP")
+                await engine.setR79Flag(0x20, on: true)
+                await engine.setR79Flag(0x01, on: false)
+                try rulesCheck(ble.writes.last == 0xE8 && engine.flags == 0xE8, "closing AP also closed EAP")
+                cases.append("\(channel)_\(direct ? "raw" : "named")_mutual_exclusion")
+            }
+
+            for initial: UInt8 in [0x21, 0xA5, 0xFF] {
+                let (ble, engine) = try await connected {
+                    $0.deviceFlags = initial; $0.covertAvailable = covert
+                }
+                try rulesCheck(engine.flags == initial && engine.intentFlags == initial && ble.writes.isEmpty,
+                               "initial conflict was silently normalized")
+                try rulesCheck(engine.confirmCurrentV3Firmware(), "conflict declaration failed")
+                let read = await engine.readState()
+                try rulesCheck(read && engine.status?.flags == initial && engine.flags == initial
+                               && settingFrameCount(ble) == 0, "read-only conflict sent a setting or normalized flags")
+                let logStart = ble.logs.count
+                await engine.toggle("TLSSC_3FD")
+                await engine.toggle("SUMMON")
+                await engine.setR79Flag(0x04, on: true)
+                await engine.setR79Flag(0x04, on: false)
+                await engine.setR79Flag(0x21, on: true)
+                try rulesCheck(ble.writes.isEmpty && settingFrameCount(ble) == 0
+                               && engine.flags == initial && engine.intentFlags == initial,
+                               "unrelated or combined-0x21 operation wrote a conflict target")
+                try rulesCheck(ble.logs.dropFirst(logStart).contains { $0.contains("互斥") || $0.contains("冲突") },
+                               "conflict rejection did not explain the conflict")
+                try rulesCheck(switchSuccessCount(ble) == 0, "rejected conflict reported success")
+                await engine.toggle("AP_293")
+                try rulesCheck(ble.writes == [initial & 0xFE] && engine.flags == initial & 0xFE,
+                               "closing AP did not preserve EAP while resolving conflict")
+                ble.deviceFlags = initial
+                let reread = await engine.readState()
+                try rulesCheck(reread && engine.flags == initial, "second conflict read was normalized")
+                await engine.toggle("EAP")
+                try rulesCheck(ble.writes.last == initial & 0xDF && engine.flags == initial & 0xDF,
+                               "closing EAP did not preserve AP while resolving conflict")
+                await engine.setR79Flag(0x21, on: false)
+                try rulesCheck(ble.writes.last == initial & 0xDE && engine.flags == initial & 0xDE,
+                               "combined AP/EAP close was rejected or lost unrelated bits")
+                cases.append("\(channel)_read_conflict_\(initial)")
+            }
+
+            do {
+                let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
+                try rulesCheck(engine.confirmCurrentV3Firmware(), "combined fixture declaration failed")
+                await engine.setR79Flag(0x21, on: true)
+                try rulesCheck(ble.writes.isEmpty && settingFrameCount(ble) == 0 && engine.flags == 0,
+                               "combined 0x21 direct API wrote from a valid initial state")
+                cases.append("\(channel)_combined21_valid_state")
+            }
+
+            for direct in [false, true] {
+                for mask: UInt8 in [0x01, 0x20] {
+                    let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
+                    try rulesCheck(engine.confirmCurrentV3Firmware(), "fresh flags declaration failed")
+                    // The displayed snapshot is clear; the device gains the opposite side and unrelated bits.
+                    ble.deviceFlags = mask == 0x01 ? 0xFA : 0xDB
+                    if direct { await engine.setR79Flag(mask, on: true) }
+                    else { await engine.toggle(mask == 0x01 ? "AP_293" : "EAP") }
+                    let expected: UInt8 = mask == 0x01 ? 0xDB : 0xFA
+                    try rulesCheck(ble.writes == [expected] && engine.flags == expected && engine.intentFlags == expected,
+                                   "write did not use fresh external flags for bilateral exclusion")
+                    cases.append("\(channel)_fresh_\(direct ? "raw" : "named")_\(mask)")
+                }
+            }
+
+            for direct in [false, true] {
+                let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
+                try rulesCheck(engine.confirmCurrentV3Firmware(), "fresh conflict declaration failed")
+                ble.deviceFlags = 0xA5
+                if direct { await engine.setR79Flag(0x02, on: true) }
+                else { await engine.toggle("TLSSC_3FD") }
+                try rulesCheck(ble.writes.isEmpty && settingFrameCount(ble) == 0
+                               && engine.flags == 0xA5 && engine.intentFlags == 0xA5,
+                               "external conflict appearing after the displayed snapshot allowed an unrelated setting")
+                try rulesCheck(switchSuccessCount(ble) == 0
+                               && ble.logs.contains { $0.contains("互斥") || $0.contains("冲突") },
+                               "fresh conflict rejection reported success or omitted the conflict reason")
+                cases.append("\(channel)_fresh_conflict_\(direct ? "raw" : "named")")
+            }
+
+            for operation in ["named", "raw", "allOff"] {
+                for failure in ["write", "mismatch", "ack"] {
+                    let (ble, engine) = try await connected {
+                        $0.deviceFlags = 0xE8; $0.covertAvailable = covert
+                        $0.failWrites = failure == "write"
+                        $0.ignoreWrites = failure == "mismatch"
+                        $0.loseWriteAck = failure == "ack"
+                    }
+                    try rulesCheck(engine.confirmCurrentV3Firmware(), "failure declaration failed")
+                    if operation == "named" { await engine.toggle("AP_293") }
+                    else if operation == "raw" { await engine.setR79Flag(0x01, on: true) }
+                    else { await engine.allOff() }
+                    let target: UInt8 = operation == "allOff" ? 0x08 : 0xC9
+                    if failure == "ack" {
+                        try rulesCheck(ble.writes == [target] && engine.flags == target && engine.intentFlags == target
+                                       && settingFrameCount(ble) == 1 && switchSuccessCount(ble) > 0,
+                                       "lost ACK skipped readback, duplicated a setting, or lost verified success")
+                    } else {
+                        try rulesCheck(engine.flags == 0xE8 && engine.intentFlags == 0xE8 && switchSuccessCount(ble) == 0,
+                                       "failed or mismatched write reported success or leaked target state")
+                        try rulesCheck(ble.writes == (failure == "write" ? [] : [target]),
+                                       "write-failure fixture did not execute the intended save path")
+                        try rulesCheck(ble.logs.contains { failure == "write" ? $0.contains("失败") : $0.contains("≠") },
+                                       "failed or mismatched write had no diagnostic")
+                    }
+                    cases.append("\(channel)_\(operation)_\(failure)")
+                }
+            }
+        }
+        print("SWITCH_RULES_REGRESSION_OK cases=\(cases.count) assertions=\(switchRulesAssertions) pure_targets=\(pureTargets) scenarios=\(cases.joined(separator: ","))")
+    }
+
+    static func v3FirmwareRecognition() async throws {
+        let assertionStart = assertions
+        var cases: [String] = []
+        do {
+            let ble = XTBoxBLE()
+            let engine = XTBoxEngine(ble: ble)
+            try check(!engine.confirmCurrentV3Firmware() && !engine.v3FirmwareConfirmed,
+                      "offline user confirmation invented V3 capability")
+            try check(ble.requests.isEmpty && ble.writes.isEmpty, "offline confirmation touched BLE")
+            cases.append("offline")
+        }
+        for covert in [false, true] {
+            for initial: UInt8 in [0x00, 0x20, 0x40, 0x60, 0xD5, 0xFF] {
+                let (ble, engine) = try await connected {
+                    $0.deviceFlags = initial; $0.covertAvailable = covert
+                    $0.reportedVersion = "MCU_V1.1.49_261105"
+                }
+                let before = ble.requests.count
+                try check(engine.recognizedSwitchValue("EAP") == nil && engine.recognizedSwitchValue("SUMMON") == nil
+                          && !engine.v3FirmwareConfirmed,
+                          "shared ordinary firmware version automatically enabled V3")
+                try check(engine.confirmCurrentV3Firmware(), "valid connected V3 declaration rejected")
+                try check(ble.requests.count == before && ble.writes.isEmpty && ble.deviceFlags == initial,
+                          "V3 declaration sent a query, setting, or activation command")
+                try check(engine.v3FirmwareConfirmed && engine.recognizedSwitchMask == 0x77,
+                          "V3 declaration did not add exactly EAP 0x20 and SUMMON 0x40")
+                try check(engine.recognizedSwitchValue("EAP") == (initial & 0x20 != 0),
+                          "EAP declaration manufactured ON instead of using device readback")
+                try check(engine.recognizedSwitchValue("SUMMON") == (initial & 0x40 != 0),
+                          "V3 declaration manufactured SUMMON ON instead of device readback")
+                try check(engine.recognizedSwitchValue("GOG") == nil, "V3 declaration unlocked unknown GOG")
+                engine.selectedFirmware = XTBoxEngine.Firmware(id: "autopark_pending_file", label: "待刷文件",
+                                                               note: "", group: "Tests", url: nil, data: [])
+                try check(engine.v3FirmwareConfirmed, "pending file selection changed the installed-firmware declaration")
+                var expected = initial
+                var expectedWrites: [UInt8] = []
+                for key in ["EAP", "EAP", "SUMMON", "SUMMON"] {
+                    let desiredOn = key == "EAP" ? expected & 0x20 == 0 : expected & 0x40 == 0
+                    guard let target = referenceNamedTarget(expected, key, on: desiredOn) else {
+                        throw XTBLEError.unexpected("V3 fixture unexpectedly retained an AP/EAP conflict")
+                    }
+                    expected = target
+                    expectedWrites.append(target)
+                    await engine.toggle(key)
+                    try check(ble.writes == expectedWrites && engine.flags == expected,
+                              "V3 toggle did not apply mutual exclusion, preserve unrelated bits, or verify readback")
+                }
+                await engine.allOff()
+                expected = initial & 0x18
+                try check(ble.writes.last == expected && engine.flags == expected,
+                          "allOff did not clear every bit except 0x08/0x10")
+                try check((engine.flags & 0x18) == (initial & 0x18) && engine.flags & 0xE7 == 0,
+                          "V3 allOff lost mode bits or retained EAP, SUMMON, AP, or reserved 0x80")
+                try check(engine.clearCurrentV3FirmwareConfirmation() && !engine.v3FirmwareConfirmed,
+                          "user could not withdraw V3 declaration")
+                let after = ble.requests.count
+                await engine.toggle("EAP")
+                await engine.toggle("SUMMON")
+                try check(engine.recognizedSwitchMask == 0x17 && ble.requests.count == after,
+                          "withdrawn V3 declaration still permitted device work")
+                cases.append("channel_\(covert ? "covert" : "v5")_flags_\(initial)")
+            }
+        }
+        do {
+            let (ble, engine) = try await connected { $0.deviceFlags = 0 }
+            try check(engine.confirmCurrentV3Firmware(), "freshness fixture confirmation failed")
+            ble.deviceFlags = 0xD5
+            await engine.toggle("EAP")
+            try check(ble.writes == [0xF4] && engine.flags == 0xF4,
+                      "EAP write did not clear fresh AP while preserving unrelated external flags")
+            await engine.setR79Flag(0x20, on: false)
+            try check(ble.writes.last == 0xD4, "confirmed direct EAP close failed or restored AP")
+            ble.deviceFlags = 0xA5
+            let beforeConflict = ble.writes.count
+            await engine.toggle("SUMMON")
+            try check(ble.writes.count == beforeConflict && engine.flags == 0xA5,
+                      "SUMMON changed an existing fresh AP/EAP conflict")
+            await engine.setR79Flag(0x40, on: true)
+            try check(ble.writes.count == beforeConflict && engine.flags == 0xA5,
+                      "direct SUMMON silently normalized an AP/EAP conflict")
+            await engine.setR79Flag(0x01, on: false)
+            try check(ble.writes.last == 0xA4, "closing AP did not resolve the existing conflict")
+            await engine.setR79Flag(0x40, on: true)
+            try check(ble.writes.last == 0xE4 && engine.flags == 0xE4, "confirmed direct SUMMON write failed")
+            await engine.setR79Flag(0x60, on: false)
+            try check(ble.writes.last == 0x84 && engine.flags == 0x84, "combined recognized V3 mask failed")
+            let before = ble.requests.count
+            await engine.setR79Flag(0x68, on: true)
+            try check(ble.requests.count == before, "mixed V3 and unknown GOG bits were accepted")
+            cases.append("fresh_flags_and_direct_write")
+        }
+        do {
+            let (ble, engine) = try await connected()
+            try check(engine.confirmCurrentV3Firmware(), "version fixture confirmation failed")
+            ble.reportedVersion = "MCU_DIFFERENT_BUILD"
+            await engine.toggle("EAP")
+            try check(!engine.v3FirmwareConfirmed && engine.recognizedSwitchValue("EAP") == nil
+                      && engine.recognizedSwitchValue("SUMMON") == nil && ble.writes.isEmpty, "firmware version change retained V3 permission during pre-write refresh")
+            cases.append("version_change")
+        }
+        do {
+            let (ble, engine) = try await connected()
+            try check(engine.confirmCurrentV3Firmware(), "read failure fixture confirmation failed")
+            ble.failVersion = true
+            let noVersion = await engine.readState()
+            try check(noVersion && engine.v3FirmwareConfirmed, "transient version timeout discarded same-connection V3 declaration")
+            ble.failReads = true
+            let failed = await engine.readState()
+            try check(!failed && engine.status == nil && engine.recognizedSwitchMask == 0,
+                      "V3 declaration converted failed state synchronization into a known value")
+            try check(!engine.confirmCurrentV3Firmware(), "missing device state accepted a new V3 declaration")
+            await engine.toggle("EAP")
+            await engine.toggle("SUMMON")
+            try check(ble.writes.isEmpty, "failed V3 state synchronization allowed a write")
+            ble.failReads = false
+            ble.state = .idle
+            try check(!engine.v3FirmwareConfirmed, "disconnect retained V3 declaration")
+            ble.state = .ready
+            try await settle { engine.status != nil && !engine.isReading }
+            try check(engine.recognizedSwitchValue("EAP") == nil && engine.recognizedSwitchValue("SUMMON") == nil
+                      && engine.recognizedSwitchMask == 0x17,
+                      "reconnect inherited old V3 declaration")
+            cases.append("read_failures_and_reconnect")
+        }
+        do {
+            let (ble, engine) = try await connected()
+            try check(engine.confirmCurrentV3Firmware(), "busy fixture confirmation failed")
+            ble.holdNextPageOne = true
+            let reading = Task { await engine.readState() }
+            try await settle { ble.heldReply != nil }
+            let before = ble.requests.count
+            try check(!engine.confirmCurrentV3Firmware() && !engine.clearCurrentV3FirmwareConfirmation(),
+                      "busy read allowed confirmation mutation")
+            try check(ble.requests.count == before, "busy confirmation initiated extra work")
+            try resumePage(ble)
+            let result = await reading.value
+            try check(result && engine.v3FirmwareConfirmed, "same-version refresh lost V3 declaration")
+            engine.selectedFirmware = minimumFirmware()
+            engine.flashRetries = 1
+            ble.failOTAInfo = true
+            await engine.flash()
+            try check(!engine.v3FirmwareConfirmed && engine.otaState == .idle && engine.otaFailed,
+                      "starting OTA retained V3 declaration or failure was not released")
+            cases.append("read_interlock_and_ota_reset")
+        }
+        do {
+            let (ble, engine) = try await connected { $0.failSettings = true }
+            let before = ble.requests.count
+            try check(!engine.confirmCurrentV3Firmware() && !engine.v3FirmwareConfirmed,
+                      "covert settings missing but confirmation enabled writes")
+            try check(ble.requests.count == before && ble.writes.isEmpty, "rejected declaration touched transport")
+            cases.append("missing_covert_settings")
+        }
+        print("V3_FIRMWARE_REGRESSION_OK cases=\(cases.count) assertions=\(assertions - assertionStart) scenarios=\(cases.joined(separator: ","))")
     }
 
     static func main() async throws {
@@ -634,11 +1209,9 @@ struct SwitchSyncRegression {
                 try check(XTBoxEngine.isSwitchOn(flags,key) == expected,"Engine bit table mismatch")
                 try check(XTSwitch.flagOn(flags,key) == expected,"Core bit table mismatch")
                 for desiredOn in [false, true] {
-                    let setBit = desiredOn != (key == "GOG")
-                    var target = setBit ? flags | masks[index] : flags & ~masks[index]
-                    if key == "GOG", desiredOn { target |= 0x10 }
+                    let target = referenceNamedTarget(flags, key, on: desiredOn)
                     try check(XTBoxEngine.switchTarget(flags,key,on:desiredOn) == target,
-                              "pure toggle target changed inverse, prerequisite, or unrelated bits")
+                              "pure toggle target changed mutual exclusion, inverse, prerequisite, or unrelated bits")
                 }
             }
         }
@@ -733,13 +1306,13 @@ struct SwitchSyncRegression {
         let (directPeer, directEngine)=try await connected { $0.deviceFlags=0xF0 }
         await directEngine.setR79Flag(0x03,on:true)
         await directEngine.setR79Flag(0x03,on:false)
-        try check(directPeer.writes == [0xF3,0xF0] && directEngine.flags == 0xF0,
-                  "recognized direct-bit write lost unknown or reserved bits")
+        try check(directPeer.writes == [0xD3,0xD0] && directEngine.flags == 0xD0,
+                  "recognized direct-bit write failed AP/EAP exclusion or lost unrelated bits")
         // Preserve changes made externally since the displayed snapshot; do not flip a fresh bit blindly.
         let (peer, app)=try await connected { $0.deviceFlags=0x28 }
         peer.deviceFlags=0x6A
         await app.toggle("AP_293")
-        try check(peer.writes == [0x6B] && app.flags == 0x6B,"write lost externally changed unrelated bits")
+        try check(peer.writes == [0x4B] && app.flags == 0x4B,"write failed to exclude fresh EAP or lost externally changed unrelated bits")
         peer.deviceFlags=0x6A
         await app.toggle("AP_293") // display was ON; fresh device already OFF: keep it OFF.
         try check(peer.writes.last == 0x6A,"write inverted the user's intended target after refresh")
@@ -800,10 +1373,11 @@ struct SwitchSyncRegression {
         for initial: UInt8 in [0x00,0x08,0x77,0x7F,0xFF] {
             let (offPeer, offEngine)=try await connected { $0.deviceFlags=initial }
             await offEngine.allOff()
-            let expected = initial & ~UInt8(0x07)
+            let expected = initial & 0x18
             try check(offPeer.writes == [expected] && offPeer.deviceFlags == expected
-                      && offEngine.flags == expected,"allOff changed unknown, mode, or reserved bits")
-            try check((offPeer.deviceFlags & 0xF8) == (initial & 0xF8),"allOff lost a preserved bit")
+                      && offEngine.flags == expected,"allOff did not keep exactly the original 0x08/0x10 bits")
+            try check((offPeer.deviceFlags & 0x18) == (initial & 0x18) && offPeer.deviceFlags & 0xE7 == 0,
+                      "allOff lost a mode bit or retained an unconfirmed/reserved feature")
         }
         // An old connection's suspended response must not overwrite a new snapshot.
         let delayed=XTBoxBLE(); delayed.holdNextPageOne=true
@@ -821,6 +1395,8 @@ struct SwitchSyncRegression {
         for _ in 0..<20 { await Task.yield() }
         try check(delayedEngine.status?.flags == 8 && delayedEngine.flags == 8,"late old-session reply overwrote new state")
         print("SWITCH_SYNC_REGRESSION_OK snapshots=\(snapshots) assertions=\(assertions) bit_patterns=256")
-        try await writeChannelRecovery()
+        try await v3FirmwareRecognition()
+        try await switchRulesRegression()
+        try await automaticFlashCleanup()
     }
 }

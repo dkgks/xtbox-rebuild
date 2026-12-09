@@ -373,8 +373,10 @@ struct BLEReplyRegression {
             ("连接已断开：peer reset", .warning), ("包 #1 被拒（第 2 次）：status=0x03", .warning),
             ("进入升级模式未确认（第 1 次）：status=0x01", .warning),
             ("bootloader 第 2 次重试：timeout", .error),
-            ("读取完成", .success), ("小特盒子已重新连接，刷写锁定已解除", .success),
-            ("全部关闭完成（保留模式位）", .success), ("🔓 已解除写通道锁定", .success)
+            ("重连超时，请重新连接；本次刷写已结束，本地占用已释放", .warning),
+            ("固件更新完成，状态未同步，请重新连接或刷新", .warning),
+            ("读取完成", .success), ("小特盒子已重新连接，状态已刷新", .success),
+            ("全部关闭完成（保留模式位）", .success)
         ]
         for (original, level) in severities {
             try run("severity and reason preservation: \(original)") {

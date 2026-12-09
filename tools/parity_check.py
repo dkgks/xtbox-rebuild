@@ -72,8 +72,8 @@ EXPECT = [
 ]
 
 
-# 原版 App 的开关文案 —— 本轮按镜像站（index.html / app.js 的 SW_DEFS）重写，
-# 这些字样故意不再出现；保留在这里是为了说清"少了什么、换成了什么"，不是遗漏。
+# 原版 App 文案的迁移记录 —— 原文保留，右列记录当前名称或说明。
+# 已恢复的名称单独注明；本表仅解释历史迁移，不免除下方语料检查。
 RELABELED = [
     ("界面文案", "本地直连 · 无后端 · 数据不出口", "已删除（按要求去掉头部副标题）"),
     ("界面文案", "XT盒子 iOS 1.0", "小特盒子 2.0（改名）"),
@@ -82,10 +82,10 @@ RELABELED = [
     ("固件表", "Model YL 专用 1.1.49", "已删除（版本对照板块下线）"),
     ("固件表", "仅 YL，未实车验收", "已删除（版本对照板块下线）"),
     ("界面文案", "辅助功能开关", "功能开关（去掉 2 · 序号）"),
-    ("界面文案", "红绿灯自动启停", "0x3FD 红绿灯启停"),
+    ("界面文案", "红绿灯自动启停", "红绿灯自动启停（本轮恢复原始镜像站名称）"),
     ("界面文案", "绕过 / 召唤解锁", "EAP 界面层级注入 + 召唤解锁（拆成两行）"),
-    ("界面文案", "以上两项是红绿灯启停的子功能，需要 V-R4 固件；母开关关闭时它们不生效。", "红灯停稳后绿灯亮自动起步（须固件支持；还须开下面的闸门使能）"),
-    ("界面文案", "把已开启的辅助功能一次性关掉。模式位（高速门控 / 绿灯续行）会保留，不会被误清。", "「全部关闭」只清功能位，模式位…保留，不会被误清。"),
+    ("界面文案", "以上两项是红绿灯启停的子功能，需要 V-R4 固件；母开关关闭时它们不生效。", "绿灯续行：开启时同步开启高速自动暂停。"),
+    ("界面文案", "把已开启的辅助功能一次性关掉。模式位（高速门控 / 绿灯续行）会保留，不会被误清。", "保留绿灯续行（0x08）和高速自动暂停（0x10）的当前状态，其余开关全部关闭，包括 EAP 界面层级注入和召唤解锁。"),
 ]
 
 # 对齐镜像站后必须出现的新文案（正向校验：漏了就是没对齐）
@@ -131,12 +131,28 @@ ADDED = [
 # 不跳过检查、不减少检查点；匹配替换项会单独显示 REVISED，避免冒称逐字一致。
 REVISED_TEXT = {
     "服务就绪，单次写入上限 ": "服务与通知就绪，单次写入上限 ",
+    "⚠️ 等待盒子重启超时；确认盒子正常后可手动解除锁定": "⚠️ 重连超时，请重新连接；本次刷写已结束，本地占用已释放",
     "危险帧守卫拦下 144/0（门控字节 ": "危险帧守卫拦下 TX 144/0",
     "ℹ️ 144/0 门控字节 0x%02X（照官方逻辑放行）": "保存指令已被门禁拦截",
     "连上盒子后，这里会列出可开/关的功能，勾选即时写入盒子并自动回读校验。": "连接盒子并同步状态后，仅已识别的开关可操作。未识别项保持灰色「—」，写入后以盒子实际回读为准。",
     "带 🔒 的行要刷改造固件才解锁：到「固件」页换一版改造固件刷进去，回来锁就开了。": "标注「需固件支持」的功能是否生效，取决于盒子当前固件及车辆条件。待刷文件的选择不代表设备已支持；状态读回一致也不等于功能效果已通过实车验证。",
     "开关改动会立即写入盒子。写入后自动回读校验，回读一致才算成功。": "开关改动会立即写入盒子。写入后自动回读校验，回读一致表示设置位已同步。",
+    "0x293 全程 AP": "AP自动变道",
+    "自动变道 / AP 注入": "启用 AP 自动变道；与 EAP 界面层级注入互斥，开启时关闭 EAP，后打开的生效。",
+    "0x3FD 红绿灯启停": "红绿灯自动启停",
+    "交通灯识别启停": "识别红绿灯并自动启停（以当前固件与车辆条件为准）。",
+    "↳ 绿灯续行使能": "高速自动暂停",
+    "0x3C2 免打扰": "辅助AP提醒",
+    "方向盘滚轮抑制": "控制辅助 AP 提醒。",
+    "⚠ 闸门使能未开，此功能不会生效": "高速自动暂停当前关闭",
     "展开完整说明": "展开说明",
+}
+
+
+# 明确删除项：完整保留 EXPECT 的原始来源，不拿无关新文案替代。
+# RETIRED 是本轮产品决定的迁移记录，并非二进制逐字命中证明；控件缺席由 UI 断言检查。
+RETIRED_TEXT = {
+    "解除写通道锁定": "按用户要求删除手动操作及占位；刷写结束由引擎自动释放占用并刷新状态",
 }
 
 
@@ -227,6 +243,10 @@ def contains_text(blob, text):
 
 
 def match_text(blob, text):
+    retirement = RETIRED_TEXT.get(text)
+    if retirement:
+        # 优先说明删除决定，避免历史日志中的同名子串被误报成仍存在的 UI。
+        return True, "RETIRED", text + " → " + retirement
     if contains_text(blob, text):
         return True, "FOUND  ", text
     replacement = REVISED_TEXT.get(text)
@@ -246,6 +266,7 @@ def main():
         blob = z.read(name)
 
     ok = miss = 0
+    outcomes = dict.fromkeys(("FOUND", "REVISED", "RETIRED", "MISSING"), 0)
     missing = []
     last_group = None
     for group, text in EXPECT:
@@ -253,6 +274,7 @@ def main():
             print(f"\n[{group}]")
             last_group = group
         found, verdict, description = match_text(blob, text)
+        outcomes[verdict.strip()] += 1
         print(f"  {verdict}  {description}")
         if found:
             ok += 1
@@ -260,7 +282,7 @@ def main():
             miss += 1
             missing.append((group, text))
 
-    print(f"\n合计 FOUND {ok}   MISSING {miss}")
+    print("\n原版来源 outcome：" + "   ".join(f"{kind} {count}" for kind, count in outcomes.items()))
     if missing:
         print("缺失项：")
         for g, t in missing:
@@ -268,8 +290,10 @@ def main():
 
     print("\n[镜像站对齐]")
     m_ok = m_miss = 0
+    mirror_outcomes = dict.fromkeys(outcomes, 0)
     for group, text in MIRROR:
         found, verdict, description = match_text(blob, text)
+        mirror_outcomes[verdict.strip()] += 1
         print(f"  {verdict}  [{group}] {description}")
         if found:
             m_ok += 1
@@ -284,12 +308,15 @@ def main():
         if found: a_ok += 1
         else:     a_miss += 1
 
-    print("\n[按镜像站重写（原版文案，主动弃用）]")
+    print("\n[历史文案迁移（右列为当前语义）]")
     for group, text, new in RELABELED:
         print(f"  RELABELED  {text}  →  {new}")
 
+    print("\n镜像站 outcome：" + "   ".join(f"{kind} {count}" for kind, count in mirror_outcomes.items()))
+    print(f"新增 outcome：FOUND {a_ok}   MISSING {a_miss}")
     print("\nREVISED 为上方明确列出的有意修订检查点，不表示与原版或镜像站逐字一致。")
-    print(f"\n汇总：原版语料 {ok}/{ok + miss}   镜像站文案 {m_ok}/{m_ok + m_miss}   新增文案 {a_ok}/{a_ok + a_miss}")
+    print("RETIRED 保留完整原始来源并记录明确删除决定，不计为 FOUND；不证明当前二进制存在该控件。")
+    print(f"\n汇总：原版来源检查通过 {ok}/{ok + miss}   镜像站文案 {m_ok}/{m_ok + m_miss}   新增文案 {a_ok}/{a_ok + a_miss}")
     return 0 if (miss == 0 and m_miss == 0 and a_miss == 0) else 1
 
 

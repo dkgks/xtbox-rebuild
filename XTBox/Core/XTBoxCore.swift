@@ -289,8 +289,8 @@ enum XTSwitch {
         let cnt293Can2: UInt32
         let cnt3fdCan1: UInt32
         let bigEndian: Bool
-        let cnt331Raw: UInt8
-        let cnt331: Int
+        let cnt331Raw: UInt8?
+        let cnt331: Int?
         let diagPatched: Bool
     }
 
@@ -439,7 +439,7 @@ enum XTSwitch {
                 | UInt32(img[o + 1]) << 8 | UInt32(img[o])
         }
 
-        let cnt331Raw = img.count > 48 ? img[48] : 0
+        let cnt331Raw: UInt8? = img.count > XTO.swImageLen ? img[48] : nil
         let diagPatched = (img[5] & 0x08) != 0
 
         return Status(flags: img[4],
@@ -457,7 +457,7 @@ enum XTSwitch {
                       cnt3fdCan1: u32(44),
                       bigEndian: big,
                       cnt331Raw: cnt331Raw,
-                      cnt331: Int(cnt331Raw),
+                      cnt331: cnt331Raw.map(Int.init),
                       diagPatched: diagPatched)
     }
 
@@ -772,7 +772,7 @@ struct XTLogStore {
         let caution = ["⚠", "失败", "超时", "不符", "被拒", "未同步", "拒绝", "尚未",
                        "没发现", "没找到", "不支持", "缺少", "未连接", "断开", "拦截", "重试", "未确认"]
         if hasWarningSymbol || caution.contains(where: { text.contains($0) }) { return (message, .warning) }
-        let success = ["读取完成", "读取成功", "已重新连接", "全部关闭完成", "已解除写通道锁定"]
+        let success = ["读取完成", "读取成功", "已重新连接", "全部关闭完成"]
         if success.contains(where: { text.contains($0) }) { return (message, .success) }
         return (message, .info)
     }

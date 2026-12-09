@@ -1,9 +1,17 @@
 name: Build unsigned IPA
+run-name: Build unsigned IPA (${{ inputs.build_mode }})
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Build mode (quick skips simulator UI; full runs all regressions)
+        required: true
+        type: choice
+        default: full
+        options:
+          - quick
+          - full
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,6 +24,27 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Record build mode metadata
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p check/regressions
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          metadata = {
+              "build_mode": os.environ["BUILD_MODE"],
+              "github_sha": os.environ["GITHUB_SHA"],
+              "github_run_id": os.environ["GITHUB_RUN_ID"],
+              "ui_run_intent": os.environ["BUILD_MODE"] == "full",
+          }
+          content = json.dumps(metadata, indent=2) + "\n"
+          Path("check/build-mode.json").write_text(content)
+          print(content, end="")
+          PY
 
       - name: Show toolchain
         id: toolchain
@@ -39,15 +68,27 @@ jobs:
             XTBox/Core/XTBoxEngine.swift \
             tools/switch_sync_regression.swift \
             -o check/regressions/switch-sync
-          check/regressions/switch-sync
+          check/regressions/switch-sync | tee check/regressions/switch-sync.log
           xcrun swiftc -swift-version 5 -parse-as-library \
             XTBox/Core/XTBoxCore.swift \
             XTBox/Core/XTBoxBLE.swift \
             tools/ble_reply_regression.swift \
             -o check/regressions/ble-reply
-          check/regressions/ble-reply
+          check/regressions/ble-reply | tee check/regressions/ble-reply.log
+
+      - name: Upload core regression evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: xtbox-core-regression-evidence
+          path: |
+            check/regressions/*.log
+            check/build-mode.json
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Restore compiler module cache
+        if: ${{ inputs.build_mode == 'full' }}
         uses: actions/cache/restore@v4
         continue-on-error: true
         timeout-minutes: 2
@@ -64,6 +105,7 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-xtbox-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-
 
       - name: Prepare iPhone 13 Pro Max simulator
+        if: ${{ inputs.build_mode == 'full' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -108,6 +150,7 @@ jobs:
           PY
 
       - name: Compile UI regression app
+        if: ${{ inputs.build_mode == 'full' }}
         id: compile_ui
         timeout-minutes: 15
         run: |
@@ -127,6 +170,7 @@ jobs:
             | tee check/firmware-ui-build.log
 
       - name: UI regression test firmware popups
+        if: ${{ inputs.build_mode == 'full' }}
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -148,7 +192,7 @@ jobs:
             | tee check/firmware-ui-test.log
 
       - name: Collect UI simulator screenshots and attachments
-        if: always()
+        if: ${{ always() && inputs.build_mode == 'full' }}
         run: |
           set -euo pipefail
           mkdir -p check/firmware-ui-screenshots check/ui-attachments
@@ -163,7 +207,7 @@ jobs:
           fi
 
       - name: Upload UI simulator regression evidence
-        if: always()
+        if: ${{ always() && inputs.build_mode == 'full' }}
         uses: actions/upload-artifact@v4
         with:
           name: xtbox-firmware-ui-regression
@@ -236,7 +280,7 @@ jobs:
           retention-days: 30
 
       - name: Save compiled module cache
-        if: ${{ !cancelled() && steps.compile_ui.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.build_mode == 'full' && steps.compile_ui.outcome == 'success' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         timeout-minutes: 2

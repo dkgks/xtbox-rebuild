@@ -145,6 +145,11 @@ final class XTBoxBLE: NSObject, ObservableObject {
     @Published private(set) var dangerSeenCount: Int = 0
     @Published private(set) var dangerBlockedCount: Int = 0
 
+    /// 自动收尾用连接代次隔离旧请求；主动断开另有独立代次，禁止延时任务重新拉起连接。
+    private(set) var connectionGeneration = UUID()
+    private(set) var userDisconnectGeneration = UUID()
+    var connectedDeviceID: UUID? { peripheral?.identifier }
+
     /// 隐道（改造固件）是否已确认过
     var covertConfirmed = false
 
@@ -210,6 +215,9 @@ final class XTBoxBLE: NSObject, ObservableObject {
 
     func startScan() {
         userDisconnected = false
+        connectionGeneration = UUID()
+        reconnectTask?.cancel()
+        reconnectTask = nil
         scanRequestID = UUID()
         let requestID = scanRequestID
         pendingScan = true
@@ -241,6 +249,7 @@ final class XTBoxBLE: NSObject, ObservableObject {
 
     func disconnect() {
         userDisconnected = true
+        userDisconnectGeneration = UUID()
         scanRequestID = UUID()
         pendingScan = false
         central.stopScan()
@@ -254,6 +263,8 @@ final class XTBoxBLE: NSObject, ObservableObject {
     }
 
     func wantReconnectAfterOTA() {
+        guard !userDisconnected, state != .ready, state != .scanning,
+              state != .connecting, state != .discovering else { return }
         wantReconnect = true
         scheduleReconnect()
     }
@@ -261,6 +272,9 @@ final class XTBoxBLE: NSObject, ObservableObject {
     // MARK: 私有：连接
 
     private func connect(_ p: CBPeripheral) {
+        connectionGeneration = UUID()
+        reconnectTask?.cancel()
+        reconnectTask = nil
         central.stopScan()
         peripheral = p
         p.delegate = self
@@ -270,6 +284,9 @@ final class XTBoxBLE: NSObject, ObservableObject {
     }
 
     private func cleanupConnection() {
+        connectionGeneration = UUID()
+        reconnectTask?.cancel()
+        reconnectTask = nil
         chars.removeAll()
         notifyChars.removeAll()
         pendingCharacteristicServices.removeAll()
@@ -305,20 +322,40 @@ final class XTBoxBLE: NSObject, ObservableObject {
         }
         rescanTries += 1
         let requestID = scanRequestID
+        let generation = connectionGeneration
+        let disconnectGeneration = userDisconnectGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self, self.state != .ready, self.scanRequestID == requestID else { return }
+            guard let self, !self.userDisconnected, !self.wantReconnect,
+                  self.connectionGeneration == generation,
+                  self.userDisconnectGeneration == disconnectGeneration,
+                  self.scanRequestID == requestID, self.state != .ready,
+                  self.state != .scanning, self.state != .connecting,
+                  self.state != .discovering else { return }
             self.startScan()
         }
     }
 
     private func scheduleReconnect() {
-        guard wantReconnect else { return }
+        guard wantReconnect, !userDisconnected, state != .ready,
+              state != .scanning, state != .connecting, state != .discovering else { return }
         reconnectTask?.cancel()
+        let generation = connectionGeneration
+        let disconnectGeneration = userDisconnectGeneration
+        let requestID = scanRequestID
         reconnectTask = Task { [weak self] in
-            guard let self else { return }
-            self.log("尝试重新连接…")
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            await MainActor.run { self.startScan() }
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.wantReconnect, !self.userDisconnected,
+                      self.connectionGeneration == generation,
+                      self.userDisconnectGeneration == disconnectGeneration,
+                      self.scanRequestID == requestID, self.state != .ready,
+                      self.state != .scanning, self.state != .connecting,
+                      self.state != .discovering else { return }
+                self.log("尝试重新连接…")
+                self.startScan()
+            }
         }
     }
 
@@ -338,6 +375,9 @@ final class XTBoxBLE: NSObject, ObservableObject {
             return
         }
         let hasOTA = chars[XTO.uuidOTAWrite] != nil || chars[XTO.uuidNUSRX] != nil
+        wantReconnect = false
+        reconnectTask?.cancel()
+        reconnectTask = nil
         state = .ready
         rescanTries = 0
         deviceName = peripheral?.name ?? ""
