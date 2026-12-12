@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""发布 Xiaote Box 正式 GitHub Release（tag + release + IPA asset）。
+
+为什么要有这个脚本
+------------------
+GitHub Actions 的 artifact 只保留 30 天，过期就消失；Release asset 是永久的。
+本脚本把已经过完整回归验证的未签名 IPA 从本地交付目录挂到 Release 上，
+让「下载即用」有稳定地址。
+
+设计约束
+--------
+* 只用 Python 标准库（urllib），不装 requests，Mac / Linux 通用。
+* token 只从环境变量 GH_TOKEN 读取，不写死、不落盘、不打印（打印时一律打码）。
+* 默认 dry-run：只打印将要做的四步，不发任何网络请求；真跑必须显式 --apply。
+* 完全幂等：tag / release / asset 只要在远端已存在且与本地预期一致，就跳过，
+  重复执行不会报错、不会产生重复 asset（GitHub 同名 asset 会 422）。
+
+用法
+----
+    # 自验（不发请求）
+    python3 scripts/publish-release.py --dry-run
+
+    # 真跑（需要 GH_TOKEN 在环境里；本机 bash 没有 token 时用宿主转发工具）
+    GH_TOKEN=... python3 scripts/publish-release.py --apply
+
+退出码：0 成功或已存在（幂等）；1 校验失败 / 远端状态冲突；2 参数或环境错误。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# ---------------------------------------------------------------- 发布参数
+
+OWNER = "yige5d"
+REPO = "XTBox-refresh"
+TAG = "v2.0.26"
+TAG_MESSAGE = "Xiaote Box 2.0 (26) — 已验证未签名 IPA"
+# tag 指向「产生这个 IPA 的那次构建」的 head_sha，而不是当前 main 的 head。
+# main 之后的提交只改了文档（账号链接），不影响二进制。
+TARGET_SHA = "a5e3d324c2ee22d5a1d7fa5a9e8600e580a02a5c"
+
+ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
+
+# 交付目录在仓库里的相对位置（自 01-工程/XiaoteBox 往上找到仓库根之后的路径）。
+# IPA 不进 Git（1.1 MB 二进制 + 交付产物），所以 clone 出来永远没有它，
+# 那种情况下必须用 --ipa 指到本地交付目录，脚本不做静默降级。
+_IPA_REL = ("02-交付", "XiaoteBox-delivery",
+            "main-full-48939045097-a1", "XiaoteBox-2.0-unsigned.ipa")
+
+
+def _locate_ipa() -> tuple[str, list[str]]:
+    """从脚本目录逐级向上找交付 IPA。
+
+    本仓库有两种合法布局，硬编码固定层数只会在其中一种下失效：
+      * 深布局（本地工作区）：<仓库根>/01-工程/XiaoteBox/scripts/ → 向上 4 层到仓库根
+      * 浅布局（GitHub clone）：<仓库根>/scripts/              → 向上 2 层到仓库根
+    向上搜索对两种都成立，找不到就返回兜底路径 + 已搜过的目录，交给调用方报错。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    searched: list[str] = []
+    cur = here
+    for _ in range(8):
+        cand = os.path.join(cur, *_IPA_REL)
+        searched.append(os.path.dirname(cand))
+        if os.path.isfile(cand):
+            return cand, searched
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return os.path.join(here, *_IPA_REL), searched
+
+
+# 默认路径自动定位，允许用 --ipa 覆盖。
+DEFAULT_IPA, _IPA_SEARCHED = _locate_ipa()
+
+# 交付包里的事实数据：任何一项与本地文件不符就中止，避免挂错包。
+EXPECTED_SIZE = 1_160_007
+EXPECTED_SHA256 = "e4247f74ea369220ccca7027f359f04d7856dc456ad6b846c89b0e9e187b4705"
+
+RELEASE_NAME = "Xiaote Box 2.0 (26) — 未签名 IPA"
+
+RELEASE_BODY = """\
+Xiaote Box **2.0 (26)** 第一个正式 Release。附件是**未签名 IPA**，来自一次完整回归全部通过的构建。
+
+## 产物
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `XiaoteBox-2.0-unsigned.ipa` |
+| 大小 | **1,160,007 B**（约 1.11 MB） |
+| SHA-256 | `e4247f74ea369220ccca7027f359f04d7856dc456ad6b846c89b0e9e187b4705` |
+| Bundle ID | `cn.yige5d.xt` |
+| 版本 | `CFBundleShortVersionString` = `2.0`，`CFBundleVersion` = `26` |
+| 显示名 | Xiaote Box 2.0 |
+| 最低系统 | iOS / iPadOS 15.0 |
+| 架构 | arm64（`UIDeviceFamily` = [1, 2]，iPhone + iPad） |
+| 签名 | **未签名**（需自行签名安装） |
+| 内置固件 | **12 个，合计 653,224 B** |
+
+## 构建来源
+
+| 项 | 值 |
+| --- | --- |
+| 工作流 | `Build unsigned IPA`（`workflow_dispatch`，`build_mode=full`） |
+| Run | [48939045097](https://github.com/yige5d/XTBox-refresh/actions/runs/48939045097) — success |
+| head_sha | `a5e3d324c2ee22d5a1d7fa5a9e8600e580a02a5c` |
+| 构建耗时 | **1741 s = 29 分 01 秒**（云端，macos-15-intel） |
+| Runner | GitHub Actions `macos-15-intel` |
+
+回归共 8 组、全部通过：开关同步（36 744 断言）、开关规则（353 860 断言）、V3 固件、操作反馈、
+OTA（13 场景）、自动刷写清理、BLE 回包路由、日志摘要。模拟器 UI 回归覆盖默认 / XXXL / AX3 /
+本机文件删除四套布局，截图证据留在该次 Actions run 的 artifact 中。
+
+## 安装（未签名，需自己签）
+
+本 IPA 不含任何签名，直接拖进设备是装不上的，必须由你用自己的证书或工具重签：
+
+- **TrollStore**（iOS 14.0–17.x，受支持版本）：把 IPA 传到设备后用 TrollStore 打开安装，无需证书。
+- **Sideloadly / AltStore / Xcode**：用你自己的 Apple ID 或开发者证书重签后安装；
+  AltStore 类方案需要每 7 天续签（免费 Apple ID）。
+
+签名后 App 的 Bundle ID 与你证书的 profile 必须匹配，否则安装会失败。
+
+## 未覆盖项（本版明确未验证）
+
+- **真机签名安装与首次启动**：本包在云端只做编译打包，未在真机上签名安装运行。
+- **真机 BLE 连接与真实 OTA 刷写**：BLE 编解码、队列与路由有单元回归覆盖，
+  但没有接真实硬件跑过连接、断连重连与刷后设备状态。
+- **真机分享面板**：本轮已移除分享导入路径，系统分享面板未在真机验证。
+- **iOS / iPadOS 27 及更高版本**：未测试，不保证可用。
+
+## 边界声明
+
+本项目仅用于**自有设备**的调试与固件管理。请只在你拥有或已获明确授权的设备上使用；
+因误刷、错刷、断电或固件与本机型号不匹配造成的设备异常，由使用者自行承担。
+刷写前请确认设备型号与固件匹配，并保留原始固件备份。
+
+App 源码按 MIT 授权，可自由使用、修改、分发。**内置的 12 个固件不随 MIT 授权**：
+仅限你在自有设备上使用，不得再分发（不得上传到其他仓库、网盘、论坛、聚合站、聊天群，
+不得打包进其他 App / IPA / 固件包对外发布），不得商业使用。完整条款见仓库根目录 `LICENSE`。
+"""
+
+API_VERSION = "2022-11-28"
+UA = "xtbox-release-publisher/1.0"
+
+
+# ---------------------------------------------------------------- 基础设施
+
+class PublishError(Exception):
+    """可预期的失败：打印人话后以非零码退出。"""
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def mask(secret: str | None) -> str:
+    if not secret:
+        return "<unset>"
+    if len(secret) <= 8:
+        return "*" * len(secret)
+    return f"{secret[:4]}{'*' * 8}{secret[-4:]}"
+
+
+def sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class GitHub:
+    """极薄的 REST 客户端：只做本脚本需要的 GET / POST。"""
+
+    def __init__(self, token: str, api_base: str = "https://api.github.com") -> None:
+        self._token = token
+        self.api_base = api_base.rstrip("/")
+
+    def _headers(self, extra: dict | None = None) -> dict:
+        h = {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": API_VERSION,
+            "User-Agent": UA,
+        }
+        if extra:
+            h.update(extra)
+        return h
+
+    def request(self, method: str, url: str, body: bytes | None = None,
+                content_type: str | None = None, allow_404: bool = False):
+        """返回 (status, 解析后的 json 或 None)。404 且 allow_404 时返回 (404, None)。"""
+        if not url.startswith("http"):
+            url = self.api_base + url
+        extra = {}
+        if content_type:
+            extra["Content-Type"] = content_type
+        req = urllib.request.Request(url, data=body, method=method,
+                                     headers=self._headers(extra))
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                raw = resp.read()
+                status = resp.status
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:800]
+            if exc.code == 404 and allow_404:
+                return 404, None
+            raise PublishError(
+                f"{method} {url} -> HTTP {exc.code}: {detail}"
+            ) from None
+        except urllib.error.URLError as exc:
+            raise PublishError(f"{method} {url} -> 网络错误: {exc.reason}") from None
+        if not raw:
+            return status, None
+        try:
+            return status, json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError:
+            return status, None
+
+    def get(self, url: str, allow_404: bool = False):
+        return self.request("GET", url, allow_404=allow_404)
+
+    def post(self, url: str, payload: dict | None = None,
+             raw: bytes | None = None, content_type: str | None = None):
+        if raw is not None:
+            body = raw
+        elif payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            content_type = content_type or "application/json"
+        else:
+            body = b""
+            content_type = content_type or "application/json"
+        return self.request("POST", url, body=body, content_type=content_type)
+
+    def patch(self, url: str, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return self.request("PATCH", url, body=body, content_type="application/json")
+
+
+# ---------------------------------------------------------------- 四个步骤
+# 每一步都返回一个 dict 描述结果，便于 dry-run 与 apply 共用同一套打印。
+
+def step_tag(gh: GitHub | None, dry_run: bool) -> dict:
+    """GET 校验 tag；不存在则 POST 创建 git ref。"""
+    ref_path = f"/repos/{OWNER}/{REPO}/git/ref/tags/{TAG}"
+    log(f"[1/4] tag  {TAG} -> {TARGET_SHA[:12]}")
+    if dry_run:
+        log(f"      GET  https://api.github.com{ref_path}")
+        log(f"      POST /repos/{OWNER}/{REPO}/git/refs"
+            f"  {{\"ref\": \"refs/tags/{TAG}\", \"sha\": \"{TARGET_SHA}\"}}")
+        log("      已存在且指向同一 commit → 跳过；指向别的 commit → 报错退出")
+        return {"state": "planned", "sha": TARGET_SHA, "url": f"https://github.com/{OWNER}/{REPO}/releases/tag/{TAG}"}
+
+    status, data = gh.get(ref_path, allow_404=True)
+    if status == 200 and isinstance(data, dict):
+        actual = (data.get("object") or {}).get("sha", "")
+        if actual == TARGET_SHA:
+            log(f"      已存在，指向 {actual[:12]} → 跳过创建")
+            return {"state": "exists", "sha": actual}
+        raise PublishError(
+            f"tag {TAG} 已存在但指向 {actual}，与本脚本预期的 {TARGET_SHA} 不同。\n"
+            f"       请人工确认：要么删除远端 tag（git push --delete origin {TAG}），"
+            f"要么用 --tag 指定别的 tag 名。本脚本不擅自移动已有 tag。"
+        )
+
+    _, created = gh.post(
+        f"/repos/{OWNER}/{REPO}/git/refs",
+        {"ref": f"refs/tags/{TAG}", "sha": TARGET_SHA},
+    )
+    sha = ((created or {}).get("object") or {}).get("sha", TARGET_SHA)
+    log(f"      已创建，ref 指向 {sha[:12]}")
+    return {"state": "created", "sha": sha}
+
+
+def step_release(gh: GitHub | None, dry_run: bool) -> dict:
+    """GET by tag；不存在则 POST 创建 release。返回 release id / upload_url / html_url。"""
+    by_tag = f"/repos/{OWNER}/{REPO}/releases/tags/{TAG}"
+    log(f"[2/4] release  name={RELEASE_NAME!r}  tag={TAG}")
+    if dry_run:
+        log(f"      GET  https://api.github.com{by_tag}")
+        log(f"      POST /repos/{OWNER}/{REPO}/releases"
+            f"  (tag_name={TAG}, draft=false, prerelease=false, body={len(RELEASE_BODY)} 字符)")
+        log(f"      已存在 → 复用其 id 与 upload_url；不覆盖正文")
+        return {"state": "planned", "id": None, "upload_url": None, "html_url": None}
+
+    status, data = gh.get(by_tag, allow_404=True)
+    if status == 200 and isinstance(data, dict):
+        log(f"      已存在（id={data.get('id')}）→ 跳过创建，复用：{data.get('html_url')}")
+        return {
+            "state": "exists",
+            "id": data.get("id"),
+            "upload_url": data.get("upload_url"),
+            "html_url": data.get("html_url"),
+            "body": data.get("body") or "",
+        }
+
+    payload = {
+        "tag_name": TAG,
+        "target_commitish": TARGET_SHA,
+        "name": RELEASE_NAME,
+        "body": RELEASE_BODY,
+        "draft": False,
+        "prerelease": False,
+    }
+    _, created = gh.post(f"/repos/{OWNER}/{REPO}/releases", payload)
+    if not isinstance(created, dict) or not created.get("id"):
+        raise PublishError("创建 release 的响应里没有 id，远端状态未知，请到网页确认")
+    log(f"      已创建（id={created['id']}）：{created.get('html_url')}")
+    return {
+        "state": "created",
+        "id": created["id"],
+        "upload_url": created.get("upload_url"),
+        "html_url": created.get("html_url"),
+        "body": created.get("body") or RELEASE_BODY,
+    }
+
+
+def step_update_body(gh: GitHub | None, dry_run: bool, release: dict,
+                     update_body: bool) -> dict:
+    """--update-body：仅当远端正文与本地 RELEASE_BODY 不同时 PATCH 覆盖正文。
+
+    不加 --update-body 时整步跳过，行为与旧版完全一致（已存在就只复用，不碰正文）。
+    """
+    if not update_body:
+        return {"state": "not-requested"}
+
+    log(f"[2b/4] 正文  --update-body：本地 RELEASE_BODY = {len(RELEASE_BODY)} 字符")
+    if dry_run:
+        log(f"      GET   /repos/{OWNER}/{REPO}/releases/tags/{TAG}  → 读远端当前正文长度 N")
+        log(f"      PATCH /repos/{OWNER}/{REPO}/releases/<id>  {{body: <本地 {len(RELEASE_BODY)} 字符>}}")
+        log(f"      PATCH 将把正文从 N 字符更新为 {len(RELEASE_BODY)} 字符"
+            f"（N 需 --apply 才能读取；dry-run 不发请求）")
+        log("      逐字符相同 → 打印「正文已是最新，跳过」，不发 PATCH")
+        return {"state": "planned", "length": len(RELEASE_BODY)}
+
+    release_id = release.get("id")
+    if not release_id:
+        raise PublishError("release id 缺失，无法更新正文")
+    remote_body = release.get("body") or ""
+    if remote_body == RELEASE_BODY:
+        log(f"      正文已是最新，跳过（远端 {len(remote_body)} 字符与本地逐字符一致，未发送 PATCH）")
+        return {"state": "current", "length": len(remote_body)}
+
+    log(f"      PATCH 将把正文从 {len(remote_body)} 字符更新为 {len(RELEASE_BODY)} 字符")
+    _, updated = gh.patch(f"/repos/{OWNER}/{REPO}/releases/{release_id}",
+                          {"body": RELEASE_BODY})
+    if not isinstance(updated, dict):
+        raise PublishError("PATCH 正文后响应非 JSON，请到网页确认")
+    new_len = len(updated.get("body") or "")
+    if new_len != len(RELEASE_BODY):
+        raise PublishError(f"PATCH 后远端正文 {new_len} 字符 ≠ 本地 {len(RELEASE_BODY)} 字符")
+    log(f"      已更新，远端正文现为 {new_len} 字符")
+    return {"state": "updated", "length": new_len}
+
+
+def upload_endpoint(upload_url: str) -> str:
+    """把 upload_url 里的 {?name,label} URI 模板删掉，换成普通查询串。"""
+    base = upload_url.split("{", 1)[0]
+    if "?" in base:
+        base = base.split("?", 1)[0]
+    return f"{base}?name={urllib.parse.quote(ASSET_NAME)}"
+
+
+def step_asset(gh: GitHub | None, dry_run: bool, release: dict,
+               ipa_path: str, size: int, digest: str) -> dict:
+    """GET 资产列表；同名同大小则跳过，否则 POST 上传二进制。"""
+    log(f"[3/4] asset  {ASSET_NAME}  {size} B  sha256={digest}")
+    log(f"[4/4] 上传  POST <upload_url>?name={ASSET_NAME}  "
+        f"Content-Type: application/octet-stream")
+
+    if dry_run:
+        log(f"      GET  /repos/{OWNER}/{REPO}/releases/<id>/assets  → 判断同名资产是否存在")
+        log(f"      上传 {ipa_path}")
+        log("      同名且大小相同 → 跳过；同名但大小不同 → 报错退出")
+        return {"state": "planned", "browser_download_url": None}
+
+    release_id = release.get("id")
+    if not release_id:
+        raise PublishError("release id 缺失，无法列出资产")
+    _, assets = gh.get(f"/repos/{OWNER}/{REPO}/releases/{release_id}/assets")
+    for a in assets or []:
+        if a.get("name") != ASSET_NAME:
+            continue
+        if int(a.get("size", -1)) == size:
+            log(f"      已存在 {size} B（id={a.get('id')}）→ 跳过上传")
+            return {"state": "exists", "browser_download_url": a.get("browser_download_url")}
+        raise PublishError(
+            f"同名 asset 已存在但大小是 {a.get('size')} B，本地是 {size} B。\n"
+            f"       请人工确认要不要删掉旧 asset（release {release_id} asset {a.get('id')}）后重跑。"
+        )
+
+    upload_url = release.get("upload_url")
+    if not upload_url:
+        raise PublishError("release 响应里没有 upload_url")
+    with open(ipa_path, "rb") as f:
+        blob = f.read()
+    _, uploaded = gh.post(upload_endpoint(upload_url), raw=blob,
+                          content_type="application/octet-stream")
+    if not isinstance(uploaded, dict) or uploaded.get("state") != "uploaded":
+        raise PublishError(f"上传后的响应状态异常：{json.dumps(uploaded, ensure_ascii=False)[:400]}")
+    log(f"      已上传（id={uploaded.get('id')}，state=uploaded）")
+    return {"state": "created", "browser_download_url": uploaded.get("browser_download_url")}
+
+
+# ---------------------------------------------------------------- 主流程
+
+def check_local_ipa(path: str, skip: bool) -> tuple[int, str]:
+    if not os.path.isfile(path):
+        hint = f"找不到 IPA：{path}"
+        if not skip and os.path.abspath(path) == os.path.abspath(DEFAULT_IPA):
+            hint += (
+                "\n       已按仓库布局自动搜索过这些目录，都没有交付 IPA："
+                + "".join(f"\n         - {d}" for d in _IPA_SEARCHED[:4])
+                + "\n       IPA 不进 Git，clone 出来必然没有。请用 --ipa 指到本地交付目录："
+                "\n         python3 scripts/publish-release.py --ipa <本地>/XiaoteBox-2.0-unsigned.ipa"
+            )
+        raise PublishError(hint)
+    size = os.path.getsize(path)
+    digest = sha256_of(path)
+    if not skip:
+        problems = []
+        if size != EXPECTED_SIZE:
+            problems.append(f"大小 {size} B ≠ 预期 {EXPECTED_SIZE} B")
+        if digest != EXPECTED_SHA256:
+            problems.append(f"SHA-256 {digest} ≠ 预期 {EXPECTED_SHA256}")
+        if problems:
+            raise PublishError(
+                "本地 IPA 与脚本记录的交付事实不一致，拒绝发布：\n         "
+                + "\n         ".join(problems)
+                + "\n       确实要发布这个包就加 --skip-integrity-check。"
+            )
+    return size, digest
+
+
+def main(argv: list[str] | None = None) -> int:
+    global TAG, TARGET_SHA
+    ap = argparse.ArgumentParser(
+        description="发布 Xiaote Box GitHub Release（tag + release + 未签名 IPA asset）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--apply", action="store_true",
+                    help="真的发请求；不加这个参数就是 dry-run")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="只打印计划（默认行为，写出来更清楚）")
+    ap.add_argument("--ipa", default=DEFAULT_IPA, help="本地 IPA 路径")
+    ap.add_argument("--tag", default=TAG, help=f"tag 名，默认 {TAG}")
+    ap.add_argument("--sha", default=TARGET_SHA, help="tag 指向的 commit")
+    ap.add_argument("--api-base", default="https://api.github.com",
+                    help="API 根地址（自建/测试用）")
+    ap.add_argument("--skip-integrity-check", action="store_true",
+                    help="跳过本地 IPA 大小/SHA-256 比对")
+    ap.add_argument("--print-body", action="store_true",
+                    help="打印发布说明正文后退出")
+    ap.add_argument("--update-body", action="store_true",
+                    help="release 已存在时，用本地 RELEASE_BODY 覆盖远端正文"
+                         "（PATCH；正文逐字符相同则跳过）。不加此开关不碰正文")
+    ap.add_argument("--print-plan", action="store_true",
+                    help="打印最终会发的 release JSON（不含 token）后退出")
+    args = ap.parse_args(argv)
+
+    TAG = args.tag
+    TARGET_SHA = args.sha
+
+    if args.print_body:
+        print(RELEASE_BODY)
+        return 0
+
+    dry_run = not args.apply or args.dry_run
+    ipa_path = os.path.abspath(args.ipa)
+
+    if args.print_plan:
+        print(json.dumps({
+            "tag": TAG,
+            "target_sha": TARGET_SHA,
+            "release": {
+                "tag_name": TAG, "target_commitish": TARGET_SHA,
+                "name": RELEASE_NAME, "draft": False, "prerelease": False,
+                "body": RELEASE_BODY,
+            },
+            "asset": {"name": ASSET_NAME, "path": ipa_path,
+                      "size": EXPECTED_SIZE, "sha256": EXPECTED_SHA256},
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    log("=" * 68)
+    log(f"Xiaote Box Release 发布器  ·  {OWNER}/{REPO}  ·  "
+        f"{'DRY-RUN（不发请求）' if dry_run else 'APPLY（会真的写远端）'}")
+    log("=" * 68)
+
+    try:
+        size, digest = check_local_ipa(ipa_path, args.skip_integrity_check)
+        log(f"[0/4] 本地 IPA 校验通过：{size} B  sha256={digest}")
+    except PublishError as exc:
+        log(f"✗ {exc}")
+        return 1
+
+    gh = None
+    if dry_run:
+        log("[0/4] GH_TOKEN 未读取（dry-run 不需要）")
+    else:
+        token = os.environ.get("GH_TOKEN", "").strip()
+        if not token:
+            log("✗ 环境变量 GH_TOKEN 为空。本机普通 bash 没有 token 时可走：")
+            log("  gh_token_run 转发，或在有 token 的会话里执行。")
+            return 2
+        log(f"[0/4] GH_TOKEN = {mask(token)}（长度 {len(token)}，只打码显示）")
+        gh = GitHub(token, args.api_base)
+
+    try:
+        tag_res = step_tag(gh, dry_run)
+        rel_res = step_release(gh, dry_run)
+        body_res = step_update_body(gh, dry_run, rel_res, args.update_body)
+        asset_res = step_asset(gh, dry_run, rel_res, ipa_path, size, digest)
+    except PublishError as exc:
+        log(f"✗ {exc}")
+        return 1
+
+    log("-" * 68)
+    if dry_run:
+        log("DRY-RUN 结束：上面四步就是 --apply 会做的事，远端未发生任何改动。")
+        log(f"真跑：GH_TOKEN=<token> python3 {os.path.basename(__file__)} --apply")
+        if args.update_body:
+            log("（已带 --update-body：--apply 时若远端正文与本地不同会 PATCH 覆盖）")
+        return 0
+
+    log(f"tag     : {TAG} -> {tag_res['sha']}")
+    log(f"release : {rel_res.get('html_url')}")
+    log(f"asset   : {asset_res.get('browser_download_url')}")
+    log(f"RELEASE_URL={rel_res.get('html_url')}")
+    log(f"TAG_STATE={tag_res['state']}  RELEASE_STATE={rel_res['state']}  "
+        f"ASSET_STATE={asset_res['state']}")
+    log(f"BODY_STATE={body_res['state']}"
+        + (f"  BODY_LENGTH={body_res['length']}" if body_res.get("length") else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

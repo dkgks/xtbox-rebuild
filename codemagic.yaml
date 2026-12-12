@@ -1,14 +1,14 @@
 # Codemagic 备用：https://codemagic.io —— 免费额度 500 min/月，直接连 GitHub 仓库
 workflows:
-  xtbox-unsigned:
-    name: XTBox unsigned IPA
+  xiaote-box-unsigned:
+    name: XiaoteBox unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       xcode: latest
       vars:
-        XCODE_PROJECT: "XTBox.xcodeproj"
-        XCODE_SCHEME: "XTBox"
+        XCODE_PROJECT: "XiaoteBox.xcodeproj"
+        XCODE_SCHEME: "XiaoteBox"
     scripts:
       - name: Build without signing
         script: |
@@ -21,7 +21,7 @@ workflows:
       - name: Package IPA
         script: |
           cd build/Build/Products/Release-iphoneos
-          mkdir -p Payload && cp -R XTBox.app Payload/
-          zip -qr "$CM_BUILD_DIR/XTBox-1.0-unsigned-rebuilt.ipa" Payload
+          mkdir -p Payload && cp -R XiaoteBox.app Payload/
+          zip -qr "$CM_BUILD_DIR/XiaoteBox-2.0-unsigned.ipa" Payload
     artifacts:
-      - XTBox-1.0-unsigned-rebuilt.ipa
+      - XiaoteBox-2.0-unsigned.ipa

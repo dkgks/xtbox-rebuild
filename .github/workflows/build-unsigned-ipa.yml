@@ -1,5 +1,6 @@
+# 月度哨兵：schedule 每月 1 号 03:00 UTC 空跑一次（等价 quick）；构建宿主已从 Intel 迁到 arm64 runner（macos-15），哨兵继续用于发现 runner 环境失效，失败会邮件通知。
 name: Build unsigned IPA
-run-name: Build unsigned IPA (${{ inputs.build_mode }})
+run-name: Build unsigned IPA (${{ inputs.build_mode || 'scheduled' }})
 
 on:
   workflow_dispatch:
@@ -12,22 +13,56 @@ on:
         options:
           - quick
           - full
+  schedule:
+    # 每月 1 号 03:00 UTC 空跑一次；无 inputs，走 quick 分支，仅产出 IPA 与证据，不发布 Release
+    - cron: '0 3 1 * *'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 事件名并入 group：dispatch 与 schedule 分属不同组，月度哨兵与手动出包不再互相取消（哨兵跑在 refs/heads/main 上，若不区分事件名会被当成同一组的重复运行）。
+  # 同为 workflow_dispatch 的手动构建仍在同一组，cancel-in-progress: true 照旧取消旧运行，避免排队堆积——手动出包行为完全不变。
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve version from Info.plist
+        id: version
+        run: |
+          set -euo pipefail
+          PLIST=XiaoteBox/Resources/Info.plist
+          SHORT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+          APP=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$PLIST")
+          NAME="XiaoteBox-${SHORT}-unsigned.ipa"
+          {
+            echo "short=$SHORT"
+            echo "build=$BUILD"
+            echo "app=$APP"
+            echo "ipa=$NAME"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "IPA_NAME=$NAME"
+            echo "APP_VERSION=$SHORT"
+            echo "APP_BUILD=$BUILD"
+          } >> "$GITHUB_ENV"
+          # 一致性守卫：Info.plist 是唯一真源，pbxproj / project.yml 必须同步（逻辑在脚本里，单一实现）
+          scripts/bump-version.sh --check
+          # 变量名后紧跟全角括号时必须用 ${VAR} 定界：bash 在 UTF-8 locale 下会把 「（」 的首字节
+          # 0xEF 并入变量名，set -u 下直接报 NAME\xef: unbound variable（arm64 runner 实测踩到）。
+          echo "版本一致：${SHORT} (${BUILD}) / 包名：${NAME}（Info.plist 单一来源）"
+
       - name: Record build mode metadata
         env:
-          BUILD_MODE: ${{ inputs.build_mode }}
+          # schedule 触发时 inputs.build_mode 为空串，回退为 quick（哨兵语义），保证脚本拿到非空值
+          BUILD_MODE: ${{ inputs.build_mode || 'quick' }}
         run: |
           set -euo pipefail
           mkdir -p check/regressions
@@ -56,22 +91,28 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: List project (diagnostics)
-        run: xcodebuild -list -project XTBox.xcodeproj
+        run: xcodebuild -list -project XiaoteBox.xcodeproj
 
       - name: Regression test actual switch engine and BLE queue
+        id: core_regression
         run: |
           set -euo pipefail
           mkdir -p check/regressions
           xcrun swiftc -swift-version 5 -parse-as-library \
-            XTBox/Core/XTBoxCore.swift \
-            XTBox/Core/XTFirmwareCatalog.swift \
-            XTBox/Core/XTBoxEngine.swift \
+            XiaoteBox/Core/XiaoteBoxCore.swift \
+            XiaoteBox/Core/XTFirmwareCatalog.swift \
+            XiaoteBox/Core/XiaoteBoxEngine.swift \
+            XiaoteBox/Core/XiaoteBoxEngine+Read.swift \
+            XiaoteBox/Core/XiaoteBoxEngine+Switch.swift \
+            XiaoteBox/Core/XiaoteBoxEngine+OTA.swift \
+            XiaoteBox/Core/XiaoteBoxEngine+Firmware.swift \
             tools/switch_sync_regression.swift \
             -o check/regressions/switch-sync
           check/regressions/switch-sync | tee check/regressions/switch-sync.log
           xcrun swiftc -swift-version 5 -parse-as-library \
-            XTBox/Core/XTBoxCore.swift \
-            XTBox/Core/XTBoxBLE.swift \
+            XiaoteBox/Core/XiaoteBoxCore.swift \
+            XiaoteBox/Core/XTDeviceLog.swift \
+            XiaoteBox/Core/XiaoteBoxBLE.swift \
             tools/ble_reply_regression.swift \
             -o check/regressions/ble-reply
           check/regressions/ble-reply | tee check/regressions/ble-reply.log
@@ -80,7 +121,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: xtbox-core-regression-evidence
+          name: xiaote-box-core-regression-evidence
           path: |
             check/regressions/*.log
             check/build-mode.json
@@ -100,9 +141,9 @@ jobs:
             build-ui/SDKStatCaches.noindex
             build/ModuleCache.noindex
             build/SDKStatCaches.noindex
-          key: ${{ runner.os }}-${{ runner.arch }}-xtbox-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ github.run_id }}
+          key: ${{ runner.os }}-${{ runner.arch }}-xiaote-box-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ github.run_id }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-xtbox-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-
+            ${{ runner.os }}-${{ runner.arch }}-xiaote-box-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-
 
       - name: Prepare iPhone 13 Pro Max simulator
         if: ${{ inputs.build_mode == 'full' }}
@@ -121,10 +162,17 @@ jobs:
           types = sim_json("list", "devicetypes")["devicetypes"]
           if not any(t["identifier"] == device_type for t in types):
               raise SystemExit("Required iPhone 13 Pro Max device type is missing; no device substitution is permitted")
-          runtimes = [r for r in sim_json("list", "runtimes")["runtimes"]
-                      if r.get("isAvailable", False) and ".SimRuntime.iOS-" in r["identifier"]]
+          sdk_version = subprocess.check_output(
+              ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True
+          ).strip()
+          sdk_release = tuple(int(n) for n in sdk_version.split(".")[:2])
+          available_runtimes = [r for r in sim_json("list", "runtimes")["runtimes"]
+                                if r.get("isAvailable", False) and ".SimRuntime.iOS-" in r["identifier"]]
+          runtimes = [r for r in available_runtimes
+                      if tuple(int(n) for n in r["version"].split(".")[:2]) == sdk_release]
           if not runtimes:
-              raise SystemExit("No available iOS simulator runtime; install an iOS runtime before testing")
+              available = ", ".join(r["version"] for r in available_runtimes)
+              raise SystemExit(f"No iOS runtime matching active simulator SDK {sdk_version}; available: {available}")
           runtime = max(runtimes, key=lambda r: tuple(int(n) for n in re.findall(r"\d+", r["version"])))
           devices = sim_json("list", "devices", "available")["devices"].get(runtime["identifier"], [])
           matches = [d for d in devices if d.get("deviceTypeIdentifier") == device_type]
@@ -138,7 +186,8 @@ jobs:
                                               runtime["identifier"]], text=True).strip()
               state = "Shutdown"
           Path("check/firmware-ui-simulator.json").write_text(json.dumps({
-              "device_type": device_type, "udid": udid, "runtime": runtime, "created": created
+              "device_type": device_type, "udid": udid, "runtime": runtime, "created": created,
+              "simulator_sdk_version": sdk_version, "runtime_policy": "match-active-sdk-major-minor"
           }, indent=2) + "\n")
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write("FIRMWARE_UI_SIMULATOR_UDID=" + udid + "\n")
@@ -156,8 +205,8 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild build-for-testing \
-            -project XTBox.xcodeproj \
-            -scheme XTBox \
+            -project XiaoteBox.xcodeproj \
+            -scheme XiaoteBox \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=${FIRMWARE_UI_SIMULATOR_UDID:?}" \
@@ -171,61 +220,128 @@ jobs:
 
       - name: UI regression test firmware popups
         if: ${{ inputs.build_mode == 'full' }}
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: |
           set -euo pipefail
-          xcrun simctl bootstatus "${FIRMWARE_UI_SIMULATOR_UDID:?}" -b
+          simulator="${FIRMWARE_UI_SIMULATOR_UDID:?}"
+          xcrun simctl bootstatus "$simulator" -b
+          set +e
           xcodebuild test-without-building \
-            -project XTBox.xcodeproj \
-            -scheme XTBox \
+            -project XiaoteBox.xcodeproj \
+            -scheme XiaoteBox \
             -configuration Debug \
             -sdk iphonesimulator \
-            -destination "platform=iOS Simulator,id=${FIRMWARE_UI_SIMULATOR_UDID:?}" \
+            -destination "platform=iOS Simulator,id=$simulator" \
             -derivedDataPath build-ui \
-            -resultBundlePath check/firmware-ui.xcresult \
+            -resultBundlePath check/firmware-ui-attempt-1.xcresult \
             -parallel-testing-enabled NO \
-            -only-testing:XTBoxUITests/FirmwarePopupUITests \
+            -only-testing:XiaoteBoxUITests/FirmwarePopupUITests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            | tee check/firmware-ui-test.log
+            2>&1 | tee check/firmware-ui-attempt-1.log
+          first_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$first_status" -eq 0 ]; then
+            cp check/firmware-ui-attempt-1.log check/firmware-ui-test.log
+            mv check/firmware-ui-attempt-1.xcresult check/firmware-ui.xcresult
+            exit 0
+          fi
+
+          if ! python3 - check/firmware-ui-attempt-1.log <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace")
+          runner_init = "The test runner failed to initialize for UI testing"
+          ax_timeout = "Timed out waiting for AX loaded notification"
+          if runner_init not in text or ax_timeout not in text:
+              raise SystemExit(1)
+          if "Test Case '-[XiaoteBoxUITests." in text:
+              raise SystemExit(1)
+          print("Confirmed XCTest Runner AX initialization timeout before any UI test case")
+          PY
+          then
+            cp check/firmware-ui-attempt-1.log check/firmware-ui-test.log
+            mv check/firmware-ui-attempt-1.xcresult check/firmware-ui.xcresult
+            exit "$first_status"
+          fi
+
+          echo "XCTest Runner AX initialization timed out before tests; rebooting the same simulator once" | tee check/firmware-ui-retry-note.txt
+          xcrun simctl shutdown "$simulator" || true
+          xcrun simctl boot "$simulator"
+          xcrun simctl bootstatus "$simulator" -b
+          set +e
+          xcodebuild test-without-building \
+            -project XiaoteBox.xcodeproj \
+            -scheme XiaoteBox \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -derivedDataPath build-ui \
+            -resultBundlePath check/firmware-ui.xcresult \
+            -parallel-testing-enabled NO \
+            -only-testing:XiaoteBoxUITests/FirmwarePopupUITests \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            2>&1 | tee check/firmware-ui-test.log
+          retry_status=${PIPESTATUS[0]}
+          set -e
+          exit "$retry_status"
 
       - name: Collect UI simulator screenshots and attachments
         if: ${{ always() && inputs.build_mode == 'full' }}
         run: |
           set -euo pipefail
-          mkdir -p check/firmware-ui-screenshots check/ui-attachments
+          mkdir -p check/firmware-ui-screenshots check/ui-attachments check/ui-test-config
+          cp build-ui/Build/Products/*.xctestrun check/ui-test-config/ || true
           xcrun simctl list devices -j > check/firmware-ui-screenshots/devices.json || true
           if [ -n "${FIRMWARE_UI_SIMULATOR_UDID:-}" ]; then
             xcrun simctl io "$FIRMWARE_UI_SIMULATOR_UDID" screenshot \
               check/firmware-ui-screenshots/simulator-final.png || true
           fi
-          if [ -d check/firmware-ui.xcresult ]; then
-            xcrun xcresulttool export attachments \
-              --path check/firmware-ui.xcresult --output-path check/ui-attachments
-          fi
+          for result in check/firmware-ui.xcresult check/firmware-ui-attempt-1.xcresult; do
+            if [ -d "$result" ]; then
+              output="check/ui-attachments/$(basename "$result" .xcresult)"
+              mkdir -p "$output"
+              xcrun xcresulttool export attachments --path "$result" --output-path "$output" || true
+              xcrun xcresulttool get test-results summary --path "$result" \
+                > "check/$(basename "$result" .xcresult)-summary.json" || true
+              xcrun xcresulttool export diagnostics --path "$result" \
+                --output-path "check/ui-diagnostics/$(basename "$result" .xcresult)" || true
+            fi
+          done
 
       - name: Upload UI simulator regression evidence
         if: ${{ always() && inputs.build_mode == 'full' }}
         uses: actions/upload-artifact@v4
         with:
-          name: xtbox-firmware-ui-regression
+          name: xiaote-box-firmware-ui-regression
           path: |
             check/firmware-ui.xcresult
+            check/firmware-ui-attempt-1.xcresult
             check/ui-attachments/
             check/firmware-ui-screenshots/
             check/firmware-ui-build.log
+            check/firmware-ui-attempt-1.log
             check/firmware-ui-test.log
+            check/firmware-ui-retry-note.txt
             check/firmware-ui-simulator.json
+            check/firmware-ui*-summary.json
+            check/ui-diagnostics/
+            check/ui-test-config/
           if-no-files-found: warn
           retention-days: 30
 
       - name: Build (no signing)
+        if: ${{ !cancelled() && steps.core_regression.outcome == 'success' }}
+        id: release_build
         run: |
           xcodebuild \
-            -project XTBox.xcodeproj \
-            -scheme XTBox \
+            -project XiaoteBox.xcodeproj \
+            -scheme XiaoteBox \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -237,27 +353,33 @@ jobs:
             DEVELOPMENT_TEAM=""
 
       - name: Package IPA
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        id: package_ipa
         run: |
           cd build/Build/Products/Release-iphoneos
           mkdir -p Payload
-          cp -R XTBox.app Payload/
-          zip -qr "$GITHUB_WORKSPACE/小特盒子2.0.ipa" Payload
-          ls -la "$GITHUB_WORKSPACE/小特盒子2.0.ipa"
-          unzip -l "$GITHUB_WORKSPACE/小特盒子2.0.ipa" | head -20
+          cp -R XiaoteBox.app Payload/
+          zip -qr "$GITHUB_WORKSPACE/$IPA_NAME" Payload
+          ls -la "$GITHUB_WORKSPACE/$IPA_NAME"
+          unzip -l "$GITHUB_WORKSPACE/$IPA_NAME" | head -20
 
       - name: Verify binary
+        if: ${{ !cancelled() && steps.package_ipa.outcome == 'success' }}
+        id: verify_binary
         run: |
-          unzip -o -q 小特盒子2.0.ipa -d check
-          file check/Payload/XTBox.app/XTBox
-          lipo -info check/Payload/XTBox.app/XTBox || true
+          unzip -o -q "$IPA_NAME" -d check
+          file check/Payload/XiaoteBox.app/XiaoteBox
+          lipo check/Payload/XiaoteBox.app/XiaoteBox -verify_arch arm64
 
       - name: Verify bundled firmware
+        if: ${{ !cancelled() && steps.verify_binary.outcome == 'success' }}
+        id: verify_firmware
         run: |
           set -euo pipefail
-          DIR=check/Payload/XTBox.app/Firmware
+          DIR=check/Payload/XiaoteBox.app/Firmware
           if [ ! -d "$DIR" ]; then
             echo "::error::内置固件目录没进包：$DIR 不存在"
-            find check/Payload/XTBox.app -maxdepth 1 -type d -o -maxdepth 1 -name '*.bin' | sort
+            find check/Payload/XiaoteBox.app -maxdepth 1 -type d -o -maxdepth 1 -name '*.bin' | sort
             exit 1
           fi
           N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
@@ -269,14 +391,17 @@ jobs:
           echo "✅ 12 个内置固件已随 App 打包"
 
       - name: Verify app size
+        if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}
+        id: verify_size
         run: |
-          du -sh check/Payload/XTBox.app
-          du -sh 小特盒子2.0.ipa
+          du -sh check/Payload/XiaoteBox.app
+          du -sh "$IPA_NAME"
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.verify_binary.outcome == 'success' && steps.verify_firmware.outcome == 'success' }}
         with:
-          name: xtbox-2.0-unsigned-ipa
-          path: 小特盒子2.0.ipa
+          name: xiaote-box-${{ steps.version.outputs.short }}-unsigned-ipa
+          path: ${{ steps.version.outputs.ipa }}
           retention-days: 30
 
       - name: Save compiled module cache
@@ -290,10 +415,10 @@ jobs:
             build-ui/SDKStatCaches.noindex
             build/ModuleCache.noindex
             build/SDKStatCaches.noindex
-          key: ${{ runner.os }}-${{ runner.arch }}-xtbox-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ github.run_id }}
+          key: ${{ runner.os }}-${{ runner.arch }}-xiaote-box-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ github.run_id }}
 
       - name: Release on tag
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: 小特盒子2.0.ipa
+          files: ${{ steps.version.outputs.ipa }}

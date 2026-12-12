@@ -1,0 +1,97 @@
+# .gitattributes — 行尾与二进制字节保护
+# =============================================================================
+# 作用范围：只影响 Git 对「将来」add / checkout / diff / merge 的处理方式。
+#          本文件本身不会改写工作区里已有的任何文件字节；已存在的文件要等
+#          下一次 checkout 才会按这里的规则处理。
+#
+# 为什么必须有这个文件：
+#   Windows 版 Git 安装时默认 core.autocrlf=true。若仓库里没有 .gitattributes，
+#   Git 会对「看起来像文本」的文件做 EOL 转换。XiaoteBox/Resources/Firmware/
+#   下的 12 个 MCU 固件（653,224 字节）内部都含有真实的 0x0D 0x0A 字节对，
+#   一旦被 autocrlf 当成文本处理，checkout 时每处 CRLF 会被压成 LF，
+#   文件长度变小、sha256 变化 → 刷机时校验失败或刷入损坏固件，而且
+#   git status 不会有任何提示。
+#
+# 设计取向：默认不碰字节，只对明确的文本类型做 LF 规范化。
+#   `* -text` 表示「默认不做任何 EOL 转换」，后面的规则逐组覆盖。
+#   这样即使将来有人往仓库里加未知扩展名的二进制，也不会被静默改写。
+# =============================================================================
+
+# --- 默认：不做 EOL 规范化（保守基线）-------------------------------------
+* -text
+
+# --- 固件 / 可执行容器：绝对二进制，禁止任何字节改写 ------------------------
+# `binary` 宏 = -diff -merge -text，再加显式 -text 做双保险（可读性也更强）。
+# *.bin 是 MCU 固件，任何一个字节变化都会导致刷写失败。
+*.bin binary -text
+
+# --- 图片 / 资源：二进制 ----------------------------------------------------
+*.png  binary -text
+*.jpg  binary -text
+*.jpeg binary -text
+*.gif  binary -text
+*.webp binary -text
+*.heic binary -text
+*.icns binary -text
+
+# --- 打包产物 / 归档 --------------------------------------------------------
+# *.ipa 已在 .gitignore 里，但发布流程会手工挂 IPA 附件；万一被提交进来，
+# 这里保证它不会被当成文本处理（IPA 是 zip，内部含大量 0x0D 0x0A）。
+*.ipa  binary -text
+*.zip  binary -text
+*.dmg  binary -text
+*.pdf  binary -text
+
+# --- 编译后的 Asset Catalog ------------------------------------------------
+# 当前仓库里没有提交 .car（Assets.xcassets 是源文件，.car 是 xcodebuild 产物），
+# 规则先行占位：以后若把某个已编译 .car 塞进仓库，它是二进制不可被改写。
+*.car  binary -text
+
+# --- 签名 / 描述文件（若将来入库）------------------------------------------
+*.mobileprovision binary -text
+*.p12  binary -text
+*.cer  binary -text
+*.der  binary -text
+
+# =============================================================================
+# 文本类：统一 LF
+#   eol=lf 表示「入库与 checkout 都用 LF」，与平台无关。
+#   - 脚本必须 LF：scripts/*.sh 在 Linux/macOS CI（codemagic、GitHub Actions）
+#     里执行，CRLF 会让 shebang 变成 "bash\r" 而直接报 bad interpreter。
+#   - Swift / 配置用 LF：Xcode 与 swift-format 均按 LF 处理，CRLF 只会制造
+#     整文件级的假 diff。
+# =============================================================================
+*.swift   text eol=lf
+*.md      text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.sh      text eol=lf
+*.py      text eol=lf
+*.plist   text eol=lf
+
+# 其余工程文本文件同样按 LF（Xcode 生成物，保持 diff 干净）
+*.json    text eol=lf
+*.pbxproj text eol=lf
+*.xcscheme text eol=lf
+*.strings text eol=lf
+*.entitlements text eol=lf
+*.txt     text eol=lf
+.gitignore     text eol=lf
+.gitattributes text eol=lf
+
+# =============================================================================
+# 关于 export-ignore（本次刻意不启用，保留为注释供将来手动开启）
+#   # /tools/       export-ignore
+#   # /docs/        export-ignore
+#   # /scripts/     export-ignore
+#
+# 不启用的理由：
+#   1) 本批整改目标是「字节完整性」，export-ignore 改的是 git archive 的产物
+#      集合，属于另一件事；混进来会让这次改动的可回滚性变差。
+#   2) GitHub Release 页面上的 "Source code (zip/tar.gz)" 由 GitHub 自己生成，
+#      并不走 git archive，export-ignore 对那条下载路径没效果——加了容易让人
+#      误以为源码包里已经没有 tools/ 和 docs/，属于错误的安全感。
+#   3) 真要瘦身发行包，正确做法是在 CI 里显式跑
+#      `git archive --worktree-attributes -o ...`，而不是依赖仓库里的规则。
+#   需要时把上面三行取消注释即可，届时建议同时在 README/发布说明里写明。
+# =============================================================================

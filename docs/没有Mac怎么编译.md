@@ -6,33 +6,9 @@
 
 ## 路线 1：GitHub Actions 云端 Mac 编译（推荐）
 
-GitHub 的 `macos-15` runner 就是一台真 Mac mini，公开仓库完全免费，私有仓库每月 2000 分钟免费额度。
-这个工程编一次大约 2–4 分钟，一个月够你编几百次。
+见 [GitHub Actions 构建指南](<GitHub-Actions-从零开始.md>)。在 [XTBox-refresh](https://github.com/yige5d/XTBox-refresh) 选择已同步源码的分支，从 `Build unsigned IPA` 手动选择 `quick` 或 `full`。
 
-### 步骤
-
-1. 注册 GitHub 账号，建一个**私有**仓库（Private 也行，额度够用）。
-2. 把 `XTBox-replica/` 里的全部内容推上去（`.github/workflows/` 必须一起推）：
-
-```bash
-cd XTBox-replica
-git init && git add -A && git commit -m "XTBox iOS rebuild"
-git branch -M main
-git remote add origin https://github.com/<你的用户名>/xtbox-rebuild.git
-git push -u origin main
-```
-
-3. 推上去后自动开始跑。看 **Actions** 标签页 → `Build unsigned IPA` → 日志。
-   第一次大概率会红——那是我这边没 Mac 验证不了的编译错误，把报错贴回来我改。
-4. 绿了以后，页面底部 **Artifacts** 下载 `XTBox-unsigned-ipa`，解压得到
-   `小特盒子2.0.ipa`（未签名）。
-5. 手动触发：Actions → 左侧 `Build unsigned IPA` → `Run workflow`。
-
-打 tag 会自动发 Release（`.ipa` 直接挂在 Release 页，方便手机下载）：
-
-```bash
-git tag v1.0 && git push origin v1.0
-```
+成功的运行产出 `xiaote-box-2.0-unsigned-ipa`，解压为 `XiaoteBox-2.0-unsigned.ipa`。工程入口和 Scheme 分别为 `XiaoteBox.xcodeproj`、`XiaoteBox`。旧历史包与其报告继续沿用原文件名。
 
 ### 这个 ipa 怎么装进手机
 
@@ -49,7 +25,7 @@ git tag v1.0 && git push origin v1.0
 在 TrollStore 支持范围内就优先 TrollStore（最干净，不掉签）；否则 Sideloadly。
 
 > 注意：免费 Apple ID 签出来的 App，**Bundle ID 会被 Sideloadly 自动改成唯一值**，
-> 这没关系。工程默认 Bundle ID 已是 `cn.yige5d.xt`，和原版 `cn.niumark.xtbox` 不同，
+> 这没关系。工程默认 Bundle ID 是 `cn.yige5d.xt`，与设备上可能已装的其它版本标识不同，
 > 本来就装得到一起；Sideloadly 再改成别的唯一值也不会影响使用。
 
 ---
@@ -73,7 +49,7 @@ git tag v1.0 && git push origin v1.0
 | MacInCloud | $1/小时左右 | 有按小时套餐，网页远程桌面 |
 | AWS EC2 mac2/mac1 | $0.65/小时起 | 有 24 小时最短计费，不建议短期用 |
 
-连上去就是完整 macOS + Xcode，`git clone` 你的仓库，`open XTBox.xcodeproj`，⌘R 或跑
+连上去就是完整 macOS + Xcode，`git clone` 你的仓库，`open XiaoteBox.xcodeproj`，⌘R 或跑
 `scripts/make-ipa.sh`。用完关机。
 
 ---
@@ -94,7 +70,7 @@ Swift 工具链和 SDK，所以我没法在这里替你编译验证。
 
 ## 附：只想用现成的，不想编译
 
-你手上那个 `XTBox-1.0-unsigned.ipa` 本来就是可用的二进制。**不需要编译**，直接：
+你手上那个未签名 1.0 包本来就是可用的二进制。**不需要编译**，直接：
 
 1. iOS 在 TrollStore 支持范围 → 装 TrollStore，把这个 ipa 传进手机，用它打开安装。
 2. 否则 → Windows 装 Sideloadly，拖入这个 ipa，用你的 Apple ID 签，装。
@@ -110,6 +86,6 @@ Swift 工具链和 SDK，所以我没法在这里替你编译验证。
 - `cannot find 'Xxx' in scope` —— 我漏了某个类型/方法
 - `value of optional type ... must be unwrapped` —— 可选值处理
 - `Sendable` / `actor-isolated` 警告升级成错误 —— Swift 6 语言模式，改 `SWIFT_VERSION` 或加 `@preconcurrency`
-- `Signing for "XTBox" requires a development team` —— 说明 `CODE_SIGNING_ALLOWED=NO` 没生效，检查 workflow 参数
+- `Signing for "XiaoteBox" requires a development team` —— 说明 `CODE_SIGNING_ALLOWED=NO` 没生效，检查 workflow 参数
 
 我这边没法编译，只能靠日志一轮轮收。

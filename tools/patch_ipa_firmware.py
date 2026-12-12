@@ -3,7 +3,7 @@
 """patch_ipa_firmware.py —— 不重编译、不依赖 GitHub，直接改 IPA 里的内置固件
 
 用途：
-    IPA 内部结构是 Payload/XTBox.app/Firmware/*.bin，folder reference 原样复制，
+    IPA 内部结构是 Payload/XiaoteBox.app/Firmware/*.bin（兼容旧包的 XTBox.app），folder reference 原样复制，
     App 运行时按目录读。所以替换同名 .bin 只需重打包 zip，不用 Xcode。
 
     · 替换同名固件：立刻生效（App 里那一行的标题/说明不变，CRC 数字会变）
@@ -13,7 +13,7 @@
 
 用法：
     # 看包内现有固件（含 CRC32 / md5t / 头部版本）
-    python3 tools/patch_ipa_firmware.py --ipa 小特盒子2.0.ipa --list
+    python3 tools/patch_ipa_firmware.py --ipa XiaoteBox-2.0-unsigned.ipa --list
 
     # 替换（可多个 --replace 新文件 覆盖 包内文件名）
     python3 tools/patch_ipa_firmware.py --ipa X.app.ipa --out X.new.ipa \\
@@ -37,7 +37,7 @@ import sys
 import tempfile
 import zipfile
 
-FW_SUBDIR = "Payload/XTBox.app/Firmware"
+FW_SUBDIRS = ("Payload/XiaoteBox.app/Firmware", "Payload/XTBox.app/Firmware")
 
 TBL = []
 for _i in range(256):
@@ -83,9 +83,18 @@ def header_version(data: bytes) -> str:
     return "".join(out) or "—"
 
 
+def fw_subdir(z: zipfile.ZipFile) -> str:
+    names = z.namelist()
+    matches = [root for root in FW_SUBDIRS
+               if any(n.startswith(root + "/") and n.endswith(".bin") for n in names)]
+    if len(matches) > 1:
+        raise ValueError("IPA 同时包含两个正常应用固件目录")
+    return matches[0] if matches else FW_SUBDIRS[0]
+
+
 def fw_entries(z: zipfile.ZipFile) -> list[str]:
-    return sorted(n for n in z.namelist()
-                  if n.startswith(FW_SUBDIR + "/") and n.endswith(".bin"))
+    base = fw_subdir(z)
+    return sorted(n for n in z.namelist() if n.startswith(base + "/") and n.endswith(".bin"))
 
 
 def describe(name: str, data: bytes) -> str:
@@ -116,7 +125,7 @@ def do_check(ipa: str) -> int:
     with zipfile.ZipFile(ipa) as z:
         names = fw_entries(z)
         if not names:
-            print(f"✗ 包里没有 {FW_SUBDIR}/*.bin")
+            print(f"✗ 包里没有 {fw_subdir(z)}/*.bin")
             return 1
         for n in names:
             d = z.read(n)
@@ -182,6 +191,12 @@ def main() -> int:
         print("找不到 IPA：", args.ipa)
         return 2
 
+    with zipfile.ZipFile(args.ipa) as package:
+        try:
+            base = fw_subdir(package)
+        except ValueError as exc:
+            print(exc)
+            return 2
     if args.replace:
         pairs = []
         for spec in args.replace:
@@ -189,7 +204,7 @@ def main() -> int:
                 print(f"✗ --replace 需要 新文件=包内文件名：{spec}")
                 return 2
             src, target = spec.split("=", 1)
-            pairs.append((src, (target if target.startswith("Payload/") else f"{FW_SUBDIR}/{target}")))
+            pairs.append((src, (target if target.startswith("Payload/") else f"{base}/{target}")))
         out = args.out or args.ipa.replace(".ipa", "-patched.ipa")
         return do_replace(args.ipa, out, pairs, True)
 

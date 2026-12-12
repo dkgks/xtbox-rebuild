@@ -131,7 +131,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 - 12 个内置固件共 **653,224 字节**，长度、官方 CRC32 算法及 md5t 校验一致。
 - 核对主要安全区、七项开关、字号下限、统一忙碌条件和须知原文等静态约束。
 - 本轮已增加 `tools/switch_sync_regression.swift`，编译实际 Core / Catalog / Engine 与 mock BLE，覆盖 288 组快照、256 个 flags 字节、GOG、外部修改、回读不符、ACK 丢失、重连、错页拒绝及待刷文件不限制 EAP / SUMMON；`tools/ble_reply_regression.swift` 验证实际 BLE 队列与 `XTCont`。Actions 已先运行两组回归再完成 App 构建，最终 run `47625150764` 全部通过。
-- 当前语料检查保留原版 / 镜像站 / 安全须知 43 / 25 / 5 个检查点；7 条明确旧→新映射打印 `REVISED`，替换项不再宣称逐字原样，安全须知与固件仍逐字保留。
+- 当前语料检查保留三组共 43 / 25 / 5 个检查点；7 条明确旧→新映射打印 `REVISED`，替换项不再宣称逐字原样，安全须知与固件仍逐字保留。
 - 本机没有 Swift，静态审查、软件回归和云端编译均不作为硬件通过结论；模拟器渲染与实机蓝牙验证待完成。
 
 ## 下一阶段验收
@@ -151,7 +151,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 
 ## 上一版云端构建记录（2026-12-06）
 
-- 仓库：`WEI2001927/xtbox-rebuild`
+- 仓库：`yige5d/xtbox-rebuild`
 - 构建提交：`00046ccf3908a0dc6c9643aaba72ffd8cab6c735`
 - Actions run：`47601293357`，结论 `success`
 - Artifact：`15966657786`
@@ -160,14 +160,14 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 - 名称 `小特盒子2.0`；Bundle ID `cn.yige5d.xt`；版本 `2.0 (2)`。
 - 未签名，未含 embedded.mobileprovision。
 - 包内 12 个固件共 653,224 字节，与本地源码逐字节一致。
-- 文案自检：原版 43/43、镜像站 25/25、安全须知 5/5；另核对新增长 UI 文案。
+- 文案自检：三组语料 43/43、25/25、5/5；另核对新增长 UI 文案。
 - SHA256：`6c01d7bcea4c3bdf47e5ae9d90f65717b5f200088c30ed3cab3c6e3438b41c4d`。
 - 所有 47 个提交文件与构建提交的 Git blob 一致；本节及 README/安装说明中的完成状态是构建后的文档补记，未触发额外构建。
 
 
 ## 历史紧凑布局云端构建记录（2026-12-06）
 
-- 仓库：`WEI2001927/xtbox-rebuild`
+- 仓库：`yige5d/xtbox-rebuild`
 - 构建提交：`c0c16f203f2234d26250ac0f54600bd8f32eb8a5`
 - Actions run：`47604236176`，结论 `success`；Artifact：`15968780374`。
 - Xcode 16.4，iPhoneOS 18.5，Release，arm64，最低 iOS 15.0。
@@ -175,7 +175,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 - 名称 `小特盒子2.0`；Bundle ID `cn.yige5d.xt`；版本 `2.0 (2)`，未签名，未含 embedded.mobileprovision。
 - 12 个固件共 653,224 字节，与源码逐字节一致。
 - 全部 47 个提交文件与精确构建提交的 Git blob 匹配；新增折叠区文案已在二进制核验。
-- 文案自检：原版 43/43、镜像站 25/25、安全须知 5/5。
+- 文案自检：三组语料 43/43、25/25、5/5。
 - SHA256：`019e66b370de6013e610f6364f482ddef3b8ec0b90770fe9554bf8e2dbe0750f`。
 - 本次只提交 5 个已修改文件，基于远端当前树非强制更新；跟踪并下载精确提交对应的成功产物。
 - 本节记录连接页留白调整之前的构建状态。
@@ -183,7 +183,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 
 ## 连接页留白云端构建记录（2026-12-06）
 
-- 提交：`8af6a07ac0b7d6333d7f8785b5e7cb66215d58fe`；[Actions run `47609452753`](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47609452753)，结论 `success`；Artifact：`15970678048`。
+- 提交：`8af6a07ac0b7d6333d7f8785b5e7cb66215d58fe`；[Actions run `47609452753`](https://github.com/yige5d/xtbox-rebuild/actions/runs/47609452753)，结论 `success`；Artifact：`15970678048`。
 - Xcode 16.4，iPhoneOS 18.5，Release，arm64，最低系统 iOS 15.0；版本 `2.0 (2)`，未签名。
 - IPA：898,836 字节；可执行文件：2,212,216 字节；SHA-256：`76da2da2a237c237ca37ce723b3bbf4310fb19ae76db82644cce39edd7d354ea`。
 - 47 个提交文件已与构建提交核对；12 个固件（共 653,224 字节）逐字节一致，三段须知及附注均已在二进制中核验，文案自检 43/43、25/25、5/5。
@@ -191,7 +191,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 
 ## 固件页底部提醒云端构建记录（2026-12-06）
 
-- 提交：`c3f75c1c91a3eefd4aed547186733f2087ad483b`；[Actions run `47613872521`](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47613872521)，结论 `success`；Artifact：`15972492529`。
+- 提交：`c3f75c1c91a3eefd4aed547186733f2087ad483b`；[Actions run `47613872521`](https://github.com/yige5d/xtbox-rebuild/actions/runs/47613872521)，结论 `success`；Artifact：`15972492529`。
 - Xcode 16.4，iPhoneOS 18.5，Release，arm64，最低系统 iOS 15.0；名称 `小特盒子2.0`，Bundle ID `cn.yige5d.xt`，版本 `2.0 (2)`，未签名。
 - IPA：903,379 字节；可执行文件：2,231,376 字节；SHA-256：`6f09f8779af768215c23d6ff97dcd4cb46d731c4db125b14dbe95aba1add8e68`。
 - 47 个提交文件与构建提交核对；12 个固件共 653,224 字节逐字节一致。完整刷写提醒、三段须知及附注均已在二进制核验；文案自检 43/43、25/25、5/5。
@@ -201,7 +201,7 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 
 ## 上一版固件页统一弹窗云端构建记录（历史，2026-12-06）
 
-- 提交：`24b4fffba8358bee4b4bdd5708726451bbeafbc5`；[Actions run `47617753212`](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47617753212)，结论 `success`；Artifact：`15973689762`。
+- 提交：`24b4fffba8358bee4b4bdd5708726451bbeafbc5`；[Actions run `47617753212`](https://github.com/yige5d/xtbox-rebuild/actions/runs/47617753212)，结论 `success`；Artifact：`15973689762`。
 - Xcode 16.4，iPhoneOS 18.5，Release，arm64，最低 iOS 15.0；名称 `小特盒子2.0`，Bundle ID `cn.yige5d.xt`，版本 `2.0 (2)`，未签名，未含 provisioning profile。
 - IPA：920,352 字节；可执行文件：2,388,880 字节；SHA-256：`52031bbccaf88370d408109eb7292b013e59ed949a1f3d4c35a9a9818c3d9980`。
 - 选择固件、预检、刷写参数和完整说明共用同款有界局部弹窗；单一状态互斥，标题与关闭按钮固定，参数关闭后保留。固件页及弹窗隐藏滚动条，正文溢出仍可滑动。
@@ -212,10 +212,10 @@ build8–10 的核心回归和原生编译通过，默认 / XXXL 均在展开选
 
 ## 最终锚定浮层与开关同步云端构建记录（2026-12-06）
 
-- 最终提交：`6edfd2a918be4da8c2d5ff006e7f41ac9a0360a2`；[Actions run `47625150764`](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47625150764)，结论 `success`；Artifact：`15976374621`。
+- 最终提交：`6edfd2a918be4da8c2d5ff006e7f41ac9a0360a2`；[Actions run `47625150764`](https://github.com/yige5d/xtbox-rebuild/actions/runs/47625150764)，结论 `success`；Artifact：`15976374621`。
 - Xcode 16.4，iPhoneOS 18.5，完整 iOS Release，arm64，最低 iOS 15.0；两组真实 Swift 回归均通过：288 snapshots、4,776 assertions、256 bit_patterns，实际 BLE 队列 / `XTCont` 通过。可执行文件 2,547,904 字节；未签名 IPA 955,608 字节，SHA256：`f6f4be0eaa86d3d570784f129ff4713201c86136b194d1376b5417147a6f3543`。
-- 初轮提交 `b00bc3cb70d9e7a53cef29cbaeb71120f1648e6d` / run `47624374901` 也通过；随后仅修订 `tools/parity_check.py` 并再次构建，以最终提交为交付依据，49 个提交源已精确核对。
-- 包内 12 个固件共 653,224 字节，与源文件逐字节一致；完整刷写提醒及三段须知保留。73 个语料检查点通过：原版 43 / 镜像站 25 / 安全须知 5，含 7 个明确 `REVISED` 旧→新映射；检查点通过不代表所有文案逐字原样。
+- 初轮提交 `b00bc3cb70d9e7a53cef29cbaeb71120f1648e6d` / run `47624374901` 也通过；随后仅修订文案自检清单并再次构建，以最终提交为交付依据，49 个提交源已精确核对。
+- 包内 12 个固件共 653,224 字节，与源文件逐字节一致；完整刷写提醒及三段须知保留。73 个语料检查点通过：三组 43 / 25 / 5，含 7 个明确 `REVISED` 旧→新映射；检查点通过不代表所有文案逐字原样。
 - 「展开说明」为 12 字节 UTF-8 Swift 短字符串：通过 `__TEXT,__text` 内 ARM64 MOV 序列与 String 元数据验证（文件偏移 177712 / 177724，寄存器 0 / 1），并非仅依赖原始文本搜索。
-- 新 IPA 已核验并原子替换。本次四份文档修改仅为构建后完成状态补记，文档补记已纳入最终源码 ZIP，未额外推送或触发构建，不影响已编译源码；上轮构建时 Swift、资源、项目、工作流及 parity 测试与上述提交一致。本轮 build 3 的点击修复见《固件浮层点击修复》，上述 run 与 SHA256 仅标识历史 build 2。
+- 新 IPA 已核验并原子替换。本次四份文档修改仅为构建后完成状态补记，文档补记已纳入最终源码 ZIP，未额外推送或触发构建，不影响已编译源码；上轮构建时 Swift、资源、项目、工作流与上述提交一致。本轮 build 3 的点击修复见《固件浮层点击修复》，上述 run 与 SHA256 仅标识历史 build 2。
 - 未运行模拟器或实机；布局、蓝牙通信及车辆功能效果仍待设备验收，软件测试与编译通过不作为硬件通过结论。

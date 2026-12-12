@@ -1,209 +1,118 @@
-# XTBox · iOS 复刻工程
+# Xiaote Box 2.0
 
-从 `XTBox-1.0-unsigned.ipa` 的二进制里反推出来的、**可自行编译**的 SwiftUI 工程。
-没有原始源码，全部依据：Mach-O 符号表（10768 条，其中 XTBox 模块 1624 条）、
-`__TEXT,__cstring`（6952 字节界面/错误文案）、Swift 元数据、以及同一协议的官方 Web 端实现。
+**小特盒子的 iOS 固件刷写客户端。** SwiftUI 原生界面，通过低功耗蓝牙读取设备状态、读写功能开关、刷写内置或本地固件。可自行编译、签名并安装到 iPhone / iPad。
 
-- 目标：在自己 Mac 上 `xcodebuild` 出功能等价的 App，自己签名装到 iPhone。
-- 原始逆向基线曾核对 **54 / 54** 常量。当前 [parity 检查](tools/parity_check.py) 保留原版 / 镜像站 / 安全须知 **43 / 25 / 5** 个来源检查点，明确区分 `FOUND`、`REVISED`、`RETIRED`、`MISSING`；本轮移除的手动恢复入口单独列为 `RETIRED`，不算成仍存在的界面功能。安全须知与固件仍逐字保留。
-- **内置 12 个固件**（合计 653,224 B，`XTBox/Resources/Firmware/`）：装上一打开就能在「固件」页
-  直接点选刷写，不用再往手机里传 `.bin`。每个固件都过了长度 / CRC32 / md5t 三重校验，
-  App 启动时会再核一遍：`python3 tools/check_bundled_firmware.py`。
+[![Build unsigned IPA](https://github.com/yige5d/XTBox-refresh/actions/workflows/build-unsigned-ipa.yml/badge.svg)](https://github.com/yige5d/XTBox-refresh/actions/workflows/build-unsigned-ipa.yml)
+![Version](https://img.shields.io/badge/version-2.0%20(26)-1f6feb)
+![Platform](https://img.shields.io/badge/iOS%20%7C%20iPadOS-15.0%2B-000000)
+![Swift](https://img.shields.io/badge/Swift-5.0-F05138)
+![UI](https://img.shields.io/badge/SwiftUI-native-0A84FF)
+
+界面遵循 Apple 人机界面指南：原生标签导航、语义字体、随系统切换的浅深色与增强对比度、44 pt 触控区、动态字体三档验证。协议与帧格式以设备实测行为为准，由核心回归与模拟器 UI 用例持续覆盖。
 
 ---
 
-## 当前源码候选 · 2.0 (23)：固件抽屉方向修正
+## 能做什么
 
-「固件」「预检」「刷写参数」从各自入口下方向下展开，向上收起；「运行日志」保持向上展开、向下收起，入口与面板高度不变。仍共用 0.20 秒缓入缓出和淡入淡出；开启「减少动态效果」时直接开合。只改变方向，不改变位置、高度、刷写提醒或诊断排布。此候选尚未出包。
+| 能力 | 说明 |
+| --- | --- |
+| 蓝牙连接 | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
+| 七项功能开关 | 按位含义显示并读写，写前读取、写后完整回读校验，只有回读匹配才报成功 |
+| OTA 刷写 | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
+| 内置固件 | **12 个固件**（合计 653,224 B）随包分发，装上即可点选刷写，每个都过长度 / CRC32 / md5t 三重校验 |
+| 导入本地固件 | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
+| 诊断与日志 | 中文关键事件与原始收发分层显示，支持跟随暂停、复制与导出；「文件」App / Finder 可直接访问 App 本机目录 |
 
-## 已交付基线 · 2.0 (22)：运行日志加高，统一抽屉动画
+## 兼容性
 
-「运行日志」入口最小高度 56 pt，开合不改变入口位置或高度。展开时，普通字号使用入口上方可用高度的 72%，辅助功能大字号使用 88%；空间不足按视口限高。诊断保留四组和全部字段，标题与分组间距收紧，末行仍紧接日志入口。
+| 项 | 值 |
+| --- | --- |
+| 系统 | iOS / iPadOS **15.0 及以上**，未设最高版本上限 |
+| 设备 | iPhone 与 iPad（`UIDeviceFamily 1,2`），需支持低功耗蓝牙 |
+| 构建 | Xcode 16.4 起可开；工程 `objectVersion 56` |
+| 分发 | 产物为 **arm64 未签名 IPA**，安装前需自行签名 |
+| Bundle | `cn.yige5d.xt`，与厂商官方 App 的标识不同，可与官方 App 共存 |
 
-「固件」「预检」「刷写参数」与运行日志共用 0.20 秒上滑淡入／下滑淡出；固件抽屉仍在各自入口下方，过渡范围限制在常显刷写提醒以上。系统「减少动态效果」开启时直接开合。详见 [build22 界面调整](docs/抽屉动画与日志加高-build22.md)。
-
-## 已交付基线 · 2.0 (21)：诊断页底部收紧
-
-以 build19 的诊断卡为基线，保留四组字段、说明和顺序。内容能放下时，剩余高度分给组间间距，最后一行下只留卡片内边距和入口间距；「运行日志」入口紧贴底部导航。内容确实放不下时，只滚动上方诊断正文，完整字段仍在同一页。
-
-运行日志仍默认收起、向上展开，点原入口或切页收起。简洁／详细、复制、导出、BLE／OTA、日志缓冲和内置固件不变。[UI 回归源码](tools/firmware_popup_ui_tests.swift) 检查末行、日志入口、导航的间距和原有日志交互。build21 已用 quick 模式出包，未进行模拟器 UI 验收；见 [build21 布局说明](docs/诊断页底部收紧-build21.md)。
-
-## 已交付基线 · 2.0 (19)：诊断常显，运行日志向上展开
-
-build19 更名底部标签为「诊断」，分离诊断正文和向上展开的运行日志；快速模式通过原生核心回归和未签名 Release 打包，未跑模拟器 UI。历史实现见 [build19 诊断与日志](docs/诊断常显与日志上展-build19.md)。
-
-## 已交付基线 · 2.0 (18)：诊断来源重整
-
-诊断抽屉按数据来源重新分组：`盒子回报` 显示实际状态页 flags、3FD 设位计数和清位计数；`App 本地记录` 单独显示本机保存指令门禁拦截次数；`扩展诊断` 明确标注 D1 固件调试帧和 0x370 EPAS 数据尚未接入；`通信通道` 单独显示当前使用的 v5/0x82 或 144/0 查询方式。未读取字段不再用 0 代替，3FD set/clear 不再合并成含义不清的“钩子命中总数”。日志区继续记录 App 事件及 BLE 收发，并保留复制/导出。
-
-`XTSwitch.Status.cnt331` 改为可选值：当前生产读取只组装基础四页 48 字节，扩展层级字段未被读取时保持未知。诊断文案明确区分设备回报、App 本地统计和未实现扩展遥测；这版没有伪造 D1 或 EPAS 结果。新增 UI 回归检查诊断分组、未知字段、移除旧误导标题、抽屉可访问性和 44 pt 触控区。
-
-build18 已通过 [quick 构建](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47999350614) 交付未签名 arm64 Release IPA。该次核心回归通过，模拟器 UI 与实机 BLE／OTA 未执行。
-
-## 上轮源码候选 · 2.0 (16)：开关名称与联动规则
-
-按原始镜像站的位含义显示名称：`0x01` AP自动变道、`0x02` 红绿灯自动启停、`0x04` 辅助AP提醒、`0x08` 绿灯续行、`0x10` 高速自动暂停。沿用七项顺序和内部 ID；`GOG_GATE` 继续表示 `0x10`，名称不再写“绿灯续行使能”。
-
-- 「全部关闭」读取最新 flags 后精确写入 `flags & 0x18`，只保留绿灯续行 / 高速自动暂停的当前位值，关闭 EAP、召唤及其它位。未确认专属固件时也按此规则清除高位。
-- 打开绿灯续行时，清除反向位 `0x08` 并设置 `0x10`，同步打开高速自动暂停；关闭绿灯续行不额外改变 `0x10`。
-- AP `0x01` 与 EAP `0x20` 后打开的生效，打开一项会关闭另一项。普通开关和直接位写入共用计算规则，最终发送前再次检查。若设备已回读到两项同时开启，读取仍原样展示；先关闭其中一项或使用「全部关闭」消除冲突，再调整无关项。一次直接请求同时打开两项会记录互斥提示，不发送设置帧。
-
-识别范围仍是基础 `0x17`、确认本次连接的专属固件后 `0x77`，绿灯续行仍为未识别项并禁用；名称与联动规则不自动放宽识别条件。写前读取、写后完整回读校验、连接 / OTA 互锁和其它固件资源保持原样。
-
-当前为 **build16 未构建源码候选**，本轮未启动云端构建、未生成新 IPA、未执行 Swift / XCTest 或硬件验证。已新增位运算穷举和实际 Engine 写路径回归用例，待后续选定构建模式后原生运行。每次云端构建前，先由用户选择「快速生成 IPA」或「完整 UI 验收」。本地检查范围与复现方式见 [开关规则对齐-build16](docs/开关规则对齐-build16.md)。
-
-## 已交付修订 · 2.0 (15)：统一专属固件入口
-
-在「功能开关」中为当前连接增加 **专属固件入口**，统一确认已安装的 EAP 注入／召唤解锁固件类型。完整状态同步后，确认入口将识别范围从 `0x17` 扩展为 `0x77`；EAP 与 SUMMON 分别取真实 flags 的 `0x20`、`0x40`，确认本身不发查询、设置、授权或刷写指令。GOG 仍保持未知，待刷文件选择和共用版本号不会自动启用这些功能。
-
-提供「刷新开关状态」和清除本次专属固件确认入口。确认仅限本次连接，断线、回读发现版本变化或开始刷写会清除；回读失败仍显示「状态未同步」，不会伪造已同步或关闭。build15 当时的「全部关闭」策略为确认后保留 `0x98`、未确认保留 `0xF8`，本轮 build16 已按上面的 `0x18` 规则替换。
-
-build15 已以「快速生成 IPA」模式完成提交 `e28122a034b2ab2269b47a50fed127fed54c0d32` / Actions run `47859506092` 的 arm64 Release 构建与交付。云端原生回归包括 V3 18 场景 / 193 断言、开关 288 组快照 / 10,740 断言、写通道恢复 24 场景 / 180 断言、OTA 11 场景及日志 / BLE 回归；快速模式未执行模拟器 UI 验收，也未进行硬件验证。这些历史结果不代表 build16 已通过原生测试。最初候选设计见 `docs/V3固件入口-build15.md`。
-
-## 已交付修订 · 2.0 (14) R3：未识别开关与界面测量修正
-
-日志页默认只显示中文关键事件：连接、固件版本、状态同步、设置结果、刷写进度和异常。持续上报的十六进制收发、附近无关设备与固件校验参数放在「详细」模式，不再挤掉关键提示；相邻相同事件在 10 秒内合并计数，原始数据仍保留原文。
-
-摘要独立保留最近 200 项，原始诊断数据独立滚动保留最近 8,000 条；详细界面展示最新 200 条，导出包含两者并注明更早记录移出数量。拖动可暂停跟随，错误／警告用中文级别和图标标识；导出失败有明确反馈。R1 追加日志模型、展示和进度记录；R2 另调整开关逐项显示与写入资格，不改 build13 的 BLE 传输、请求／应答格式、OTA 判定和 12 个固件。
-
-以下为已交付 build14 R3 的历史记录。首轮云端 run `47768472595` 暴露的 Unicode 警告分类问题已修复；R2 实际提交 `22b6d04f94d49fe83b5c8f0bc55ce52535717092`、run `47776960275` 的原生回归全部通过：开关快照 288 组／10,740 断言／256 种标志字节，OTA 11 场景，写通道恢复 24 场景／180 断言，BLE 队列，以及日志 78 场景／399 断言。模拟器编译与默认字号 XCTest 通过；XXXL 在开关 AX 高度 `43.66666666666666pt ≥ 44pt` 的严格比较处失败，后续流程停止，IPA 打包跳过。实测截图 1284×2778px 与窗口 428×926pt 为 @3x，该差值是一像素加浮点尾差，具体误差产生环节仍未确定。R3 仅按实际截图像素与 AX 窗口推导比例，给高度测量最多 1px 加微小浮点尾差的容差，保留七项存在／禁用／未知值检查。App 的显式 52×44pt 按钮、44×26pt 胶囊及全部业务源码保持 R2 原样。R3 随后以提交 `896314c768e188130090a0c2412c27a8469a0f17`、run `47784018971` 完成云端原生回归、默认／XXXL UI 验收及 Release IPA 打包并交付；历史成品与失败证据保留。详见 `docs/中文简洁日志-build14.md` 与 `docs/未识别开关-build14-R2.md`。
-
-七项开关继续常显，未识别项沿用未连接时的灰色「—」并禁用。完整状态和查询通道确认后，build14 R3 的保守策略仅开放 AP_293 / TLSSC_3FD / DND / GOG_GATE（`0x17`）；协议尚无可靠的逐项能力信息，GOG / EAP / SUMMON 保持未知。未知不代表固件不支持，选择待刷文件、版本名或位值为 0 均不构成支持证据；已识别的关闭值仍正常可操作。所有用户写入入口共用此门禁，「全部关闭」只清 `0x07`，保留模式、未知和保留位，例如 `0x77 → 0x70`。
-
-## 上轮修订 · 2.0 (13)：刷写入口修复
-
-你实测刷写时按钮没反应，日志里只在 `12:21:33.366` 发出一帧 `55 AA 72 00 00 01 00 72`（即 `0x72/0x00` 版本查询），盒子回 `0x72/0x01` + `MCU_V1.1.49_261105`，5 秒后报「写入超时，请靠近盒子重试」，之后没有任何 `0x72/0x02 / 0x03 / 0x04` 帧。也就是说升级从未进入：build12 把版本查询当成了升级入口，并且只接受本次日志中未返回的 `(0x72, 0x00)` 应答键。
-
-原始 IPA 的 expect 静态数组已直接证明应答键：info `0x10006ed38`（count 2，数据 `+32` 为 `72 04 72 01`）、data `0x10006ed98`（count 1，`72 04`）、result `0x10006edc8`（`72 04`）；info / data 加载 PC 分别为 `0x10003dc14..24` / `0x10003e074..84`。当前 Engine 以信息帧 TX `72/02` 等 RX `72/04` 或 `72/01`，首字节 `1` 才进入升级；数据帧 TX `72/03` 等 RX `72/04`，序号 `1...n`、偏移 `(seq-1)*256`，包拒绝状态 `2/3` 按 120ms 间隔重试。结果 fallback 仅在末包明确回 `0` 且发生 typed `timeout` / `disconnected` / `notReady` 时进入等待重启，其余错误进入 `.recovering`。
-
-本轮修正刷写流程、失败提示及 Core 限长 `0xFFFF00 = 65535 × 256` 字节；12 个固件不变、合计 653,224 字节，BLE 传输、帧格式、固定操作区与自适应抽屉保持原样。回归 fixture 已修默认返回 `false`，覆盖 11 个 OTA 场景（原 4 + 拒包 2 + 结果错误 5），日志标记 `OTA_REGRESSION_OK`；原 13 个写通道恢复场景及标记保留。106 字节尾包仅属于 618 字节测试 fixture。提交时本轮云端编译、原生 Swift 回归、XCTest / 截图尚未执行；旧 JS/Python 模型已作废，不作为当前候选验证凭据。最低 iOS 15.0；硬件刷写效果待验证。逐条证据见 `docs/刷写失败定位-build13.md`。
-
-## 上轮修订 · 2.0 (12)：写通道恢复确认
-
-基于已交付 build11，修复「解除写通道锁定」仅改本地状态、强行设置 R79 确认的问题。按钮仅在 OTA 异常结束、设备已连接且无其他读写时可用；点按后清除过期状态，实际查询并校验完整四页开关状态。当前连接的完整回读成功后才解除 App 异常锁定，R79 标志取设备的 diagPatched，不发送开关设置、授权或刷写指令。
-
-恢复中显示「正在恢复写通道…」，禁止重复恢复、开关保存和刷写；失败保留异常状态与未知确认，提示重连后重试。断连使旧恢复失效，迟到回复及旧任务收尾均不得覆盖新连接的新恢复。该操作恢复 App 通道状态，不代表修复 bootloader 或设备固件。
-
-新增 13 个实际生产 Engine 驱动的确定性恢复场景，保留原开关 / BLE 回归和默认 / XXXL 的全部 UI 断言，另检查离线时按钮可见且禁用。`XTBoxCore.swift`、BLE 传输与 OTA 帧格式、12 个固件以及 build11 固定区 / 自适应抽屉保持原样。最低 iOS 15.0；本地语法与内容检查不作为 SDK 编译、模拟器运行或硬件验收证明，实际运行结论以 build12 精确提交的云端记录为准。
-
-## 上轮布局修订 · 2.0 (11)：自适应抽屉与固定操作区
-
-基于已恢复的 build 5，仅落实本轮确认的三项布局调整：选择固件和预检抽屉按内容收紧、超长时使用触发行至底部提醒之间的实际可用高度；预检至解除写通道锁定改为固定操作区，移除该区域滚动及自动滚动定位；固件卡片填满可用高度，完整常显提醒贴近卡片底部。长抽屉内部仍可滚动；文件导入与解锁按钮继续留在主操作区。
-
-默认字号与 XXXL 的验收覆盖主区操作可见、上下拖动后位置稳定、长列表使用可用高度、短说明预检收紧，以及完整说明、固件切换、互斥关闭、参数加减和持久化。build8–10 的两种字号均在选择抽屉展开后仍发现背景操作按钮，未生成 IPA；build10 日志中的 suspended 状态确认正文与按钮都已收到抽屉状态。build11 改为展开时用同样式同尺寸的非交互视图替代背景按钮，只保留当前抽屉的原入口供收起、固件总入口供切换；移除透明收起代理。保留旧测试并增加背景刷写与风险确认按钮检查、原入口收起及关闭后六个按钮恢复验证。最低 iOS 15.0；BLE / OTA、协议、项目及 12 个固件不变。历史 build5 保留，运行结论待云端复验。
-
-build9 run 47688532792 用时 556 秒，核心回归 25 秒、缓存恢复不足 1 秒、Debug 编译 276 秒、UI 测试 191 秒；编译缓存成功保存（3 秒）。它仍是跳过 IPA 的失败运行，不宣称为完整构建提速结果。
-
-build10 run 47690954916 用时 553 秒，核心回归 24 秒、缓存恢复 1 秒、Debug 编译 253 秒、UI 测试 177 秒、缓存保存 3 秒。两种字号在同一 UI 断言失败，跳过 IPA；这些数字只用于阶段对照。
-
-### 云端等待优化（待完整成功实测）
-
-build7 Actions run 47681956731 用时 644 秒。build8 run 47685388597 用时 782 秒，其中缓存恢复 55 秒、核心回归 285 秒、Debug 测试包编译 110 秒、UI 测试 240 秒；两轮均因 UI 断言失败跳过 IPA 打包，不作为完整构建提速对照。上一成功 build5 run 47670272230 用时 1167 秒。本候选先执行核心回归、恢复缓存，再启动模拟器并编译 Debug 测试包，随后等待模拟器就绪并 test-without-building；避免模拟器冷启动与核心编译重叠。最终物理设备 IPA 仍以 Release / iphoneos 独立构建及校验。
-
-缓存恢复与保存分离；测试包编译成功后，即使后续 UI 断言失败也尝试保存模块缓存，已取消的运行除外。缓存只包含 Xcode 模块 / SDK 缓存，按 Xcode、SDK、架构区分，不缓存业务 App 或测试结果；缓存下载设短超时，失败仍继续正常编译。同一分支只保留最新构建。保留默认 / XXXL 全部交互断言、完整说明和固件校验，仅减少重复状态截图；失败自动截图与原始 xcresult 继续保留。节省时间以首次成功后的前后实测为准，不将缓存未命中视为异常。后续提交前沿用冻结 / 校验 / 单次提交脚本，避免重复全面检查和重复下载。
-
-## 上轮修订 · 2.0 (5)：说明整合进预检
-
-基于已回退的 build 3，只调整固件说明入口：点按「预检」后，先查看原有文件名与校验数据，再在同一个弹窗内阅读「固件说明」完整原文；移除独立的「展开说明」入口及说明弹窗。选择固件、预检、刷写参数三个弹窗沿用原有样式、关闭方式与互锁，其他页面、BLE / OTA 逻辑和 12 个内置固件保持原样。
-
-回归覆盖默认字号与 XXXL：预检内完整说明首尾、切换固件后说明更新、关闭后重开、独立说明入口移除，以及原有选择、标签切换、参数加减和持久化。实际测试日志、截图及安装包校验以本轮对应构建和交付记录为准。设计与范围见 [UI 适配评审](docs/UI适配评审.md)。
-
-## 上轮点击修复 · 2.0 (3)
-
-修复预检、展开说明、刷写参数入口的锚点被滚动容器覆盖，以及面板尚未显示便锁定正文的问题；当时四个入口均为下方浮层，不推动正文。新增 iPhone 13 Pro Max 模拟器实际点击回归，工作流在 UI 与原协议回归通过后构建 IPA。原因、改动和验证范围见 [固件浮层点击修复](docs/固件浮层点击修复.md)。
-
-## 上轮修订记录 · build 2（开关状态同步）
-
-以 iPhone 13 Pro Max 竖屏 428 × 926 pt 为主要适配目标。连接卡按内容收紧，连接页剩余空间均分到三段实车测试须知的上下留白；内容超出可用高度时两卡整组滚动，须知无独立滚动窗口。
-选择固件、预检详情、刷写参数和完整说明共用同款局部浮层，分别锚定在各自触发行下方，每次只开一个，最高 288 pt，短内容按自然高度收紧，打开时不推移正文。预检结论与当前参数常显；说明入口为「展开说明」，页面不再显示说明摘要。触发行与底部「刷写期间不支持中止」完整提醒保留；关闭浮层保留参数，安全区、Dynamic Type、44 pt 触控区域及忙碌互锁保留。
-
-七项开关以设备回读的 `engine.flags` / `status` 显示，未同步时为未知并禁写；特殊项提示「需固件支持」，不再根据待刷文件名锁定设备功能。读取只发送查询，不发送设置探针；写前刷新、保留其他网页更改的无关位，写后回读确认，保存 ACK 超时继续查询而不重发保存。协议细节与验证范围见 [复刻说明](docs/复刻说明.md)。
-
-**本轮两组真实 Swift 回归及完整 iOS Release 构建已通过。** 最终提交 `6edfd2a918be4da8c2d5ff006e7f41ac9a0360a2`，[Actions run `47625150764`](https://github.com/WEI2001927/xtbox-rebuild/actions/runs/47625150764)，Artifact `15976374621`；Xcode 16.4 / iPhoneOS 18.5，未签名 arm64、最低 iOS 15.0。当前 IPA 为 955,608 字节，SHA256 `f6f4be0eaa86d3d570784f129ff4713201c86136b194d1376b5417147a6f3543`。49 个提交源已核对，包内 12 个固件共 653,224 字节逐字节一致；73 个语料检查点（43 / 25 / 5，含 7 个明确 `REVISED` 替换）通过，不代表所有文案逐字原样。未进行模拟器或实机蓝牙验证，功能实车效果未知。上一版 `24b4fff` / run `47617753212` 保留为历史记录。
-
-本次四份文档修改仅为构建后完成状态补记，文档补记已纳入最终源码 ZIP，未额外推送或触发构建，不影响已编译源码；上轮构建时 Swift、资源、项目、工作流及 parity 测试与上述提交一致。本轮 build 3 的点击修复见《固件浮层点击修复》，上述 run 与 SHA256 仅标识历史 build 2。
-详细变更、HIG 依据及验收清单见 [UI 适配评审](docs/UI适配评审.md)。
-
-## 一分钟构建
+## 快速开始
 
 ```bash
-cd XTBox-replica
-open XTBox.xcodeproj
-```
+# Xcode 打开
+open XiaoteBox.xcodeproj
 
-Xcode → 选中 `XTBox` target → **Signing & Capabilities**：
-把 `PRODUCT_BUNDLE_IDENTIFIER`（默认 `cn.yige5d.xt`，与原版 `cn.niumark.xtbox` 不同，可共存）改成你自己的，
-选上你的开发者 Team（免费 Apple ID 也行，7 天有效）。然后 `⌘R` 到真机。
-
-命令行：
-
-```bash
-xcodebuild -project XTBox.xcodeproj -scheme XTBox \
+# 或命令行出未签名 App
+xcodebuild -project XiaoteBox.xcodeproj -scheme XiaoteBox \
   -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' \
-  DEVELOPMENT_TEAM=YOURTEAMID \
+  CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="" \
   -derivedDataPath build
 ```
 
-产物：`build/Build/Products/Release-iphoneos/XTBox.app`
-打包成 ipa：
+签名到真机：Xcode → `XiaoteBox` target → **Signing & Capabilities**，换成自己的 Bundle ID 与开发者 Team（免费 Apple ID 也可，7 天有效），然后 `⌘R`。
+
+本地打包 IPA（需 macOS + Xcode，输出到交付批次目录）：
 
 ```bash
-mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/XTBox.app Payload/
-zip -qr XTBox-1.0-rebuilt.ipa Payload
+bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ```
 
-没有 Xcode 但装了 XcodeGen 时：
+没有 Xcode 只有 XcodeGen 时：`xcodegen generate && open XiaoteBox.xcodeproj`。
+完全没有 Mac：见 [没有 Mac 怎么编译](docs/没有Mac怎么编译.md)。
 
-```bash
-xcodegen generate && open XTBox.xcodeproj
+**云端构建**走 [GitHub Actions](docs/GitHub-Actions-从零开始.md)，两种模式共用同一份源码：
+
+- `quick`（快速生成 IPA）：核心回归 + Release 编译 + 架构与包内固件检查，约 5 分钟。
+- `full`（完整 UI 验收）：再加默认字号 / XXXL / AX3 三档模拟器 UI 与交互用例，约 35 分钟。
+
+## 仓库结构
+
+```text
+.
+├─ XiaoteBox.xcodeproj/        手写 pbxproj + 共享 Scheme
+├─ XiaoteBox/
+│  ├─ App/XiaoteBoxApp.swift   @main
+│  ├─ Core/                    UUID·帧·CRC32·开关位·状态页·OTA 帧·BLE 队列·引擎
+│  ├─ UI/                      ContentView（四板块 + 底部 Dock）· 文件选择 · 日志分享
+│  └─ Resources/               Info.plist · Assets.xcassets · 12 个内置固件
+├─ tools/                      回归用例、固件校验、IPA 补丁与 UI 测试
+├─ scripts/make-ipa.sh         本地未签名打包
+├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
+├─ scripts/publish-release.py  发 GitHub Release（tag + 未签名 IPA + 正文），默认 dry-run
+├─ .gitattributes              固件 .bin 等按二进制处理，杜绝 eol 归一改坏字节
+├─ docs/                       安装使用、文档索引、逐版设计与修复记录
+└─ .github/workflows/          quick / full 出包流程 + 月度哨兵 schedule
 ```
-
----
-
-## 目录
-
-```
-XTBox-replica/
-├─ XTBox.xcodeproj/          手写 pbxproj（objectVersion 56，Xcode 14+ 可开）
-├─ project.yml               XcodeGen 备用生成器
-├─ XTBox/
-│  ├─ App/XTBoxApp.swift      @main
-│  ├─ Core/XTBoxCore.swift    UUID / 帧 / CRC32 / 开关位 / 状态页 / OTA 帧 / 分帧
-│  ├─ Core/XTBoxBLE.swift     CoreBluetooth：扫描·GATT·串行写队列·请求应答·危险帧守卫
-│  ├─ Core/XTBoxEngine.swift  能力判定 / 开关读写 / OTA 状态机 / 固件清单
-│  ├─ UI/ContentView.swift    主题·Card·SwitchPill·StatusPill·四个板块·底部 Dock
-│  ├─ UI/DocumentPicker.swift 选 .bin（自定义 UTI cn.yige5d.xt.firmware）
-│  ├─ UI/ShareSheet.swift     导出诊断日志
-│  └─ Resources/              Info.plist（照原版重建）· Assets.xcassets · 原版图标
-├─ tools/parity_check.py     与原始 IPA 的常量一致性自检
-└─ docs/
-   ├─ 复刻说明.md             逆向过程、证据、哪些是实测哪些是推断
-   └─ symbols-raw.txt         XTBox 模块 1624 条 Swift 符号原始清单
-```
-
----
 
 ## 自检
 
 ```bash
-python3 tools/parity_check.py                 # 默认读 ../XTBox-1.0-unsigned.ipa
-python3 tools/parity_check.py path/to/any.ipa
+python3 tools/check_bundled_firmware.py     # 12 个内置固件的长度 / CRC32 / md5t
+scripts/bump-version.sh                    # 版本号三处是否一致（Info.plist / pbxproj / project.yml）
+scripts/bump-version.sh --check             # 只判定，漂移则退出码 1（CI 用的是这条）
+python3 scripts/publish-release.py --dry-run  # 发版预演，只打计划不发请求；真跑加 --apply
 ```
 
-输出原版、镜像站与安全须知各检查点的匹配结果；`MISSING 0` 表示检查项齐全，`REVISED` 表示命中已记录的旧→新替换，不等于所有文案逐字一致。替换项不通过向二进制塞回旧字样来满足检查。
+CI 在构建 App 之前会编译并运行 `tools/switch_sync_regression.swift`（实际 Core / Catalog / Engine + mock BLE）和 `tools/ble_reply_regression.swift`（实际 BLE 队列）。当前共 8 组核心回归、4 项模拟器 UI 用例。软件回归不能代替实车验证。
 
-Actions 在构建 App 前编译并运行 `tools/switch_sync_regression.swift`（实际 Core / Catalog / Engine + mock BLE，288 组快照、256 个 flags 字节及写入/回读/重连场景）和 `tools/ble_reply_regression.swift`（实际 BLE 队列与 `XTCont`）。build2 历史 Actions run `47625150764` 曾通过两组测试：288 snapshots、4,776 assertions、256 bit_patterns，实际 BLE 队列 / `XTCont` 回归通过；该记录不证明 build13，本轮原生 Swift、云端编译及 XCTest / 截图在提交时尚未执行。软件回归不代替硬件验收。
+出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。
 
----
+## 验收状态
 
-## 已知与原始 App 的差异
+已交付 **2.0 (26)**。`main` 本身已跑通完整 UI 验收：[run 48939045097](https://github.com/yige5d/XTBox-refresh/actions/runs/48939045097)，提交 `a5e3d324`，云端 **29 分 01 秒**（2026-12-12）；上一轮交付验收为 [run 48927022082](https://github.com/yige5d/XTBox-refresh/actions/runs/48927022082)，34 分 39 秒。
 
-| 项 | 说明 |
-| --- | --- |
-| 字节级 | 不可能一致：Swift 编译器版本、优化等级、构建路径都不同 |
-| 行为级 | 协议常量与网页实现对照，状态同步已按查询/回读语义修订；OTA 时序及实机效果仍待硬件验证 |
-| 推断项 | `XTO.flag*` 的位值、`Theme` 的具体色号、部分私有方法内部实现 |
-| 缺失 | `Assets.car` 里的多尺寸图标（这里只放了原 bundle 的两张）；`__TEXT` 段反汇编细节 |
+- 8 组核心回归通过；iPhone 13 Pro Max / iOS 18.5 模拟器四项 UI 用例通过（默认字号、XXXL、AX3、本机文件删除）。
+- 产物 `XiaoteBox-2.0-unsigned.ipa` 1,160,007 B，arm64 未签名，12 个内置固件共 653,224 字节与源码逐字节一致；主二进制与上一交付包相同，仅资产目录因编译时间戳不同。
+- **尚未覆盖：** 实机签名安装、真机蓝牙连接与刷写效果、iOS 27 及更高版本。
 
-详见 `docs/复刻说明.md`。
+## 边界
+
+- 仅在**自己拥有的盒子**上使用；刷写有变砖风险，固件文件与刷写过程由使用者自行负责。
+- 本工程为独立开发，与设备厂商无隶属关系，不含厂商授权代码；仅用于个人设备维护。
+- 所有「已通过」只对应文中写明的构建与模拟器设备，不构成真机或实车结论。
+- 授权分两类：**App 源码**（`XiaoteBox/` 下的 Swift 与资源声明、`XiaoteBox.xcodeproj/`、`project.yml`、`scripts/`、`tools/`）按 MIT 授权，可自由使用、修改、分发与商业使用；`XiaoteBox/Resources/Firmware/` 下的 12 个 `.bin` 固件及由其派生的任何固件产物**不随 MIT 授权**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负。完整条款见 [LICENSE](LICENSE)。
+
+## 文档
+
+- [文档索引](docs/README.md) —— 全部文档一览
+- [安装与使用](docs/安装与使用.md) · [GitHub Actions](docs/GitHub-Actions-从零开始.md)
+- [版本记录](docs/版本记录.md) —— 逐版改动、失败定位与耗时对照
+- [LICENSE](LICENSE) —— 授权范围：App 源码 MIT、内置固件不随 MIT

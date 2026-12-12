@@ -50,7 +50,7 @@ enum XTBLEError: LocalizedError {
 }
 
 @MainActor
-final class XTBoxBLE: ObservableObject {
+final class XiaoteBoxBLE: ObservableObject {
     @Published var state: XTConnState = .idle {
         willSet { if newValue != state { connectionGeneration = UUID() } }
     }
@@ -254,17 +254,17 @@ struct SwitchSyncRegression {
         assertions += 1
         if !condition() { throw XTBLEError.unexpected(message) }
     }
-    static func settle(_ condition: () -> Bool) async throws {
+    static func settle(_ condition: () -> Bool, file: String = #fileID, line: UInt = #line) async throws {
         for _ in 0..<10_000 {
             if condition() { return }
             await Task.yield()
         }
-        throw XTBLEError.unexpected("async state did not settle")
+        throw XTBLEError.unexpected("async state did not settle at \(file):\(line)")
     }
-    static func connected(_ configure: (XTBoxBLE) -> Void = { _ in }) async throws -> (XTBoxBLE, XTBoxEngine) {
-        let ble = XTBoxBLE()
+    static func connected(_ configure: (XiaoteBoxBLE) -> Void = { _ in }) async throws -> (XiaoteBoxBLE, XiaoteBoxEngine) {
+        let ble = XiaoteBoxBLE()
         configure(ble)
-        let engine = XTBoxEngine(ble: ble)
+        let engine = XiaoteBoxEngine(ble: ble)
         engine.flashSleep = { try await ble.flashClock.sleep($0) }
         ble.state = .ready
         try await settle { engine.status != nil && !engine.isReading }
@@ -278,25 +278,25 @@ struct SwitchSyncRegression {
         if !condition() { throw XTBLEError.unexpected("automatic flash cleanup: " + message) }
     }
 
-    static func minimumFirmware() -> XTBoxEngine.Firmware {
+    static func minimumFirmware() -> XiaoteBoxEngine.Firmware {
         // Same complete header/vector/length/md5t fixture as the previous OTA regression.
         var bytes = [UInt8](repeating: 0, count: 0x26A)
         bytes.replaceSubrange(0..<8, with: [0x00,0x10,0x00,0x20,0x01,0x02,0x00,0x08])
         bytes[0x258] = UInt8(bytes.count & 0xFF)
         bytes[0x259] = UInt8(bytes.count >> 8)
         bytes.replaceSubrange(0x25A..<0x26A, with: Array("B0C2A8B1F45687FF".utf8))
-        return XTBoxEngine.Firmware(id: "automatic_cleanup_fixture", label: "Automatic cleanup fixture",
+        return XiaoteBoxEngine.Firmware(id: "automatic_cleanup_fixture", label: "Automatic cleanup fixture",
                                     note: "", group: "Tests", url: nil, data: bytes)
     }
 
-    static func flashPeer(_ configure: (XTBoxBLE) -> Void = { _ in }) async throws -> (XTBoxBLE, XTBoxEngine) {
+    static func flashPeer(_ configure: (XiaoteBoxBLE) -> Void = { _ in }) async throws -> (XiaoteBoxBLE, XiaoteBoxEngine) {
         let (ble, engine) = try await connected(configure)
         engine.selectedFirmware = minimumFirmware()
         engine.flashRetries = 1
         return (ble, engine)
     }
 
-    static func resumePage(_ ble: XTBoxBLE) throws {
+    static func resumePage(_ ble: XiaoteBoxBLE) throws {
         guard let (continuation, payload) = ble.heldReply else {
             throw XTBLEError.unexpected("expected a suspended state-page response")
         }
@@ -304,7 +304,7 @@ struct SwitchSyncRegression {
         continuation.resume(returning: payload)
     }
 
-    static func resumeInfo(_ ble: XTBoxBLE) throws {
+    static func resumeInfo(_ ble: XiaoteBoxBLE) throws {
         guard let continuation = ble.heldOTAInfo else {
             throw XTBLEError.unexpected("expected a suspended OTA info response")
         }
@@ -312,11 +312,11 @@ struct SwitchSyncRegression {
         continuation.resume()
     }
 
-    static func refreshedCount(_ ble: XTBoxBLE) -> Int {
+    static func refreshedCount(_ ble: XiaoteBoxBLE) -> Int {
         ble.logs.filter { $0 == "小特盒子已重新连接，状态已刷新" }.count
     }
 
-    static func pureCleanupQueries(_ ble: XTBoxBLE, since start: Int, entrances: Int) throws {
+    static func pureCleanupQueries(_ ble: XiaoteBoxBLE, since start: Int, entrances: Int) throws {
         try cleanupCheck(ble.otaEntryRequests == entrances, "cleanup started another firmware transfer")
         try cleanupCheck(ble.writes.isEmpty, "cleanup sent a switch setting")
         for frame in ble.requests.dropFirst(start) {
@@ -334,7 +334,7 @@ struct SwitchSyncRegression {
         }
     }
 
-    static func failureReleased(_ engine: XTBoxEngine) throws {
+    static func failureReleased(_ engine: XiaoteBoxEngine) throws {
         try cleanupCheck(engine.otaState == .idle && engine.otaProgress == 0,
                          "failed task retained OTA state or progress")
         try cleanupCheck(engine.otaFailed && !engine.isFinishingFlash && !engine.isReading,
@@ -343,19 +343,19 @@ struct SwitchSyncRegression {
     }
 
     static func drain() async { for _ in 0..<30 { await Task.yield() } }
-    static func finishTimers(_ ble: XTBoxBLE, _ engine: XTBoxEngine) async {
+    static func finishTimers(_ ble: XiaoteBoxBLE, _ engine: XiaoteBoxEngine) async {
         engine.ble = nil
         ble.flashClock.finish()
         await drain()
     }
-    static func timersStarted(_ ble: XTBoxBLE) async throws {
+    static func timersStarted(_ ble: XiaoteBoxBLE) async throws {
         try await settle { ble.flashClock.count(3_500_000_000) > 0 && ble.flashClock.count(180_000_000_000) > 0 }
     }
 
     static func automaticFlashCleanup() async throws {
         // Every case enters production operations; no private state setters are used.
         do {
-            let engine = XTBoxEngine()
+            let engine = XiaoteBoxEngine()
             engine.selectedFirmware = minimumFirmware()
             await engine.flash()
             try cleanupCheck(engine.otaState == .idle && !engine.isFinishingFlash && engine.status == nil,
@@ -371,7 +371,7 @@ struct SwitchSyncRegression {
             if invalid == "short_header" { data = [1,2,3] }
             if invalid == "oversize" { data = [UInt8](repeating: 0, count: XTO.maxFirmwareBytes + 1) }
             if invalid == "catalog_crc" { id = XTFirmwareCatalog.all[0].id }
-            engine.selectedFirmware = XTBoxEngine.Firmware(id: id, label: invalid, note: "", group: "Tests", url: nil, data: data)
+            engine.selectedFirmware = XiaoteBoxEngine.Firmware(id: id, label: invalid, note: "", group: "Tests", url: nil, data: data)
             let before = ble.requests.count
             await engine.flash()
             try failureReleased(engine)
@@ -536,7 +536,7 @@ struct SwitchSyncRegression {
             let (oldBLE, engine) = try await flashPeer { $0.holdNextOTAInfo = true }
             let task = Task { await engine.flash() }
             try await settle { oldBLE.heldOTAInfo != nil }
-            let freshBLE = XTBoxBLE(); freshBLE.deviceFlags = 0x48; freshBLE.diagPatched = false
+            let freshBLE = XiaoteBoxBLE(); freshBLE.deviceFlags = 0x48; freshBLE.diagPatched = false
             engine.ble = freshBLE
             engine.flashSleep = { try await freshBLE.flashClock.sleep($0) }
             freshBLE.state = .ready
@@ -794,12 +794,14 @@ struct SwitchSyncRegression {
     // Independent oracle: expand bytes into Boolean cells instead of reusing production masks/helpers.
     static func referenceRawTarget(_ flags: UInt8, mask: UInt8, on: Bool) -> UInt8? {
         guard mask != 0 else { return nil }
+        let opensAP = mask & 0x01 != 0
+        let opensEAP = mask & 0x20 != 0
+        if on && opensAP && opensEAP { return nil }
         var cells = (0..<8).map { (Int(flags) / (1 << $0)) % 2 == 1 }
         let selected = (0..<8).map { (Int(mask) / (1 << $0)) % 2 == 1 }
-        if on && selected[0] && selected[5] { return nil }
         for index in 0..<8 where selected[index] { cells[index] = on }
-        if on && selected[0] { cells[5] = false }
-        if on && selected[5] { cells[0] = false }
+        if on && opensAP { cells[5] = false }
+        if on && opensEAP { cells[0] = false }
         if cells[0] && cells[5] { return nil }
         return UInt8(cells.enumerated().reduce(0) { $0 + ($1.element ? 1 << $1.offset : 0) })
     }
@@ -807,12 +809,8 @@ struct SwitchSyncRegression {
     static func referenceNamedTarget(_ flags: UInt8, _ key: String, on: Bool) -> UInt8? {
         let bits = ["AP_293": 0, "TLSSC_3FD": 1, "DND": 2, "GOG": 3,
                     "GOG_GATE": 4, "EAP": 5, "SUMMON": 6]
-        guard let bit = bits[key],
-              var target = referenceRawTarget(flags, mask: UInt8(1 << bit), on: key == "GOG" ? !on : on) else {
-            return nil
-        }
-        if key == "GOG" && on && (Int(target) / 16) % 2 == 0 { target += 16 }
-        return target
+        guard let bit = bits[key] else { return nil }
+        return referenceRawTarget(flags, mask: UInt8(1 << bit), on: key == "GOG" ? !on : on)
     }
 
     static var switchRulesAssertions = 0
@@ -821,7 +819,7 @@ struct SwitchSyncRegression {
         if !condition() { throw XTBLEError.unexpected("switch rules: " + message) }
     }
 
-    static func settingFrameCount(_ ble: XTBoxBLE) -> Int {
+    static func settingFrameCount(_ ble: XiaoteBoxBLE) -> Int {
         ble.requests.filter { frame in
             guard let info = XTFrame.inspect(frame) else { return false }
             return (info.cmd == 0x82 && info.sub == 0x01)
@@ -830,8 +828,98 @@ struct SwitchSyncRegression {
         }.count
     }
 
-    static func switchSuccessCount(_ ble: XTBoxBLE) -> Int {
+    static func switchSuccessCount(_ ble: XiaoteBoxBLE) -> Int {
         ble.logs.filter { $0.contains("回读一致") || $0.contains("全部关闭完成") }.count
+    }
+
+    static var operationFeedbackAssertions = 0
+    static func feedbackCheck(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+        operationFeedbackAssertions += 1
+        if !condition() { throw XTBLEError.unexpected("operation feedback: " + message) }
+    }
+
+    static func operationFeedbackRegression() async throws {
+        var cases: [String] = []
+        do {
+            let (ble, engine) = try await connected { $0.deviceFlags = 0x08 }
+            await engine.toggle("AP_293")
+            guard case let .success(message)? = engine.switchFeedback["AP_293"] else {
+                throw XTBLEError.unexpected("operation feedback: successful toggle did not publish success")
+            }
+            try feedbackCheck(!message.isEmpty && !engine.switchFeedback["AP_293"]!.isFailure,
+                              "successful toggle lost its verified message")
+            await engine.allOff()
+            guard case .success(_) = engine.bulkSwitchFeedback else {
+                throw XTBLEError.unexpected("operation feedback: successful allOff did not publish success")
+            }
+            try feedbackCheck(ble.deviceFlags == 0x08 && engine.flags == 0x08,
+                              "successful allOff changed the preserved mode bit")
+            let refreshed = await engine.readState()
+            try feedbackCheck(refreshed, "ordinary successful read returned false")
+            guard case .success(_) = engine.stateFeedback else {
+                throw XTBLEError.unexpected("operation feedback: successful read did not publish success")
+            }
+            cases.append("success_read_toggle_alloff")
+        }
+        do {
+            let (ble, engine) = try await connected { $0.deviceFlags = 0x08; $0.ignoreWrites = true }
+            await engine.toggle("AP_293")
+            guard case let .failure(message)? = engine.switchFeedback["AP_293"] else {
+                throw XTBLEError.unexpected("operation feedback: mismatched readback did not publish failure")
+            }
+            try feedbackCheck(message.contains("回读"), "mismatched readback omitted its reason")
+            try feedbackCheck(ble.deviceFlags == 0x08 && engine.flags == 0x08,
+                              "mismatched readback leaked intended flags")
+            cases.append("readback_mismatch")
+        }
+        do {
+            let (ble, engine) = try await connected { $0.deviceFlags = 0x08 }
+            ble.failReads = true
+            let read = await engine.readState()
+            try feedbackCheck(!read, "failed read returned success")
+            guard case .failure(_) = engine.stateFeedback else {
+                throw XTBLEError.unexpected("operation feedback: failed read did not publish failure")
+            }
+            await engine.toggle("AP_293")
+            guard case .failure? = engine.switchFeedback["AP_293"] else {
+                throw XTBLEError.unexpected("operation feedback: toggle read failure did not publish failure")
+            }
+            await engine.allOff()
+            guard case .failure(_) = engine.bulkSwitchFeedback else {
+                throw XTBLEError.unexpected("operation feedback: allOff read failure did not publish failure")
+            }
+            try feedbackCheck(ble.writes.isEmpty && engine.status == nil,
+                              "read failure permitted a setting or retained confirmed state")
+            cases.append("read_failure")
+        }
+        do {
+            let (ble, engine) = try await connected { $0.deviceFlags = 0x08 }
+            ble.holdNextPageOne = true
+            let old = Task { await engine.toggle("AP_293") }
+            try await settle { ble.heldReply != nil }
+            guard let (continuation, payload) = ble.heldReply else {
+                throw XTBLEError.unexpected("operation feedback: old task did not suspend")
+            }
+            ble.heldReply = nil
+            ble.state = .idle
+            ble.deviceFlags = 0x08
+            ble.state = .ready
+            try await settle { engine.status?.flags == 0x08 && !engine.isReading }
+            let fresh = Task { await engine.toggle("AP_293") }
+            await fresh.value
+            guard case .success? = engine.switchFeedback["AP_293"] else {
+                throw XTBLEError.unexpected("operation feedback: new session did not publish success")
+            }
+            continuation.resume(returning: payload)
+            await old.value
+            try feedbackCheck(engine.flags == 0x09 && ble.deviceFlags == 0x09,
+                              "late old task changed the new session snapshot")
+            guard case .success? = engine.switchFeedback["AP_293"] else {
+                throw XTBLEError.unexpected("operation feedback: stale task overwrote new-session success")
+            }
+            cases.append("stale_old_task_new_session")
+        }
+        print("OPERATION_FEEDBACK_REGRESSION_OK cases=\(cases.count) assertions=\(operationFeedbackAssertions) scenarios=\(cases.joined(separator: ","))")
     }
 
     static func switchRulesRegression() async throws {
@@ -843,20 +931,32 @@ struct SwitchSyncRegression {
             for key in keys {
                 for on in [false, true] {
                     let expected = referenceNamedTarget(flags, key, on: on)
-                    try rulesCheck(XTBoxEngine.switchTarget(flags, key, on: on) == expected,
+                    let actual = XiaoteBoxEngine.switchTarget(flags, key, on: on)
+                    try rulesCheck(actual == expected,
                                    "named oracle differs flags=\(raw) key=\(key) on=\(on)")
+                    if let actual, let mask = XiaoteBoxEngine.flagMask(key) {
+                        let pairedMask: UInt8 = on && key == "AP_293" ? 0x20 :
+                            on && key == "EAP" ? 0x01 : 0
+                        let preservedMask = ~(mask | pairedMask)
+                        try rulesCheck(actual & preservedMask == flags & preservedMask,
+                                       "named switch changed a bit outside its mutual-exclusion pair")
+                        try rulesCheck(XiaoteBoxEngine.isSwitchOn(actual, key) == on,
+                                       "named switch did not preserve requested logical state")
+                    }
                     pureTargets += 1
                 }
             }
             for mask in 0...255 {
                 for on in [false, true] {
                     let expected = referenceRawTarget(flags, mask: UInt8(mask), on: on)
-                    let actual = XTBoxEngine.switchTarget(flags, mask: UInt8(mask), on: on)
+                    let actual = XiaoteBoxEngine.switchTarget(flags, mask: UInt8(mask), on: on)
                     try rulesCheck(actual == expected, "raw oracle differs flags=\(raw) mask=\(mask) on=\(on)")
                     if let actual {
-                        let affected = UInt8(mask) | (on && mask & 0x21 != 0 ? 0x21 : 0)
-                        try rulesCheck(actual & ~affected == flags & ~affected,
-                                       "raw mask changed an unrelated bit")
+                        let pairedMask: UInt8 = on && UInt8(mask) & 0x01 != 0 ? 0x20 :
+                            on && UInt8(mask) & 0x20 != 0 ? 0x01 : 0
+                        let preservedMask = ~(UInt8(mask) | pairedMask)
+                        try rulesCheck(actual & preservedMask == flags & preservedMask,
+                                       "raw mask changed a bit outside its mutual-exclusion pair")
                         try rulesCheck(actual & 0x21 != 0x21, "raw mask produced AP/EAP conflict")
                     }
                     pureTargets += 1
@@ -864,10 +964,10 @@ struct SwitchSyncRegression {
             }
             // Modulo/division oracle preserves only original bit cells 3 and 4.
             let expectedOff = UInt8(((raw / 8) % 2) * 8 + ((raw / 16) % 2) * 16)
-            try rulesCheck(XTBoxEngine.allOffTarget(flags) == expectedOff, "allOff oracle differs flags=\(raw)")
+            try rulesCheck(XiaoteBoxEngine.allOffTarget(flags) == expectedOff, "allOff oracle differs flags=\(raw)")
             pureTargets += 1
             for on in [false, true] {
-                try rulesCheck(XTBoxEngine.switchTarget(flags, "UNKNOWN", on: on) == nil,
+                try rulesCheck(XiaoteBoxEngine.switchTarget(flags, "UNKNOWN", on: on) == nil,
                                "unknown named target was accepted")
                 pureTargets += 1
             }
@@ -883,38 +983,38 @@ struct SwitchSyncRegression {
                         $0.deviceFlags = 0; $0.covertAvailable = covert
                     }
                     if confirmed { try rulesCheck(engine.confirmCurrentV3Firmware(), "allOff V3 declaration failed") }
-                    try rulesCheck(engine.recognizedSwitchMask == (confirmed ? 0x77 : 0x17),
+                    try rulesCheck(engine.recognizedSwitchMask == (confirmed ? 0x7F : 0x1F),
                                    "allOff fixture changed recognition policy")
-                    try rulesCheck(engine.recognizedSwitchValue("GOG") == nil, "GOG became recognized")
-                    let beforeUnknown = ble.requests.count
+                    try rulesCheck(engine.recognizedSwitchValue("GOG") == true,
+                                   "GOG inverse-bit ON state was not recognized")
                     await engine.toggle("GOG")
-                    await engine.setR79Flag(0x08, on: true)
-                    await engine.setR79Flag(0x08, on: false)
-                    try rulesCheck(ble.requests.count == beforeUnknown && settingFrameCount(ble) == 0,
-                                   "GOG inversion/prerequisite rule expanded recognition permission")
+                    try rulesCheck(ble.writes == [0x08] && !XiaoteBoxEngine.isSwitchOn(engine.flags, "GOG"),
+                                   "GOG inverse-bit toggle did not change only bit 0x08")
+                    await engine.toggle("GOG")
+                    try rulesCheck(ble.writes == [0x08, 0x00] && XiaoteBoxEngine.isSwitchOn(engine.flags, "GOG"),
+                                   "GOG inverse-bit reopen did not clear bit 0x08")
                     ble.deviceFlags = fresh
                     await engine.allOff()
                     let expected = fresh & 0x18
-                    try rulesCheck(ble.writes == [expected] && ble.deviceFlags == expected
+                    try rulesCheck(ble.writes == [0x08, 0x00, expected] && ble.deviceFlags == expected
                                    && engine.flags == expected && engine.intentFlags == expected,
                                    "allOff failed exact 0x18 keep mask after external change")
-                    try rulesCheck(settingFrameCount(ble) == 1 && switchSuccessCount(ble) > 0,
+                    try rulesCheck(settingFrameCount(ble) == 3 && switchSuccessCount(ble) > 0,
                                    "allOff did not issue exactly one verified setting")
                     cases.append("\(channel)_alloff_\(confirmed ? "confirmed" : "base")_\(fresh)")
                 }
             }
 
-            // Exercise the real wrappers in both directions, including closing one side alone.
+            // Enabling either side automatically closes the opposite side and verifies the readback.
             for direct in [false, true] {
                 let (ble, engine) = try await connected {
                     $0.deviceFlags = 0xE8; $0.covertAvailable = covert
                 }
                 try rulesCheck(engine.confirmCurrentV3Firmware(), "mutual-exclusion declaration failed")
                 let steps: [(String, UInt8, Bool, UInt8)] = [
-                    ("AP_293", 0x01, true, 0xC9), ("AP_293", 0x01, false, 0xC8),
-                    ("EAP", 0x20, true, 0xE8), ("EAP", 0x20, false, 0xC8),
                     ("AP_293", 0x01, true, 0xC9), ("EAP", 0x20, true, 0xE8),
-                    ("AP_293", 0x01, true, 0xC9)
+                    ("EAP", 0x20, false, 0xC8), ("AP_293", 0x01, true, 0xC9),
+                    ("AP_293", 0x01, false, 0xC8), ("EAP", 0x20, true, 0xE8)
                 ]
                 var expectedWrites: [UInt8] = []
                 for (key, mask, on, expected) in steps {
@@ -922,16 +1022,23 @@ struct SwitchSyncRegression {
                     expectedWrites.append(expected)
                     try rulesCheck(ble.writes == expectedWrites && engine.flags == expected
                                    && engine.intentFlags == expected && ble.deviceFlags == expected,
-                                   "real wrapper did not honor last-opened-wins or verified state")
-                    try rulesCheck(engine.flags & 0xDE == 0xC8, "real wrapper changed an unrelated bit")
+                                   "mutually exclusive toggle failed to close the opposite side")
+                    try rulesCheck(engine.flags & 0xDE == 0xC8,
+                                   "automatic opposite-close changed unrelated flags")
+                    if !direct && expectedWrites.count == 1 && key == "AP_293" && on && expected == 0xC9 {
+                        guard case let .success(message)? = engine.switchFeedback["AP_293"],
+                              message.contains("已自动关闭 EAP 界面层级注入") else {
+                            throw XTBLEError.unexpected("AP success feedback omitted automatic EAP close")
+                        }
+                    }
+                    if !direct && expectedWrites.count == 2 && key == "EAP" && on && expected == 0xE8 {
+                        guard case let .success(message)? = engine.switchFeedback["EAP"],
+                              message.contains("已自动关闭 AP 自动变道") else {
+                            throw XTBLEError.unexpected("EAP success feedback omitted automatic AP close")
+                        }
+                    }
                 }
-                // Closing an already-OFF side must preserve the active opposite side.
-                await engine.setR79Flag(0x20, on: false)
-                try rulesCheck(ble.writes.last == 0xC9 && engine.flags == 0xC9, "closing EAP also closed AP")
-                await engine.setR79Flag(0x20, on: true)
-                await engine.setR79Flag(0x01, on: false)
-                try rulesCheck(ble.writes.last == 0xE8 && engine.flags == 0xE8, "closing AP also closed EAP")
-                cases.append("\(channel)_\(direct ? "raw" : "named")_mutual_exclusion")
+                cases.append("\(channel)_\(direct ? "raw" : "named")_auto_close_opposite")
             }
 
             for initial: UInt8 in [0x21, 0xA5, 0xFF] {
@@ -988,9 +1095,15 @@ struct SwitchSyncRegression {
                     ble.deviceFlags = mask == 0x01 ? 0xFA : 0xDB
                     if direct { await engine.setR79Flag(mask, on: true) }
                     else { await engine.toggle(mask == 0x01 ? "AP_293" : "EAP") }
+                    let freshFlags: UInt8 = mask == 0x01 ? 0xFA : 0xDB
                     let expected: UInt8 = mask == 0x01 ? 0xDB : 0xFA
-                    try rulesCheck(ble.writes == [expected] && engine.flags == expected && engine.intentFlags == expected,
-                                   "write did not use fresh external flags for bilateral exclusion")
+                    try rulesCheck(ble.writes == [expected] && engine.flags == expected
+                                   && engine.intentFlags == expected && ble.deviceFlags == expected,
+                                   "fresh opposite-side state was not automatically cleared")
+                    try rulesCheck(expected & 0xDE == freshFlags & 0xDE,
+                                   "fresh automatic close changed unrelated bits")
+                    try rulesCheck(ble.logs.contains { $0.contains("回读一致") },
+                                   "fresh automatic close was not verified by readback")
                     cases.append("\(channel)_fresh_\(direct ? "raw" : "named")_\(mask)")
                 }
             }
@@ -1013,7 +1126,7 @@ struct SwitchSyncRegression {
             for operation in ["named", "raw", "allOff"] {
                 for failure in ["write", "mismatch", "ack"] {
                     let (ble, engine) = try await connected {
-                        $0.deviceFlags = 0xE8; $0.covertAvailable = covert
+                        $0.deviceFlags = 0xC8; $0.covertAvailable = covert
                         $0.failWrites = failure == "write"
                         $0.ignoreWrites = failure == "mismatch"
                         $0.loseWriteAck = failure == "ack"
@@ -1028,11 +1141,11 @@ struct SwitchSyncRegression {
                                        && settingFrameCount(ble) == 1 && switchSuccessCount(ble) > 0,
                                        "lost ACK skipped readback, duplicated a setting, or lost verified success")
                     } else {
-                        try rulesCheck(engine.flags == 0xE8 && engine.intentFlags == 0xE8 && switchSuccessCount(ble) == 0,
+                        try rulesCheck(engine.flags == 0xC8 && engine.intentFlags == 0xC8 && switchSuccessCount(ble) == 0,
                                        "failed or mismatched write reported success or leaked target state")
                         try rulesCheck(ble.writes == (failure == "write" ? [] : [target]),
                                        "write-failure fixture did not execute the intended save path")
-                        try rulesCheck(ble.logs.contains { failure == "write" ? $0.contains("失败") : $0.contains("≠") },
+                        try rulesCheck(ble.logs.contains { failure == "write" ? $0.contains("失败") : $0.contains("回读不一致") },
                                        "failed or mismatched write had no diagnostic")
                     }
                     cases.append("\(channel)_\(operation)_\(failure)")
@@ -1046,8 +1159,8 @@ struct SwitchSyncRegression {
         let assertionStart = assertions
         var cases: [String] = []
         do {
-            let ble = XTBoxBLE()
-            let engine = XTBoxEngine(ble: ble)
+            let ble = XiaoteBoxBLE()
+            let engine = XiaoteBoxEngine(ble: ble)
             try check(!engine.confirmCurrentV3Firmware() && !engine.v3FirmwareConfirmed,
                       "offline user confirmation invented V3 capability")
             try check(ble.requests.isEmpty && ble.writes.isEmpty, "offline confirmation touched BLE")
@@ -1066,28 +1179,33 @@ struct SwitchSyncRegression {
                 try check(engine.confirmCurrentV3Firmware(), "valid connected V3 declaration rejected")
                 try check(ble.requests.count == before && ble.writes.isEmpty && ble.deviceFlags == initial,
                           "V3 declaration sent a query, setting, or activation command")
-                try check(engine.v3FirmwareConfirmed && engine.recognizedSwitchMask == 0x77,
+                try check(engine.v3FirmwareConfirmed && engine.recognizedSwitchMask == 0x7F,
                           "V3 declaration did not add exactly EAP 0x20 and SUMMON 0x40")
                 try check(engine.recognizedSwitchValue("EAP") == (initial & 0x20 != 0),
                           "EAP declaration manufactured ON instead of using device readback")
                 try check(engine.recognizedSwitchValue("SUMMON") == (initial & 0x40 != 0),
                           "V3 declaration manufactured SUMMON ON instead of device readback")
-                try check(engine.recognizedSwitchValue("GOG") == nil, "V3 declaration unlocked unknown GOG")
-                engine.selectedFirmware = XTBoxEngine.Firmware(id: "autopark_pending_file", label: "待刷文件",
+                try check(engine.recognizedSwitchValue("GOG") == XiaoteBoxEngine.isSwitchOn(engine.flags, "GOG"),
+                          "V3 declaration changed GOG inverse-bit state")
+                engine.selectedFirmware = XiaoteBoxEngine.Firmware(id: "autopark_pending_file", label: "待刷文件",
                                                                note: "", group: "Tests", url: nil, data: [])
                 try check(engine.v3FirmwareConfirmed, "pending file selection changed the installed-firmware declaration")
                 var expected = initial
                 var expectedWrites: [UInt8] = []
                 for key in ["EAP", "EAP", "SUMMON", "SUMMON"] {
                     let desiredOn = key == "EAP" ? expected & 0x20 == 0 : expected & 0x40 == 0
-                    guard let target = referenceNamedTarget(expected, key, on: desiredOn) else {
-                        throw XTBLEError.unexpected("V3 fixture unexpectedly retained an AP/EAP conflict")
+                    let target = referenceNamedTarget(expected, key, on: desiredOn)
+                    if let target {
+                        expected = target
+                        expectedWrites.append(target)
                     }
-                    expected = target
-                    expectedWrites.append(target)
                     await engine.toggle(key)
                     try check(ble.writes == expectedWrites && engine.flags == expected,
-                              "V3 toggle did not apply mutual exclusion, preserve unrelated bits, or verify readback")
+                              "V3 toggle wrote a conflicting AP/EAP target or lost unrelated bits")
+                    if target == nil {
+                        try check(ble.logs.contains { $0.contains("AP 自动变道与 EAP 互斥") },
+                                  "V3 AP/EAP conflict did not report feedback")
+                    }
                 }
                 await engine.allOff()
                 expected = initial & 0x18
@@ -1100,7 +1218,7 @@ struct SwitchSyncRegression {
                 let after = ble.requests.count
                 await engine.toggle("EAP")
                 await engine.toggle("SUMMON")
-                try check(engine.recognizedSwitchMask == 0x17 && ble.requests.count == after,
+                try check(engine.recognizedSwitchMask == 0x1F && ble.requests.count == after,
                           "withdrawn V3 declaration still permitted device work")
                 cases.append("channel_\(covert ? "covert" : "v5")_flags_\(initial)")
             }
@@ -1110,10 +1228,12 @@ struct SwitchSyncRegression {
             try check(engine.confirmCurrentV3Firmware(), "freshness fixture confirmation failed")
             ble.deviceFlags = 0xD5
             await engine.toggle("EAP")
-            try check(ble.writes == [0xF4] && engine.flags == 0xF4,
-                      "EAP write did not clear fresh AP while preserving unrelated external flags")
+            try check(ble.writes == [0xF4] && engine.flags == 0xF4
+                      && ble.logs.contains { $0.contains("已自动关闭 AP 自动变道") },
+                      "EAP did not automatically close the freshly-read AP bit")
             await engine.setR79Flag(0x20, on: false)
-            try check(ble.writes.last == 0xD4, "confirmed direct EAP close failed or restored AP")
+            try check(ble.writes.last == 0xD4 && engine.flags == 0xD4,
+                      "confirmed direct EAP close changed AP or unrelated flags")
             ble.deviceFlags = 0xA5
             let beforeConflict = ble.writes.count
             await engine.toggle("SUMMON")
@@ -1129,8 +1249,8 @@ struct SwitchSyncRegression {
             await engine.setR79Flag(0x60, on: false)
             try check(ble.writes.last == 0x84 && engine.flags == 0x84, "combined recognized V3 mask failed")
             let before = ble.requests.count
-            await engine.setR79Flag(0x68, on: true)
-            try check(ble.requests.count == before, "mixed V3 and unknown GOG bits were accepted")
+            await engine.setR79Flag(0x88, on: true)
+            try check(ble.requests.count == before, "recognized GOG plus unknown 0x80 bit was accepted")
             cases.append("fresh_flags_and_direct_write")
         }
         do {
@@ -1162,7 +1282,7 @@ struct SwitchSyncRegression {
             ble.state = .ready
             try await settle { engine.status != nil && !engine.isReading }
             try check(engine.recognizedSwitchValue("EAP") == nil && engine.recognizedSwitchValue("SUMMON") == nil
-                      && engine.recognizedSwitchMask == 0x17,
+                      && engine.recognizedSwitchMask == 0x1F,
                       "reconnect inherited old V3 declaration")
             cases.append("read_failures_and_reconnect")
         }
@@ -1206,12 +1326,12 @@ struct SwitchSyncRegression {
             let flags = UInt8(raw)
             for (index, key) in keys.enumerated() {
                 let expected = key == "GOG" ? flags & masks[index] == 0 : flags & masks[index] != 0
-                try check(XTBoxEngine.isSwitchOn(flags,key) == expected,"Engine bit table mismatch")
+                try check(XiaoteBoxEngine.isSwitchOn(flags,key) == expected,"Engine bit table mismatch")
                 try check(XTSwitch.flagOn(flags,key) == expected,"Core bit table mismatch")
                 for desiredOn in [false, true] {
                     let target = referenceNamedTarget(flags, key, on: desiredOn)
-                    try check(XTBoxEngine.switchTarget(flags,key,on:desiredOn) == target,
-                              "pure toggle target changed mutual exclusion, inverse, prerequisite, or unrelated bits")
+                    try check(XiaoteBoxEngine.switchTarget(flags,key,on:desiredOn) == target,
+                              "pure target mismatch flags=0x\(String(raw, radix: 16)) key=\(key) on=\(desiredOn) expected=\(String(describing: target)) actual=\(String(describing: XiaoteBoxEngine.switchTarget(flags,key,on:desiredOn)))")
                 }
             }
         }
@@ -1230,10 +1350,10 @@ struct SwitchSyncRegression {
                             try check(ble.deviceFlags == flags && ble.writes.isEmpty,"initial read changed device state")
                             try check(!ble.requests.contains { $0[2] == 0x82 && $0[3] == 0 },"setting probe sent")
                             try check(engine.channel == (covert ? .covert : .v5),"query fallback selected wrong channel")
-                            try check(engine.recognizedSwitchMask == 0x17,"capability policy changed with auth bits, byte order, or channel")
+                            try check(engine.recognizedSwitchMask == 0x1F,"capability policy changed with auth bits, byte order, or channel")
                             for (index, key) in keys.enumerated() {
-                                let expected: Bool? = masks[index] & 0x17 == 0 ? nil
-                                    : XTBoxEngine.isSwitchOn(flags,key)
+                                let expected: Bool? = masks[index] & 0x1F == 0 ? nil
+                                    : XiaoteBoxEngine.isSwitchOn(flags,key)
                                 try check(engine.recognizedSwitchValue(key) == expected,
                                           "unrecognized switch appeared on/off or recognized OFF became unknown")
                             }
@@ -1268,11 +1388,11 @@ struct SwitchSyncRegression {
         for initial: UInt8 in [0x00,0x08,0x10,0x18,0x77,0x7F,0xFF] {
             let (ble, engine)=try await connected { $0.deviceFlags=initial }
             let before = ble.requests.count
-            for key in ["GOG","EAP","SUMMON","UNKNOWN"] {
+            for key in ["EAP","SUMMON","UNKNOWN"] {
                 try check(engine.recognizedSwitchValue(key) == nil,"unknown feature appeared confirmed")
                 await engine.toggle(key)
             }
-            for bit: UInt8 in [0,0x08,0x20,0x40,0x21,0x7F,0x80] {
+            for bit: UInt8 in [0,0x20,0x40,0x21,0x7F,0x80] {
                 await engine.setR79Flag(bit,on:true)
                 await engine.setR79Flag(bit,on:false)
             }
@@ -1283,9 +1403,9 @@ struct SwitchSyncRegression {
         let (selectionPeer, selectionEngine)=try await connected { $0.deviceFlags=0x77 }
         let selectionRequests = selectionPeer.requests.count
         for firmwareID in ["stock_pending_file","r3_eap","r4_summon","gog_patch"] {
-            selectionEngine.selectedFirmware = XTBoxEngine.Firmware(id:firmwareID,label:"待刷文件",note:"",group:"测试",url:nil,data:[])
-            try check(selectionEngine.recognizedSwitchMask == 0x17,"selected firmware invented device capabilities")
-            for key in ["GOG","EAP","SUMMON"] {
+            selectionEngine.selectedFirmware = XiaoteBoxEngine.Firmware(id:firmwareID,label:"待刷文件",note:"",group:"测试",url:nil,data:[])
+            try check(selectionEngine.recognizedSwitchMask == 0x1F,"selected firmware invented device capabilities")
+            for key in ["EAP","SUMMON"] {
                 try check(selectionEngine.recognizedSwitchValue(key) == nil,"pending file unlocked unknown feature")
                 await selectionEngine.toggle(key)
             }
@@ -1293,33 +1413,42 @@ struct SwitchSyncRegression {
         try check(selectionPeer.requests.count == selectionRequests && selectionPeer.writes.isEmpty
                   && selectionEngine.flags == 0x77,"firmware selection probed or changed unknown features")
         // All recognized controls remain writable; confirmed OFF is a valid value, not an unknown state.
-        for key in ["AP_293","TLSSC_3FD","DND","GOG_GATE"] {
+        for key in ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE"] {
             let (ble, engine)=try await connected { $0.deviceFlags=0 }
-            guard let mask = XTBoxEngine.flagMask(key) else { fatalError("missing known feature mask") }
-            try check(engine.recognizedSwitchValue(key) == false && engine.canEditRecognizedSwitches,
-                      "confirmed OFF disabled a recognized control")
+            guard let mask = XiaoteBoxEngine.flagMask(key) else { fatalError("missing known feature mask") }
+            let initialState = XiaoteBoxEngine.isSwitchOn(0, key)
+            try check(engine.recognizedSwitchValue(key) == initialState && engine.canEditRecognizedSwitches,
+                      "confirmed initial state disabled a recognized control")
             await engine.toggle(key)
-            try check(ble.writes == [mask] && engine.recognizedSwitchValue(key) == true,"recognized control failed to open")
+            let firstState = !initialState
+            try check(ble.writes == [mask] && engine.recognizedSwitchValue(key) == firstState,
+                      "recognized control failed to toggle only its own bit")
             await engine.toggle(key)
-            try check(ble.writes == [mask,0] && engine.recognizedSwitchValue(key) == false,"recognized control failed to close")
+            try check(ble.writes == [mask,0] && engine.recognizedSwitchValue(key) == initialState,
+                      "recognized control failed to restore its initial bit state")
         }
         let (directPeer, directEngine)=try await connected { $0.deviceFlags=0xF0 }
-        await directEngine.setR79Flag(0x03,on:true)
-        await directEngine.setR79Flag(0x03,on:false)
-        try check(directPeer.writes == [0xD3,0xD0] && directEngine.flags == 0xD0,
-                  "recognized direct-bit write failed AP/EAP exclusion or lost unrelated bits")
+        await directEngine.setR79Flag(0x02,on:true)
+        await directEngine.setR79Flag(0x02,on:false)
+        try check(directPeer.writes == [0xF2,0xF0] && directEngine.flags == 0xF0,
+                  "recognized single-bit write lost unrelated bits")
+        let (conflictPeer, conflictEngine)=try await connected { $0.deviceFlags=0xF0 }
+        await conflictEngine.setR79Flag(0x01,on:true)
+        try check(conflictPeer.writes == [0xD1] && conflictEngine.flags == 0xD1
+                  && conflictPeer.logs.contains { $0.contains("已自动关闭 EAP 界面层级注入") },
+                  "AP enable did not automatically clear EAP and report verified closure")
         // Preserve changes made externally since the displayed snapshot; do not flip a fresh bit blindly.
         let (peer, app)=try await connected { $0.deviceFlags=0x28 }
-        peer.deviceFlags=0x6A
+        peer.deviceFlags=0x4A
         await app.toggle("AP_293")
-        try check(peer.writes == [0x4B] && app.flags == 0x4B,"write failed to exclude fresh EAP or lost externally changed unrelated bits")
-        peer.deviceFlags=0x6A
+        try check(peer.writes == [0x4B] && app.flags == 0x4B,"write lost externally changed unrelated bits")
+        peer.deviceFlags=0x4A
         await app.toggle("AP_293") // display was ON; fresh device already OFF: keep it OFF.
-        try check(peer.writes.last == 0x6A,"write inverted the user's intended target after refresh")
+        try check(peer.writes.last == 0x4A,"write inverted the user's intended target after refresh")
         let (ignored, ignoredEngine)=try await connected { $0.deviceFlags=8; $0.ignoreWrites=true }
         await ignoredEngine.toggle("AP_293")
         try check(ignoredEngine.flags == 8 && ignoredEngine.intentFlags == 8,"write intent leaked into actual state")
-        try check(ignored.logs.contains { $0.contains("≠") },"mismatched readback not reported")
+        try check(ignored.logs.contains { $0.contains("回读不一致") },"mismatched readback not reported")
         let (failed, failedEngine)=try await connected { $0.deviceFlags=8; $0.failWrites=true }
         await failedEngine.toggle("AP_293")
         try check(failedEngine.flags == 8 && failedEngine.intentFlags == 8 && failed.writes.isEmpty,"failed write changed UI state")
@@ -1348,7 +1477,7 @@ struct SwitchSyncRegression {
         try check(readingPeer.requests.count == readingRequests && readingPeer.writes.isEmpty,"refresh allowed overlapping switch work")
         try resumePage(readingPeer)
         let readingResult = await reading.value
-        try check(readingResult && readingEngine.recognizedSwitchMask == 0x17,"successful refresh did not restore recognized controls")
+        try check(readingResult && readingEngine.recognizedSwitchMask == 0x1F,"successful refresh did not restore recognized controls")
         let (refreshPeer, refreshEngine)=try await connected { $0.deviceFlags=0x77 }
         refreshPeer.failReads=true
         let failedRead = await refreshEngine.readState()
@@ -1380,8 +1509,8 @@ struct SwitchSyncRegression {
                       "allOff lost a mode bit or retained an unconfirmed/reserved feature")
         }
         // An old connection's suspended response must not overwrite a new snapshot.
-        let delayed=XTBoxBLE(); delayed.holdNextPageOne=true
-        let delayedEngine=XTBoxEngine(ble:delayed)
+        let delayed=XiaoteBoxBLE(); delayed.holdNextPageOne=true
+        let delayedEngine=XiaoteBoxEngine(ble:delayed)
         delayed.state = .ready
         try await settle { delayed.heldReply != nil }
         delayed.state = .idle
@@ -1397,6 +1526,7 @@ struct SwitchSyncRegression {
         print("SWITCH_SYNC_REGRESSION_OK snapshots=\(snapshots) assertions=\(assertions) bit_patterns=256")
         try await v3FirmwareRecognition()
         try await switchRulesRegression()
+        try await operationFeedbackRegression()
         try await automaticFlashCleanup()
     }
 }

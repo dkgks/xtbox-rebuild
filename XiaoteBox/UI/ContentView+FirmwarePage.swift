@@ -1,0 +1,206 @@
+//
+//  ContentView+FirmwarePage.swift
+//  小特盒子2.0 · build26
+//  分区：固件页（当前固件 / 刷写准备 / 刷写须知 / 阻断原因）。
+//
+
+import SwiftUI
+import Foundation
+
+extension ContentView {
+    // MARK: - Firmware page
+
+    var firmwareSection: some View {
+        GeometryReader { geometry in
+            let compact = typeSize >= .xxxLarge || geometry.size.height < 650 || geometry.size.width < 350
+            VStack(spacing: 12) {
+                if compact {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            firmwareSummary
+                            firmwareOperations
+                            flashWarning
+                        }
+                        .padding(.bottom, 8)
+                    }
+                    .accessibilityIdentifier("firmware.content")
+                } else {
+                    firmwareSummary
+                    ScrollView { firmwareOperations.padding(.bottom, 8) }
+                        .accessibilityIdentifier("firmware.content")
+                    flashWarning
+                }
+            }
+            .padding(.horizontal, AppLayout.pageInset).padding(.bottom, 12)
+        }
+    }
+
+    private var firmwareSummary: some View {
+        let firmware = engine.selectedFirmware
+        let result = firmware.map { preflight($0) } ?? FwPreflight()
+        return Card(title: "当前固件", badge: firmware == nil ? nil : result.verdict) {
+            Button { scanLocalFirmware(); localDeleteMessage = ""; present(.selection) } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(firmware.map { fwRowText($0).title } ?? "选择一个固件")
+                            .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(firmware.map { "\(fwGroupTitle($0)) · \($0.size.formatted()) 字节" }
+                             ?? "内置固件离线可用，也可以导入本地文件。")
+                            .font(.footnote).foregroundStyle(Theme.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.accent).padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(RowButtonStyle())
+            .disabled(otaBusy)
+            .accessibilityLabel(firmware.map { "当前固件：\($0.url?.lastPathComponent ?? $0.id)，\(fwRowText($0).title)" } ?? "选择固件")
+            .accessibilityHint("打开内置固件和本机文件列表")
+            .accessibilityIdentifier("firmware.trigger.selection")
+        }
+    }
+
+    private var firmwareOperations: some View {
+        let firmware = engine.selectedFirmware
+        let result = firmware.map { preflight($0) } ?? FwPreflight()
+        return Card(title: otaBusy ? "正在刷写" : "刷写准备", badge: otaStatusText) {
+            Button { present(.preflight) } label: {
+                disclosureRow("预检与固件说明",
+                              detail: firmware == nil ? "选择固件后自动检查，离线可用"
+                                  : (result.ok ? "结构预检通过，请核对车辆与固件适配" : result.verdict),
+                              symbol: result.ok ? "checkmark.shield" : "doc.text.magnifyingglass")
+            }
+            .buttonStyle(RowButtonStyle())
+            .accessibilityIdentifier("firmware.trigger.preflight")
+            if firmware != nil && !result.ok {
+                runtimeLogShortcut("查看预检记录", identifier: "firmware.preflight.view-logs")
+            }
+            Divider().overlay(Theme.line)
+            Button { present(.options) } label: {
+                disclosureRow("刷写参数", detail: "每包重试 \(engine.flashRetries) 次 · 包间延时 \(engine.flashGapMs) ms",
+                              symbol: "slider.horizontal.3")
+            }
+            .buttonStyle(RowButtonStyle()).disabled(otaBusy)
+            .accessibilityIdentifier("firmware.trigger.options")
+            Button { present(.file) } label: {
+                Label("导入固件文件", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(SecondaryButtonStyle()).disabled(otaBusy)
+            .accessibilityIdentifier("firmware.import")
+            Divider().overlay(Theme.line)
+            if !engine.otaMessage.isEmpty {
+                StatusLabel(text: engine.otaMessage,
+                            symbol: engine.otaFailed ? "exclamationmark.triangle.fill" : "info.circle",
+                            color: engine.otaFailed ? Theme.err : Theme.textBody)
+                    .accessibilityIdentifier("firmware.result")
+                if engine.otaFailed {
+                    runtimeLogShortcut("查看运行日志", identifier: "firmware.view-logs")
+                }
+            }
+            if otaBusy {
+                ProgressView(value: engine.otaProgress).tint(Theme.accent)
+                    .accessibilityLabel("固件刷写进度")
+            }
+            Toggle(isOn: $flashAgree) {
+                Text("我已核对固件与车辆适配，知晓中途断电需要重新恢复固件。")
+                    .font(.callout).foregroundStyle(Theme.textBody)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .tint(Theme.accent).disabled(otaBusy)
+            .accessibilityIdentifier("firmware.consent")
+            Button { Task { await engine.flash() } } label: {
+                HStack(spacing: 8) {
+                    if otaBusy { ProgressView().tint(.white) }
+                    Text(otaBusy ? otaStatusText : "开始刷写")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(fwBlockReason != nil)
+            .accessibilityIdentifier("firmware.start")
+            if let reason = fwBlockReason {
+                Text(reason).font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firmware.block-reason")
+            }
+            Text("刷写时保持前台。完成后盒子会重启并短暂断开，App 将自动重连并刷新状态。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+        }
+    }
+
+    private func runtimeLogShortcut(_ title: String, identifier: String) -> some View {
+        Button {
+            showRuntimeLogsFromContext()
+        } label: {
+            Label(title, systemImage: "list.bullet.rectangle")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .buttonStyle(RowButtonStyle())
+        .foregroundStyle(Theme.accent)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func showRuntimeLogsFromContext() {
+        hasCopiedLog = false
+        followLog = true
+        logExplicitPause = false
+        logUserDragging = false
+        if tab == .log {
+            logScrollRequest += 1
+            logDetailPresented = true
+        } else {
+            openLogAfterTabChange = true
+            tab = .log
+        }
+    }
+
+    private var flashWarning: some View {
+        Label("刷写期间不支持中止 —— 中途断电或退出会写坏固件。请保持前台等它跑完。",
+              systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote).foregroundStyle(Theme.warn)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("firmware.warning")
+    }
+
+    private var fwBlockReason: String? {
+        if otaBusy { return "正在刷写，请等待完成。" }
+        if engine.isFinishingFlash { return "正在刷新设备状态…" }
+        if ble.state != .ready { return "先连接盒子，再开始刷写。" }
+        if deviceOperationBusy { return "正在读取或保存设置，请等待完成。" }
+        guard let firmware = engine.selectedFirmware else { return "请先选择固件。" }
+        if !preflight(firmware).ok { return "预检未通过，请查看详情或更换固件。" }
+        if !flashAgree { return "请先核对适配并确认刷写须知。" }
+        return nil
+    }
+
+    private var otaStatusText: String {
+        switch engine.otaState {
+        case .idle: return engine.otaFailed ? "上次未完成" : "待刷写"
+        case .enteringOTA: return "准备刷写"
+        case .flashing: return "刷写中 \(Int(engine.otaProgress * 100))%"
+        case .verifying: return "正在校验"
+        case .rebooting: return "等待重启"
+        case .recovering: return "请查看结果"
+        }
+    }
+
+    private func disclosureRow(_ title: String, detail: String, symbol: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: symbol).font(.body).foregroundStyle(Theme.dim)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                Text(detail).font(.footnote).foregroundStyle(Theme.dim)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.accent).accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+    }
+}

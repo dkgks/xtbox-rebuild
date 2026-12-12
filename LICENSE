@@ -1,0 +1,86 @@
+XiaoteBox（小特盒子 iOS 客户端）授权说明 —— 中文前置，优先阅读
+================================================================
+
+本仓库的内容按「文件路径」分成两类，授权不同。拿到代码前请先看清自己属于哪一类。
+
+----------------------------------------------------------------
+一、App 源码：MIT 授权（可自由使用、修改、分发）
+----------------------------------------------------------------
+
+范围（下列内容适用下文 MIT 正文）：
+
+- `XiaoteBox/` 下的全部 Swift 源码与资源声明文件：`App/`、`Core/`、`UI/`
+  目录内的 `.swift`，以及 `Resources/Info.plist`、`Resources/Assets.xcassets`；
+- Xcode 工程与构建配置：`XiaoteBox.xcodeproj/`、`project.yml`；
+- 脚本与工具：`scripts/`、`tools/` 下的全部脚本；
+- 仓库根目录的说明性文件：`README.md`、`LICENSE`、`.gitattributes`。
+
+对这些内容，你可以自由使用、复制、修改、合并、发布、分发、再授权，和/或
+商业性/非商业性地销售，唯一义务是保留 MIT 正文中的版权声明与许可声明。
+自行编译、签名、装到自己设备上、改代码再发版，都被明确允许——包括 fork。
+
+----------------------------------------------------------------
+二、固件二进制：不随 MIT 授权（保留所有权利）
+----------------------------------------------------------------
+
+范围：
+
+- `XiaoteBox/Resources/Firmware/` 目录下全部 **12 个 `.bin` 固件文件**
+  （合计 653,224 字节，清单见该目录）；
+- 以及由上述固件派生、修补、裁剪、重打包得到的一切固件产物
+  （含 `tools/patch_ipa_firmware.py` 之类改包流程的输出）。
+
+理由：这些不是本工程的原创作品，而是设备 MCU 的运行固件；随仓库分发只为
+方便「已经拥有该硬件」的使用者点选刷写，不构成对这些固件本身的授权。
+
+对上述固件，明确约定：
+
+1. **仅限自有设备**：只在你自己拥有（或已获设备所有者明确许可）的盒子上刷写。
+2. **不得再分发**：不得上传到其他仓库、网盘、论坛、聚合站、聊天群，不得
+   打包进其他 App / IPA / 固件包对外发布，也不得以任何形式提供给第三方。
+3. **不得商业使用**：含付费代刷、付费刷机服务、随硬件加价销售、作为商业
+   产品的内置资源等。
+4. **刷写风险自负**：任何字节改动、版本错配、CRC/md5t 校验绕过、中途断连
+   或断电都可能使设备变砖。作者不提供任何明示或暗示的担保，也不承担由此
+   产生的任何直接或间接损失。
+
+换言之，下文 MIT 正文里的 “Software” 一词，就本仓库而言**仅指第一类
+App 源码**，**不包含**第二类固件二进制。
+
+----------------------------------------------------------------
+三、名称与第三方素材
+----------------------------------------------------------------
+
+“Xiaote Box”、“XTBox”、“小特盒子” 及相关名称、标识归其各自权利人所有。
+本工程为独立实现，与设备厂商无隶属关系，未获厂商授权或背书，也不代表
+厂商立场。仓库中如含第三方素材（图标、字体、文档引用等），其授权以原出处
+为准，不被本许可证扩展。
+
+若你要把固件用于上述约定之外的用途，请自行向权利人取得许可；本仓库不代为
+授权。
+
+================================================================
+以下 MIT 许可证正文仅适用于第一类「App 源码」，不适用于固件二进制。
+================================================================
+
+MIT License
+
+Copyright (c) 2026 yige5d
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

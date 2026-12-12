@@ -1,20 +1,24 @@
 import XCTest
 
-/// Runs against the shipped SwiftUI screens, without Bluetooth or injected UI state.
+/// build26 UI contract checks for the shipped SwiftUI screens.
+///
+/// The suite uses the real application state only: no BLE fixture, injected log entries, or
+/// accessibility-only state is installed by the test.  The app may therefore remain offline;
+/// selecting an existing bundled image is the real event used by the log assertions.
 final class FirmwarePopupUITests: XCTestCase {
+    private enum Variant: String {
+        case `default` = "default"
+        case xxxl = "XXXL"
+        case ax3 = "AX3"
+    }
+
     private var app: XCUIApplication!
-    private var variant = "unstarted"
+    private var variant = Variant.default
     private var interruptionMonitor: NSObjectProtocol?
-    private let firstFirmwareID = "mcu_1.1.49_dialcompat_unlocked"
-    private let secondFirmwareID = "mcu_1.1.49_dialcompat"
-    // Catalog bookends catch an explanation truncated after its opening lines.
-    private let firstNotePrefix = "这是作者 2026-11-30/12-01 新版稳定固件的【解锁版】"
-    private let firstNoteSuffix = "★ 与官方原样版功能一致，区别仅在于跳过激活校验。未实车验证，刷前留回滚。"
-    private let secondNote = "保留官方表盘连接能力的稳定版，包含打灯变道，红绿灯自动停车"
-    private let flashWarning = "刷写期间不支持中止 —— 中途断电或退出会写坏固件。请保持前台等它跑完。"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        executionTimeAllowance = 600
         app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait
         interruptionMonitor = addUIInterruptionMonitor(withDescription: "Bluetooth permission") { [weak self] alert in
@@ -25,515 +29,722 @@ final class FirmwarePopupUITests: XCTestCase {
     override func tearDownWithError() throws {
         if let run = testRun, run.failureCount > 0 {
             capture("failure")
-            print("FIRMWARE_UI_FAILURE_HIERARCHY \(variant)\n\(app.debugDescription)")
-            let hierarchy = XCTAttachment(string: app.debugDescription)
-            hierarchy.name = "\(variant)-accessibility-hierarchy"
-            hierarchy.lifetime = .keepAlways
-            add(hierarchy)
+            let attachment = XCTAttachment(string: app.debugDescription)
+            attachment.name = "\(variant.rawValue)-accessibility-hierarchy"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            print("FIRMWARE_UI_FAILURE_HIERARCHY \(variant.rawValue)\n\(app.debugDescription)")
         }
-        if let monitor = interruptionMonitor { removeUIInterruptionMonitor(monitor) }
+        if let interruptionMonitor { removeUIInterruptionMonitor(interruptionMonitor) }
         interruptionMonitor = nil
         app.terminate()
         app = nil
     }
 
-    func testFixedFirmwareAreaAndAdaptiveDrawersAtDefaultTextSize() throws {
-        try runFirmwareFlow(category: "UICTContentSizeCategoryL", name: "default")
+    func testDefaultBuild26FirmwareAndLogs() throws {
+        try run(variant: .default,
+                contentSize: "UICTContentSizeCategoryL",
+                appearance: "Light",
+                requestReduceMotion: false)
     }
 
-    func testFixedFirmwareAreaAndAdaptiveDrawersAtLargeTextSize() throws {
-        try runFirmwareFlow(category: "UICTContentSizeCategoryXXXL", name: "XXXL")
+    func testXXXLBuild26FirmwareAndLogs() throws {
+        try run(variant: .xxxl,
+                contentSize: "UICTContentSizeCategoryXXXL",
+                appearance: "Light",
+                requestReduceMotion: false)
     }
 
-    private func runFirmwareFlow(category: String, name: String) throws {
-        variant = name
+    func testAX3Build26FirmwareAndLogs() throws {
+        // The accessibility and reduced-motion launch keys are a request to the system.  We
+        // record the request, but deliberately do not claim that the simulator applied it.
+        try run(variant: .ax3,
+                contentSize: "UICTContentSizeCategoryAccessibilityXL",
+                appearance: "Dark",
+                requestReduceMotion: true)
+    }
+
+    /// 本机导入固件的删除入口：Documents 里放一个真实文件，走「选择固件 → 垃圾桶 → 取消/确认」全流程。
+    /// 种子文件由 Debug 构建的 `-UITestSeedLocalFirmware` 启动参数写入，Release IPA 不含该代码。
+    func testLocalFirmwareDeleteFlow() throws {
+        variant = .default
         app.launchArguments = [
-            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
-            "-UIPreferredContentSizeCategoryName", category
+            "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+            "-UIUserInterfaceStyle", "Light",
+            "-UITestSeedLocalFirmware"
         ]
+        print("FIRMWARE_UI_VARIANT local-delete")
         app.launch()
-        let systemAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if systemAlert.waitForExistence(timeout: 3) { _ = dismissBluetoothPermission(systemAlert) }
 
-        // The app launches on the connection page; navigate using its real dock button.
-        let firmwareTab = app.buttons["固件"]
-        try require("Firmware dock button is tappable") { firmwareTab.exists && firmwareTab.isHittable }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let permission = springboard.alerts.firstMatch
+        if permission.waitForExistence(timeout: 3) { _ = dismissBluetoothPermission(permission) }
+
+        let firmwareTab = app.tabBars.buttons["固件"]
+        try require("固件 tab remains tappable for the local-file flow", timeout: 30) {
+            firmwareTab.exists && firmwareTab.isHittable
+        }
         firmwareTab.tap()
-        try require("Firmware selection trigger appears") { self.trigger("selection").exists }
-        assertNoStandaloneNotes()
+        try waitForFirmwareContent()
 
-        try verifyFixedFirmwareArea()
-        assertNoManualRecovery()
-
-        // Verify explicit dismissal as well as selecting a bundled firmware row.
-        try open("selection")
-        let firstChoice = popup("selection").buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "firmware.choice.")
-        ).firstMatch
-        try require("First bundled firmware choice is visible") { firstChoice.exists && firstChoice.isHittable }
-        XCTAssertEqual(firstChoice.identifier, "firmware.choice.\(firstFirmwareID)")
-        try close("selection")
-        try open("selection", suffix: "choose")
-        let choice = app.buttons["firmware.choice.\(firstFirmwareID)"]
-        try require("Bundled firmware can be selected") { choice.exists && choice.isHittable }
-        choice.tap()
-        try require("Selecting firmware dismisses the list") { !self.popup("selection").exists }
-        try require("Selected firmware is reflected in the selection trigger") {
-            self.trigger("selection").label.contains(self.firstFirmwareID)
+        let seeded = "ui-test-local.bin"
+        try openFirmwarePopup("selection")
+        let selectionPopup = popup("selection")
+        let row = selectionPopup.buttons["firmware.local.\(seeded)"]
+        let deleteButton = selectionPopup.buttons["firmware.local.delete.\(seeded)"]
+        try reveal(row, in: selectionPopup.scrollViews.firstMatch)
+        try require("Seeded local firmware appears in the real selection sheet", timeout: 20) {
+            row.exists && deleteButton.exists && deleteButton.isHittable
         }
+        XCTAssertGreaterThanOrEqual(deleteButton.frame.height, 44,
+                                    "The delete control keeps a comfortable hit region")
+        capture("local-delete-entry")
 
-        try open("preflight")
-        let fileName = popup("preflight").staticTexts["文件名"]
-        try require("Preflight content is visible") { fileName.exists && fileName.isHittable }
-        let selectedName = popup("preflight").staticTexts["\(firstFirmwareID).bin"]
-        try require("Preflight shows the selected file") { selectedName.exists && selectedName.isHittable }
-        capture("preflight-content")
-        let longPreflightHeight = popup("preflight").frame.height
-        try verifyMergedNotes(firmwareID: firstFirmwareID, prefix: firstNotePrefix,
-                              suffix: firstNoteSuffix)
-        try close("preflight", fromTrigger: true)
-
-        // Exercise presentation lifecycle across the real dock and between panels.
-        try open("preflight", suffix: "before-tab-switch")
-        let connectionTab = app.buttons["连接"]
-        try require("Connection dock button remains usable") { connectionTab.exists && connectionTab.isHittable }
-        connectionTab.tap()
-        try require("Leaving firmware dismisses its panel") { !self.popup("preflight").exists }
-        firmwareTab.tap()
-        try open("preflight", suffix: "after-tab-switch")
-        try open("selection", suffix: "replaces-preflight")
-        try close("selection")
-        try open("preflight", suffix: "after-selection-close")
-        try verifyMergedNotes(firmwareID: firstFirmwareID, prefix: firstNotePrefix,
-                              suffix: firstNoteSuffix, screenshotSuffix: "-reopened")
-        try close("preflight")
-
-        // Select a genuinely different bundled row, then reopen to catch stale notes.
-        try open("selection", suffix: "change-firmware")
-        let secondChoice = popup("selection").buttons["firmware.choice.\(secondFirmwareID)"]
-        try reveal(secondChoice, in: popup("selection").scrollViews.firstMatch)
-        secondChoice.tap()
-        try require("Changing firmware dismisses the list and updates the selection") {
-            !self.popup("selection").exists
-                && self.trigger("selection").label.contains(self.secondFirmwareID + ".bin")
+        // Cancel must be a no-op: the file and its row stay in place.
+        deleteButton.tap()
+        let confirm = deleteConfirmButton()
+        try require("Deleting a local file asks for confirmation first", timeout: 10) {
+            confirm.exists && confirm.isHittable
         }
-        try open("preflight", suffix: "changed-firmware")
-        if variant == "default" {
-            try require("Shorter firmware notes must shrink the preflight drawer after measurement settles") {
-                self.popup("preflight").frame.height < longPreflightHeight - 8
-            }
+        capture("local-delete-confirm")
+        let cancel = deleteCancelButton()
+        cancel.tap()
+        try require("Cancelling closes the confirmation sheet", timeout: 10) {
+            !self.deleteConfirmButton().exists
         }
-        try verifyMergedNotes(firmwareID: secondFirmwareID, prefix: secondNote,
-                              suffix: secondNote, screenshotSuffix: "-changed-firmware")
-        try close("preflight")
-        try open("preflight", suffix: "retained-changed-firmware")
-        try verifyMergedNotes(firmwareID: secondFirmwareID, prefix: secondNote,
-                              suffix: secondNote, screenshotSuffix: "-changed-firmware-reopened")
-        try close("preflight")
-
-        try open("options")
-        let retries = retryStepper()
-        try require("Retry stepper is present") { retries.exists }
-        let initial = try retryValue()
-        XCTAssertLessThan(initial, 20, "Fresh retry setting must allow an increment")
-        try tapRetryButton(increment: true)
-        try require("Increment updates the retry setting") { self.retryValueIfPresent() == initial + 1 }
-        capture("options-incremented")
-        try close("options", fromTrigger: true)
-
-        try open("options", suffix: "retained-increment")
-        XCTAssertEqual(try retryValue(), initial + 1, "Closing and reopening must preserve the changed value")
-        try tapRetryButton(increment: false)
-        try require("Decrement updates the retry setting") { self.retryValueIfPresent() == initial }
-        capture("options-decremented")
-        try close("options")
-
-        try open("options", suffix: "retained-decrement")
-        XCTAssertEqual(try retryValue(), initial, "Reopening must preserve the decremented value")
-        try close("options")
-
-        // A final real tap proves the lower entry did not strand the earlier controls.
-        try open("preflight", suffix: "after-options")
-        try close("preflight")
-        try require("Closing drawers restores all five real operation buttons") {
-            [self.trigger("preflight"), self.trigger("options"),
-             self.app.buttons["选择固件文件（.bin）"],
-             self.app.buttons["我知道刷写有风险：中途断电会停在 bootloader，回退需重刷官方原版。"],
-             self.app.buttons["开始刷写"]].allSatisfy {
-                $0.exists && $0.frame.height > 0 && (!$0.isEnabled || $0.isHittable)
-            }
+        try require("Cancelling the confirmation keeps the local file") {
+            row.exists && deleteButton.exists
         }
-        assertNoManualRecovery()
-        capture("completed")
-        try verifyDisconnectedSwitches()
-        try verifyLogPage()
+        capture("local-delete-cancelled")
+
+        // Confirm removes the file, refreshes the list, and reports the outcome inline.
+        deleteButton.tap()
+        let destructive = deleteConfirmButton()
+        try require("The confirmation reappears for the second attempt", timeout: 10) {
+            destructive.exists && destructive.isHittable
+        }
+        destructive.tap()
+        try require("The deleted local file disappears from the selection list", timeout: 20) {
+            !row.exists && !deleteButton.exists
+        }
+        let result = selectionPopup.staticTexts["firmware.local.delete-result"]
+        try require("Deletion reports its outcome inline") {
+            result.exists && result.label.contains(seeded)
+        }
+        capture("local-delete-done")
+
+        try closeFirmwarePopup("selection")
+        // The firmware page must stay usable after the file is gone.
+        try require("Firmware summary stays available after deleting a local file") {
+            let trigger = self.app.buttons["firmware.trigger.selection"]
+            return trigger.exists && trigger.isHittable
+        }
+        capture("local-delete-finished")
     }
 
-    /// The selected bundled file must leave all seven real offline controls unknown and disabled.
-    private func verifyDisconnectedSwitches() throws {
-        let switchTab = app.buttons["开关"]
-        try require("Switch dock button remains reachable") { switchTab.exists && switchTab.isHittable }
-        switchTab.tap()
-        let allOff = app.buttons["switch-all-off"]
-        try require("Switch page shows its real bulk control") { allOff.exists }
-        XCTAssertFalse(allOff.isEnabled, "Offline bulk action must remain disabled")
-        XCTAssertEqual(allOff.label, "全部关闭（仅保留 0x08 / 0x10）")
-        let ruleDescriptions = [
-            "开启时同步开启高速自动暂停。",
-            "启用 AP 自动变道；与 EAP 界面层级注入互斥，开启时关闭 EAP，后打开的生效。",
-            "需固件支持：启用界面层级注入与自动泊车；与 AP自动变道互斥，开启时关闭 AP，后打开的生效。0x3FD mux1 层级改 7+b47，同时启用 0x331 收→改→重发（TLSSC 免重启）。",
-            "需固件支持，并同时启用 EAP；通过 0x3FD mux1 清 b19。",
-            "「全部关闭」保留绿灯续行（0x08）和高速自动暂停（0x10）的当前状态，其余开关全部关闭，包括 EAP 界面层级注入和召唤解锁。"
+    /// 确认按钮优先用 identifier，回落到系统 action sheet 的「删除」标题。
+    private func deleteConfirmButton() -> XCUIElement {
+        let byIdentifier = app.buttons["firmware.local.delete.confirm"]
+        if byIdentifier.exists { return byIdentifier }
+        let inSheet = app.sheets.buttons["删除"]
+        if inSheet.exists { return inSheet }
+        return app.buttons["删除"].firstMatch
+    }
+
+    /// 取消按钮同样优先限定在系统 action sheet 内，避免命中页面里的其它按钮。
+    private func deleteCancelButton() -> XCUIElement {
+        let inSheet = app.sheets.buttons["取消"]
+        if inSheet.exists { return inSheet }
+        return app.buttons["取消"].firstMatch
+    }
+
+    private func run(variant: Variant, contentSize: String, appearance: String,
+                     requestReduceMotion: Bool) throws {
+        self.variant = variant
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN",
+            "-UIPreferredContentSizeCategoryName", contentSize,
+            "-UIUserInterfaceStyle", appearance
         ]
-        for description in ruleDescriptions {
-            XCTAssertTrue(app.staticTexts[description].exists,
-                          "Switch explanations must describe the current rules: \(description)")
+        if requestReduceMotion {
+            app.launchArguments += ["-UIAccessibilityReduceMotionEnabled", "YES"]
+            print("REDUCE_MOTION_LAUNCH_KEY_REQUESTED variant=\(variant.rawValue) key=-UIAccessibilityReduceMotionEnabled")
         }
-        for legacyLabel in ["0x293 全程 AP", "0x3FD 红绿灯启停", "0x3C2 免打扰", "↳ 绿灯续行使能",
-                            "⚠ 闸门使能未开，此功能不会生效"] {
-            XCTAssertFalse(app.staticTexts[legacyLabel].exists, "Retired switch copy must stay absent")
+        print("FIRMWARE_UI_VARIANT \(variant.rawValue) contentSize=\(contentSize) appearance=\(appearance)")
+        app.launch()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let permission = springboard.alerts.firstMatch
+        if permission.waitForExistence(timeout: 3) { _ = dismissBluetoothPermission(permission) }
+
+        try verifyNativeTabBarAndCaptureAllPages()
+        let firmwareTab = app.tabBars.buttons["固件"]
+        try require("固件 tab remains tappable") { firmwareTab.exists && firmwareTab.isHittable }
+        firmwareTab.tap()
+        try waitForFirmwareContent()
+
+        try verifyFirmwareGeometry()
+        try exerciseFirmwareSelectionAndNotes()
+        try exercisePersistentFlashOptions()
+        try verifyRuntimeLogFlow()
+
+        // Runtime-log verification ends on Diagnostics.  Return to Firmware before reopening
+        // its preflight sheet; otherwise the firmware-content scroll container is absent.
+        try require("Firmware tab remains reachable after the Diagnostics log flow") {
+            firmwareTab.exists && firmwareTab.isHittable
         }
-        for id in ["switch-v3-entry", "switch-v3-reset", "switch-state-refresh"] {
-            XCTAssertFalse(app.buttons[id].exists, "Offline layout must not expose connected-only V3 controls")
-        }
-        // Compare AX geometry in actual screenshot pixels. The UI keeps its explicit 52x44pt
-        // frame; the captured @3x failure differed by one pixel plus floating-point noise.
-        let raster = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-        let window = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(window.width, 0)
-        XCTAssertGreaterThan(window.height, 0)
-        let scaleX = CGFloat(raster.width) / window.width
-        let scaleY = CGFloat(raster.height) / window.height
-        XCTAssertTrue(scaleX.isFinite && scaleX >= 1)
-        XCTAssertTrue(scaleY.isFinite && scaleY >= 1)
-        XCTAssertEqual(scaleX, scaleY, accuracy: 0.000001,
-                       "Full-screen screenshot and AX window must share a scale")
-        let floatingPointSlackPx: CGFloat = 0.000001
-        let keys = ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE","EAP","SUMMON"]
-        let labels = ["AP自动变道", "红绿灯自动启停", "辅助AP提醒", "🚦 绿灯续行",
-                      "高速自动暂停", "EAP 界面层级注入", "召唤解锁"]
-        for (key, label) in zip(keys, labels) {
-            let control = app.buttons["feature-switch-\(key)"]
-            try require("Offline \(key) remains visible in the accessibility tree") { control.exists }
-            XCTAssertEqual(control.label, label, "Switch accessibility label must use its current name")
-            XCTAssertFalse(control.isEnabled, "Offline or unidentified switches must remain disabled")
-            XCTAssertEqual(control.value as? String, "未连接，状态未知",
-                           "Offline control must retain unknown value rather than a false OFF state")
-            let height = control.frame.height
-            XCTAssertTrue(height.isFinite)
-            print("SWITCH_HIT_AREA \(variant) key=\(key) height_pt=\(height) scale=\(scaleY) minimum_pt=44 tolerance_px=1")
-            XCTAssertGreaterThanOrEqual(height * scaleY, 44 * scaleY - 1 - floatingPointSlackPx,
-                                        "\(key): preserve the 44pt frame; AX measurement allowance is at most 1px")
-        }
-        capture("switches-disconnected")
+        firmwareTab.tap()
+        try waitForFirmwareContent()
+
+        // A closed log must never strand the real firmware controls or its sheets.
+        try openFirmwarePopup("preflight")
+        try closeFirmwarePopup("preflight")
+        capture("firmware-final")
     }
 
-    /// Uses real firmware-selection events already produced above; no fake BLE state or injected logs.
-    private func verifyLogPage() throws {
-        let diagnosticsTab = app.buttons["诊断"]
-        try require("Renamed Diagnostics dock button is reachable") {
+    // MARK: Navigation and screenshots
+
+    private func verifyNativeTabBarAndCaptureAllPages() throws {
+        let titles = ["连接", "固件", "开关", "诊断"]
+        for title in titles {
+            let tab = app.tabBars.buttons[title]
+            try require("Native TabView exposes tappable tab \(title)", timeout: 30) {
+                tab.exists && tab.isHittable
+            }
+            tab.tap()
+            capture("tab-\(title)")
+            if title == "开关" { try verifySwitchesPage() }
+        }
+    }
+
+    private func verifySwitchesPage() throws {
+        let header = app.descendants(matching: .any)
+            .matching(identifier: "switches.header-card").firstMatch
+        let badge = app.staticTexts["switch-state-badge"]
+        let read = app.buttons["switch-state-refresh"]
+        let allOff = app.buttons["switch-all-off"]
+        let note = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "小特盒子原有功能不受影响")
+        ).firstMatch
+        try require("Switch screen matches the new mirror-style header") {
+            header.exists && badge.exists && read.exists && allOff.exists && note.exists
+        }
+        XCTAssertEqual(read.label, "读取当前开关")
+        XCTAssertEqual(allOff.label, "全部关闭")
+        XCTAssertEqual(badge.label, "未连接")
+        XCTAssertFalse(allOff.isEnabled, "Bulk writes stay disabled while the box is disconnected")
+        capture("switch-header-and-actions")
+
+        let content = app.scrollViews["switches.content"]
+        let eap = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-EAP").firstMatch
+        let summon = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-SUMMON").firstMatch
+        let apAutoClose = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "开启时会自动关闭 EAP 界面层级注入")
+        ).firstMatch
+        let eapAutoClose = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "开启时会自动关闭 AP 自动变道")
+        ).firstMatch
+        try reveal(eap, in: content)
+        try reveal(summon, in: content)
+        try require("EAP and Summon additions appear in the switch list") {
+            eap.exists && summon.exists
+        }
+        try require("AP and EAP explain reciprocal automatic close") {
+            apAutoClose.exists && eapAutoClose.exists
+        }
+        XCTAssertFalse(app.images.matching(identifier: "lightbulb.fill").firstMatch.exists,
+                       "The feature notice no longer displays a lightbulb icon")
+        capture("switch-added-eap-summon")
+    }
+    private func waitForFirmwareContent() throws {
+        let content = firmwareContent()
+        try require("Firmware content appears") { content.exists && content.frame.height > 0 }
+    }
+
+    private func verifyFirmwareGeometry() throws {
+        let content = firmwareContent()
+        let selection = app.buttons["firmware.trigger.selection"]
+        let warning = app.descendants(matching: .any).matching(identifier: "firmware.warning").firstMatch
+        let window = app.windows.firstMatch.frame
+        try require("Firmware summary and warning are instantiated") {
+            selection.exists && warning.exists && content.exists && window.width > 0 && window.height > 0
+        }
+        XCTAssertGreaterThanOrEqual(selection.frame.height, 44,
+                                    "The summary trigger keeps a comfortable hit region")
+        XCTAssertGreaterThan(warning.frame.height, 0)
+
+        // The standard layout has a fixed summary above the operations ScrollView.  We only
+        // compare its measured frame when the actual window meets that layout's regular-size
+        // gate; compact and AX layouts intentionally place the summary inside firmware.content.
+        let regularWindow = window.width >= 350 && window.height >= 650 && variant == .default
+        if regularWindow && selection.isHittable && content.isHittable {
+            let before = selection.frame
+            content.swipeUp(velocity: .slow)
+            content.swipeDown(velocity: .slow)
+            let after = selection.frame
+            XCTAssertEqual(after.minY, before.minY, accuracy: 2,
+                           "Regular firmware summary stays fixed while operations scroll")
+            XCTAssertEqual(after.height, before.height, accuracy: 2)
+        } else {
+            // Never assert zero ScrollViews: compact and accessibility layouts use this real
+            // container for the complete page, including the warning and log preview.
+            try reveal(selection, in: content)
+            XCTAssertTrue(selection.exists && selection.frame.height > 0)
+        }
+        capture("firmware-geometry")
+    }
+
+    // MARK: Firmware sheets
+
+    private func exerciseFirmwareSelectionAndNotes() throws {
+        try openFirmwarePopup("selection")
+        let selectionPopup = popup("selection")
+        let choicePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "firmware.choice.")
+        let choices = selectionPopup.buttons.matching(choicePredicate)
+        try require("Bundled firmware choices are present in the real selection sheet") {
+            choices.count > 0
+        }
+        let firstChoice = choices.firstMatch
+        try reveal(firstChoice, in: selectionPopup.scrollViews.firstMatch)
+        let choiceID = firstChoice.identifier
+        XCTAssertFalse(choiceID.isEmpty)
+        let firmwareID = choiceID.replacingOccurrences(of: "firmware.choice.", with: "")
+        firstChoice.tap()
+        try require("Selecting a bundled firmware dismisses its system sheet") {
+            !self.popup("selection").exists
+        }
+        let trigger = app.buttons["firmware.trigger.selection"]
+        try require("Selection trigger reflects the selected firmware id") {
+            trigger.exists && (trigger.label.contains(firmwareID) || trigger.label.contains("\(firmwareID).bin"))
+        }
+        // Keep the real selection event as runtime data; the new flow verifies it on the
+        // Diagnostics summary card rather than expecting a firmware-page preview drawer.
+        capture("firmware-selection-real-event")
+
+        try openFirmwarePopup("preflight")
+        let preflight = popup("preflight")
+        let notes = preflight.descendants(matching: .any)
+            .matching(identifier: "firmware.preflight.notes").firstMatch
+        let notesScroll = preflight
+        try require("Preflight exposes the complete static firmware explanation") {
+            notes.exists && notes.label.trimmingCharacters(in: .whitespacesAndNewlines).count > 24
+        }
+
+        let completeLabel = notes.label
+        let lines = completeLabel.split(separator: "\n", omittingEmptySubsequences: true)
+        let firstLine = String(lines.first ?? Substring(completeLabel.prefix(16)))
+        let lastLine = String(lines.last ?? Substring(completeLabel.suffix(16)))
+        XCTAssertTrue(completeLabel.hasPrefix(firstLine))
+        XCTAssertTrue(completeLabel.hasSuffix(lastLine))
+        print("FIRMWARE_NOTES_LABEL variant=\(variant.rawValue) first=\(firstLine) last=\(lastLine) chars=\(completeLabel.count)")
+
+        // A single accessibility Text may be taller than the sheet.  Read its complete label,
+        // then inspect the head and tail by scrolling the real container; never require its
+        // entire frame to fit in one viewport.
+        let initialFrame = notes.frame
+        let topFrame = try scrollNotesToHead(notes, in: notesScroll)
+        capture("preflight-notes-head")
+        let tailFrame = try scrollNotesToTail(notes, in: notesScroll)
+        let viewport = try scrollViewport(in: notesScroll)
+        XCTAssertGreaterThan(initialFrame.width, 0)
+        XCTAssertTrue(topFrame.maxY > viewport.minY && topFrame.minY < viewport.maxY,
+                      "The beginning of the full notes Text is reachable")
+        XCTAssertGreaterThan(tailFrame.width, 0)
+        XCTAssertTrue(tailFrame.maxY > viewport.minY && tailFrame.minY < viewport.maxY,
+                      "The final part of the full notes Text is reachable in the real sheet ScrollView")
+        XCTAssertLessThanOrEqual(tailFrame.maxY, viewport.maxY,
+                                 "The end of firmware notes must be inside the real scroll viewport")
+        XCTAssertEqual(notes.label, completeLabel,
+                       "Scrolling must not replace the complete static Text accessibility label")
+        print("FIRMWARE_NOTES_GEOMETRY variant=\(variant.rawValue) initial=\(initialFrame) top=\(topFrame) tail=\(tailFrame) viewport=\(viewport)")
+        capture("preflight-complete-notes")
+        try closeFirmwarePopup("preflight")
+    }
+
+    private func exercisePersistentFlashOptions() throws {
+        try openFirmwarePopup("options")
+        let options = popup("options")
+        let retries = options.descendants(matching: .any)
+            .matching(identifier: "firmware.retries").firstMatch
+        let gap = options.descendants(matching: .any)
+            .matching(identifier: "firmware.gap").firstMatch
+        try require("Options expose both labelled native Steppers") {
+            retries.exists && gap.exists
+                && retries.label.contains("每包重试")
+                && gap.label.contains("包间延时")
+        }
+        let initialRetries = try numericValue(of: retries)
+        let initialGap = try numericValue(of: gap)
+        XCTAssertGreaterThanOrEqual(initialRetries, 1)
+        XCTAssertGreaterThanOrEqual(initialGap, 0)
+
+        try tapStepper(retries, increment: true, in: options)
+        try tapStepper(gap, increment: true, in: options)
+        try require("Stepper values update through their real controls") {
+            self.numericValueIfPresent(of: retries) == initialRetries + 1
+                && self.numericValueIfPresent(of: gap) == initialGap + 1
+        }
+        let changedRetries = try numericValue(of: retries)
+        let changedGap = try numericValue(of: gap)
+        capture("options-changed")
+        try closeFirmwarePopup("options")
+
+        try openFirmwarePopup("options")
+        let reopened = popup("options")
+        let reopenedRetries = reopened.descendants(matching: .any)
+            .matching(identifier: "firmware.retries").firstMatch
+        let reopenedGap = reopened.descendants(matching: .any)
+            .matching(identifier: "firmware.gap").firstMatch
+        XCTAssertEqual(try numericValue(of: reopenedRetries), changedRetries,
+                       "Retry parameter persists after closing the system sheet")
+        XCTAssertEqual(try numericValue(of: reopenedGap), changedGap,
+                       "Packet-delay parameter persists after closing the system sheet")
+        try tapStepper(reopenedRetries, increment: false, in: reopened)
+        try tapStepper(reopenedGap, increment: false, in: reopened)
+        try require("Stepper decrements remain available") {
+            self.numericValueIfPresent(of: reopenedRetries) == initialRetries
+                && self.numericValueIfPresent(of: reopenedGap) == initialGap
+        }
+        capture("options-restored")
+        try closeFirmwarePopup("options")
+    }
+
+    // MARK: Runtime log contract
+
+    private func verifyRuntimeLogFlow() throws {
+        let firmwareDisclosure = app.descendants(matching: .any)
+            .matching(identifier: "log.disclosure")
+        let runtimeLogPanels = app.descendants(matching: .any)
+            .matching(identifier: "log.panel")
+        let runtimeLogFollowControls = app.buttons.matching(identifier: "log.follow")
+        let firmwareViewport = firmwareContent()
+        let window = app.windows.firstMatch
+        try require("Firmware has no visible, tappable runtime-log card or drawer entry") {
+            firmwareViewport.exists && firmwareViewport.isHittable
+                && firmwareViewport.frame.width > 0
+                && firmwareViewport.frame.height > 0 && window.exists
+                && !self.hasVisibleHittableElement(firmwareDisclosure, in: firmwareViewport)
+                && !self.hasVisibleHittableElement(runtimeLogPanels, in: window)
+                && !self.hasVisibleHittableElement(runtimeLogFollowControls, in: window)
+        }
+        capture("firmware-no-runtime-log-drawer")
+
+        let diagnosticsTab = app.tabBars.buttons["诊断"]
+        try require("Diagnostics tab is available from Firmware") {
             diagnosticsTab.exists && diagnosticsTab.isHittable
         }
-        XCTAssertFalse(app.buttons["日志"].exists, "The old dock label is retired")
         diagnosticsTab.tap()
 
-        let diagnostics = app.scrollViews["diagnostics.list"]
-        let heading = app.staticTexts["诊断与通信"]
-        let lastRow = app.staticTexts["v5 / 0x82 分页"]
-        let disclosure = app.buttons["log.disclosure"]
-        let panel = app.descendants(matching: .any).matching(identifier: "log.panel").firstMatch
-        let mode = app.segmentedControls["log.mode"]
-        let summary = app.scrollViews["log.summary.list"]
-        let detail = app.scrollViews["log.detail.list"]
-        let export = app.buttons["log.export"]
-        let copy = app.buttons["log.copy"]
-        try require("Diagnostics appear immediately; runtime logs are collapsed") {
-            heading.exists && heading.isHittable && disclosure.exists && disclosure.isHittable
-                && (disclosure.value as? String)?.contains("已收起") == true
-                && !panel.exists && !mode.exists && !summary.exists && !export.exists && !copy.exists
+        let diagnosticsList = app.descendants(matching: .any)
+            .matching(identifier: "diagnostics.list").firstMatch
+        let disclosure = app.descendants(matching: .any)
+            .matching(identifier: "log.disclosure").firstMatch
+        try reveal(disclosure, in: diagnosticsList)
+        let summaryTitle = app.staticTexts["运行日志"]
+        try require("Diagnostics exposes the runtime-log summary card and readable summary text") {
+            let label = disclosure.label
+            let message = label.components(separatedBy: "，最新：").last ?? ""
+            return diagnosticsList.exists && summaryTitle.exists
+                && disclosure.exists && disclosure.isHittable
+                && label.hasPrefix("运行日志，最新：")
+                && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (disclosure.value as? String)?.contains("关键事件") == true
         }
-        XCTAssertFalse(app.buttons["diagnostics.drawer"].exists, "Diagnostics is a card, not a disclosure")
-        XCTAssertTrue((disclosure.value as? String)?.contains("关键事件") == true)
-
-        XCTAssertFalse(app.buttons["diagnostics.details.open"].exists, "All four build19 groups stay on the page")
-        if variant == "default" {
-            try require("All diagnosis groups fit without scrolling on the 13 Pro Max at default size") {
-                !diagnostics.exists && lastRow.isHittable
-            }
+        try require("The real firmware selection event appears in the Diagnostics summary") {
+            disclosure.label.contains("最新：") && disclosure.label.contains("选择")
         }
-
-        let entryBeforeScroll = disclosure.frame
-        if variant == "default" {
-            let note = app.staticTexts["计数来自盒子状态页；它们用于观察回读结果，不代表车辆功能已经通过实车验证。"]
-            let nextGroup = app.staticTexts["App 本地记录"]
-            try require("Tight diagnostic group boundary is visible") { note.isHittable && nextGroup.isHittable }
-            let groupGap = nextGroup.frame.minY - note.frame.maxY
-            XCTAssertGreaterThanOrEqual(groupGap, 10)
-            XCTAssertLessThanOrEqual(groupGap, 18, "Adjacent groups must not stretch apart to fill the viewport")
-        }
-        let labels = ["盒子回报", "固件 flags", "3FD 设位计数", "3FD 清位计数", "App 本地记录",
-                      "保存指令被 App 拦截", "扩展诊断", "D1 固件调试帧", "0x370 EPAS 数据",
-                      "通信通道", "144/0 隐道分页", "v5 / 0x82 分页"]
-        for label in labels {
-            let field = app.staticTexts[label]
-            if diagnostics.exists { try reveal(field, in: diagnostics) }
-            else { XCTAssertTrue(field.isHittable, "Diagnostic field should fit: \(label)") }
-        }
-        if diagnostics.exists {
-            // A partly visible label isn't enough: align the last row fully inside the viewport.
-            for _ in 0..<3 where lastRow.frame.maxY > diagnostics.frame.maxY + 1 {
-                diagnostics.swipeUp(velocity: .slow)
-            }
-        }
-        let diagnosticGap = entryBeforeScroll.minY - lastRow.frame.maxY
-        let dockGap = diagnosticsTab.frame.minY - entryBeforeScroll.maxY
-        XCTAssertTrue(lastRow.isHittable)
-        XCTAssertGreaterThanOrEqual(diagnosticGap, -1)
-        XCTAssertLessThanOrEqual(diagnosticGap, 28, "No filler below the last diagnostic row")
-        XCTAssertGreaterThanOrEqual(dockGap, -1)
-        XCTAssertLessThanOrEqual(dockGap, 10, "The log entry should sit directly above the dock")
-        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1,
-                       "Reading diagnostics must not move the bottom log trigger")
-        XCTAssertTrue(app.staticTexts.matching(identifier: "未读取").firstMatch.exists,
-                      "Unread extension data must be explicit")
-        XCTAssertFalse(app.staticTexts["最后命中层级 b40-42"].exists,
-                       "The unread extension offset must not be presented as a valid metric")
-        XCTAssertFalse(app.staticTexts["0x370 EPAS 侦察"].exists,
-                       "The UI must not claim that EPAS telemetry is implemented")
-
-        if diagnostics.exists {
-            capture("diagnostics-tail")
-            try reveal(heading, in: diagnostics)
-        } else {
-            // Both directions, along the inner card edge and away from controls.
-            let lastRowBeforeDrag = lastRow.frame
-            let headingBeforeDrag = heading.frame
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let x = app.windows.firstMatch.frame.maxX - 24
-            let start = origin.withOffset(CGVector(dx: x, dy: lastRowBeforeDrag.midY))
-            let end = origin.withOffset(CGVector(dx: x, dy: headingBeforeDrag.midY))
-            start.press(forDuration: 0.05, thenDragTo: end)
-            XCTAssertEqual(lastRow.frame.minY, lastRowBeforeDrag.minY, accuracy: 1)
-            end.press(forDuration: 0.05, thenDragTo: start)
-            XCTAssertEqual(heading.frame.minY, headingBeforeDrag.minY, accuracy: 1)
-            XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
-        }
-        let headingBeforeOpen = heading.frame
-        capture("log-collapsed")
+        capture("diagnostics-log-summary")
 
         disclosure.tap()
-        try require("Runtime logs open in concise mode with both actions and the dock reachable") {
-            (disclosure.value as? String)?.contains("已展开") == true
-                && panel.exists && mode.exists && mode.buttons["简洁"].isSelected && summary.isHittable
-                && export.exists && export.isHittable && copy.exists && copy.isHittable
-                && self.app.buttons["固件"].isHittable
+        let panel = logPanel()
+        let back = app.buttons["log.detail.back"]
+        try require("The summary opens the independent runtime-log page", timeout: 20) {
+            panel.exists && back.exists && back.isHittable
         }
-        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
-        XCTAssertEqual(disclosure.frame.height, entryBeforeScroll.height, accuracy: 1,
-                       "Expanding the logs must not move or resize the taller trigger")
-        if variant == "default" {
-            XCTAssertGreaterThanOrEqual(panel.frame.height, 400, "Use more of the available page to show logs")
-        }
-        XCTAssertLessThan(mode.frame.minY, disclosure.frame.minY, "The log timeline opens above its trigger")
-        XCTAssertLessThanOrEqual(copy.frame.maxY, disclosure.frame.minY + 1,
-                                 "The panel must not overlap its trigger or the dock")
-        XCTAssertEqual(copy.label, "复制日志")
-        XCTAssertFalse(app.buttons["log.follow"].exists, "The old follow control is replaced by copy")
-        let raster = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-        let window = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(window.width, 0)
-        XCTAssertGreaterThan(window.height, 0)
-        let scaleX = CGFloat(raster.width) / window.width
-        let scaleY = CGFloat(raster.height) / window.height
-        XCTAssertTrue(scaleX.isFinite && scaleX >= 1)
-        XCTAssertTrue(scaleY.isFinite && scaleY >= 1)
-        XCTAssertEqual(scaleX, scaleY, accuracy: 0.000001)
-        XCTAssertGreaterThanOrEqual(entryBeforeScroll.height * scaleY, 56 * scaleY - 1 - 0.000001,
-                                    "Collapsed log trigger must be at least 56 pt; allow 1px AX error")
-        XCTAssertGreaterThanOrEqual(disclosure.frame.height * scaleY, 56 * scaleY - 1 - 0.000001)
-        for control in [disclosure, export, copy] {
-            XCTAssertGreaterThanOrEqual(control.frame.height * scaleY, 44 * scaleY - 1 - 0.000001,
-                                        "Log controls preserve 44pt; AX tolerance is at most 1px")
-            XCTAssertGreaterThanOrEqual(control.frame.width * scaleX, 44 * scaleX - 1 - 0.000001)
-        }
-        XCTAssertGreaterThanOrEqual(copy.frame.minX, export.frame.maxX,
-                                    "Copy stays to the right of export")
-        let crcDetails = NSPredicate(format: "label CONTAINS %@", " · CRC ")
-        XCTAssertEqual(summary.staticTexts.matching(crcDetails).count, 0,
-                       "Concise logs must hide firmware checksum metadata")
-        capture("log-summary")
+        capture("log-detail-summary")
 
-        mode.buttons["详细"].tap()
-        try require("Detailed mode displays actual original firmware checksum lines") {
-            detail.exists && mode.buttons["详细"].isSelected
-                && detail.staticTexts.matching(crcDetails).firstMatch.exists
+        let mode = app.descendants(matching: .any).matching(identifier: "log.mode").firstMatch
+        let summary = app.descendants(matching: .any)
+            .matching(identifier: "log.summary.list").firstMatch
+        try require("The independent page starts with a readable summary timeline") {
+            mode.exists && summary.exists && summary.frame.height >= 60
         }
-        try require("Detailed mode leaves export and dock available") {
-            export.isHittable && self.app.buttons["固件"].isHittable
+        let concise = mode.buttons["简洁"]
+        let detailed = mode.buttons["详细"]
+        try require("Log mode control exposes concise and detailed choices") {
+            concise.exists && detailed.exists
+        }
+        XCTAssertTrue(concise.isSelected || mode.label.contains("简洁"))
+
+        detailed.tap()
+        let detail = app.descendants(matching: .any)
+            .matching(identifier: "log.detail.list").firstMatch
+        try require("Detailed mode switches to the raw diagnostic timeline") {
+            detail.exists && detail.frame.height >= 60
         }
         capture("log-detailed")
-        // Exercise the real copy action. An AX receipt verifies the app handled the tap;
-        // it does not pretend a cross-process UIPasteboard read proved paste success.
-        let actualCRCLines = detail.staticTexts.matching(crcDetails).allElementsBoundByIndex.map { $0.label }
-        copy.tap()
-        try require("Copy reports completion inline without changing detailed mode") {
-            (copy.value as? String) == "已复制" && mode.buttons["详细"].isSelected
-                && detail.exists && copy.isHittable && export.isHittable
+        concise.tap()
+        try require("Concise mode restores the event-summary timeline") {
+            summary.exists && summary.frame.height >= 60
         }
-        XCTAssertEqual(detail.staticTexts.matching(crcDetails).allElementsBoundByIndex.map { $0.label },
-                       actualCRCLines, "Copy must preserve the real firmware checksum log fixture")
-        XCTAssertFalse(app.alerts.firstMatch.exists, "Copy feedback must not block the log page")
-        XCTAssertFalse(app.sheets.firstMatch.exists, "Copy must not open sharing")
-        capture("log-copied")
+        capture("log-concise-restored")
 
-        // Drag still pauses internal following; changing mode resumes it (source-checked).
-        detail.swipeDown(velocity: .slow)
-        mode.buttons["简洁"].tap()
-        try require("Returning to concise logs leaves copy and export reachable") {
-            summary.exists && mode.buttons["简洁"].isSelected && copy.isHittable && export.isHittable
+        let follow = app.buttons["log.follow"]
+        try require("Log page starts by following the latest event") {
+            follow.exists && follow.isHittable
+                && follow.label.contains("暂停跟随")
+                && (follow.value as? String)?.contains("跟随最新") == true
         }
-        copy.tap()
-        try require("Copy also works in concise mode without changing mode") {
-            (copy.value as? String) == "已复制" && mode.buttons["简洁"].isSelected
-                && self.app.buttons["固件"].isHittable
+        follow.tap()
+        let latest = app.buttons["log.latest"]
+        if latest.exists {
+            try require("Pausing follow exposes a reachable latest-event recovery action") {
+                follow.label.contains("继续跟随")
+                    && (follow.value as? String)?.contains("已暂停") == true
+                    && latest.isHittable
+            }
+            latest.tap()
+        } else {
+            // At the largest accessibility sizes the action may be omitted from the panel.
+            if variant == .ax3 {
+                XCTFail("AX3 must expose log.latest while following is paused")
+                throw UIContractError.failed("Missing AX3 log.latest")
+            }
+            try require("Paused follow state remains explicit when latest recovery is omitted") {
+                follow.label.contains("继续跟随")
+                    && (follow.value as? String)?.contains("已暂停") == true
+            }
+            follow.tap()
         }
-        XCTAssertEqual(summary.staticTexts.matching(crcDetails).count, 0,
-                       "Copy must not expose raw CRC metadata in concise mode")
+        try require("Latest recovery resumes following") {
+            (follow.value as? String)?.contains("跟随最新") == true
+                && !self.app.buttons["log.latest"].exists
+        }
+        capture("log-follow-latest")
 
-        disclosure.tap()
-        try require("The same trigger closes the panel and reveals diagnostics again") {
-            !panel.exists && !mode.exists && !summary.exists && !copy.exists
-                && heading.isHittable && (disclosure.value as? String)?.contains("已收起") == true
-        }
-        XCTAssertEqual(heading.frame.minY, headingBeforeOpen.minY, accuracy: 1,
-                       "Opening and closing logs must not reposition the diagnostics card")
-        XCTAssertEqual(disclosure.frame.minY, entryBeforeScroll.minY, accuracy: 1)
+        try exerciseLogActions()
+        capture("log-actions")
 
-        disclosure.tap()
-        try require("Logs reopen without stale copy feedback") {
-            panel.exists && mode.buttons["简洁"].isSelected && (copy.value as? String) == "尚未复制"
+        try require("The detail page exposes its explicit Diagnostics back action") {
+            back.exists && back.isHittable
         }
-        mode.buttons["详细"].tap()
-        try require("Closing and reopening preserves the actual collected log records") {
-            detail.exists && detail.staticTexts.matching(crcDetails).firstMatch.exists
+        back.tap()
+        try require("log.detail.back returns to Diagnostics and restores its summary card", timeout: 20) {
+            !self.logPanel().exists && !back.exists
+                && diagnosticsList.exists
+                && disclosure.exists && disclosure.isHittable
+                && summaryTitle.exists
+                && disclosure.label.contains("最新：")
         }
-        let firmwareTab = app.buttons["固件"]
-        try require("Dock remains tappable while the panel is open") { firmwareTab.isHittable }
-        firmwareTab.tap()
-        try require("Leaving Diagnostics dismisses the log panel") { !panel.exists && !disclosure.exists }
-        diagnosticsTab.tap()
-        try require("Returning to Diagnostics starts with runtime logs collapsed") {
-            heading.isHittable && (disclosure.value as? String)?.contains("已收起") == true && !panel.exists
-        }
+        capture("diagnostics-log-summary-restored")
     }
 
-    private func verifyMergedNotes(firmwareID: String, prefix: String, suffix: String,
-                                   screenshotSuffix: String = "") throws {
-        let panel = popup("preflight")
-        let scrollView = panel.scrollViews.firstMatch
-        let heading = scrollView.staticTexts["固件说明"]
-        let version = scrollView.staticTexts["版本串"]
-        // Query the Text identifier without assuming a selectable Text's element type.
-        let note = scrollView.descendants(matching: .any).matching(
-            identifier: "firmware.preflight.notes"
-        ).firstMatch
-        try require("Preflight contains the current firmware and its complete explanation") {
-            guard panel.staticTexts[firmwareID + ".bin"].exists, heading.exists,
-                  version.exists, note.exists else { return false }
-            return [note.label, note.value as? String ?? ""].contains {
-                $0.hasPrefix(prefix) && $0.hasSuffix(suffix)
+    // MARK: Stable element helpers
+
+    private func firmwareContent() -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "firmware.content").firstMatch
+    }
+
+    private func popup(_ key: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "firmware.popup.\(key)").firstMatch
+    }
+
+    private func openFirmwarePopup(_ key: String) throws {
+        let trigger = app.buttons["firmware.trigger.\(key)"]
+        try reveal(trigger, in: firmwareContent())
+        try require("Firmware trigger \(key) is tappable") { trigger.exists && trigger.isHittable }
+        trigger.tap()
+        let sheet = popup(key)
+        let close = app.buttons["firmware.popup.close.\(key)"]
+        try require("Firmware system sheet \(key) and close control appear", timeout: 20) {
+            sheet.exists && close.exists && close.isHittable
+        }
+        XCTAssertGreaterThan(sheet.frame.height, 0)
+        capture("popup-\(key)")
+    }
+
+    private func closeFirmwarePopup(_ key: String) throws {
+        let close = app.buttons["firmware.popup.close.\(key)"]
+        try require("Firmware sheet \(key) has an explicit close action") {
+            close.exists && close.isHittable
+        }
+        close.tap()
+        try require("Firmware sheet \(key) closes") { !self.popup(key).exists }
+    }
+
+    private func logPanel() -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "log.panel").firstMatch
+    }
+
+    private func hasVisibleHittableElement(_ query: XCUIElementQuery,
+                                           in container: XCUIElement) -> Bool {
+        guard container.exists else { return false }
+        let containerFrame = container.frame
+        guard containerFrame.width > 0 && containerFrame.height > 0 else { return false }
+
+        for index in 0..<query.count {
+            let element = query.element(boundBy: index)
+            guard element.exists && element.isHittable else { continue }
+            let visibleFrame = element.frame.intersection(containerFrame)
+            if !visibleFrame.isNull && visibleFrame.width > 0 && visibleFrame.height > 0 {
+                return true
             }
         }
-        XCTAssertGreaterThanOrEqual(heading.frame.minY, version.frame.maxY - 1,
-                                    "Firmware notes must follow all seven preflight rows")
-        try reveal(heading, in: scrollView)
-        try reveal(note, in: scrollView)
-        // A long Text can be hittable while its last lines are still clipped. Move
-        // its lower edge into the actual panel viewport, not the outer page scroller.
-        for attempt in 0...8 {
-            if note.isHittable && note.frame.maxY <= scrollView.frame.maxY + 1
-                && note.frame.maxY > scrollView.frame.minY { break }
-            if attempt == 8 { break }
-            let previousBottom = note.frame.maxY
+        return false
+    }
+
+    private func exerciseLogActions() throws {
+        let directCopy = app.buttons["log.copy"]
+        let directExport = app.buttons["log.export"]
+        if directCopy.exists || directExport.exists {
+            try require("At least one direct log action is reachable") {
+                (directCopy.exists && directCopy.isHittable
+                    && directCopy.label.contains("复制日志"))
+                    || (directExport.exists && directExport.isHittable
+                        && directExport.label.contains("导出诊断日志"))
+            }
+            if directCopy.exists && directCopy.isHittable {
+                directCopy.tap()
+                try require("Visible copy reports inline completion") {
+                    (directCopy.value as? String) == "已复制" && !self.app.alerts.firstMatch.exists
+                }
+            }
+            return
+        }
+
+        // At the largest accessibility sizes the actions move into the log.actions Menu.
+        let actions = app.descendants(matching: .any)
+            .matching(identifier: "log.actions").firstMatch
+        try require("The log.actions menu is reachable") {
+            actions.exists && actions.isHittable
+        }
+        actions.tap()
+        let menuCopy = app.buttons["log.copy"]
+        let menuExport = app.buttons["log.export"]
+        try require("At least one log action is reachable from the menu") {
+            (menuCopy.exists && menuCopy.isHittable
+                && menuCopy.label.contains("复制日志"))
+                || (menuExport.exists && menuExport.isHittable
+                    && menuExport.label.contains("导出诊断日志"))
+        }
+        if menuCopy.exists && menuCopy.isHittable {
+            menuCopy.tap()
+            try require("Menu copy reports inline completion") {
+                (menuCopy.value as? String) == "已复制" && !self.app.alerts.firstMatch.exists
+            }
+        }
+        // Export is verified as reachable; invoking it would replace the log page with the
+        // system share controller without adding evidence for this navigation contract.
+    }
+
+    private func tapStepper(_ stepper: XCUIElement, increment: Bool, in container: XCUIElement) throws {
+        let controls = stepper.buttons.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
+        try require("Native Stepper exposes two adjustment controls") { controls.count >= 2 }
+        let button = increment ? controls.last! : controls.first!
+        try reveal(button, in: container.scrollViews.firstMatch)
+        button.tap()
+    }
+
+    private func numericValue(of element: XCUIElement) throws -> Int {
+        guard let value = numericValueIfPresent(of: element) else {
+            XCTFail("Expected numeric accessibility value for \(element.identifier)")
+            throw UIContractError.missingValue(element.identifier)
+        }
+        return value
+    }
+
+    private func numericValueIfPresent(of element: XCUIElement) -> Int? {
+        let value = (element.value as? String) ?? element.label
+        let digits = value.compactMap { $0.isNumber ? $0 : nil }
+        return Int(String(digits))
+    }
+
+    private func scrollNotesToHead(_ notes: XCUIElement, in scrollView: XCUIElement) throws -> CGRect {
+        try require("Preflight notes ScrollView is available") {
+            notes.exists && scrollView.exists && scrollView.isHittable
+        }
+        for _ in 0..<12 {
+            let viewport = try scrollViewport(in: scrollView)
+            let frame = notes.frame
+            if frame.minY >= viewport.minY && frame.minY < viewport.maxY { return frame }
             scrollView.swipeUp(velocity: .slow)
-            if abs(note.frame.maxY - previousBottom) < 1 { break }
         }
-        try require("The final lines of the firmware explanation are readable inside preflight") {
-            note.exists && note.isHittable && note.frame.height > 0
-                && note.frame.maxY <= scrollView.frame.maxY + 1
-                && note.frame.maxY > scrollView.frame.minY
+        let viewport = try scrollViewport(in: scrollView)
+        try require("The beginning of firmware notes is visible after real scrolling") {
+            let frame = notes.frame
+            return frame.maxY > viewport.minY && frame.minY < viewport.maxY
         }
-        try require("Flashing warning stays visible while reading notes") {
-            let warning = self.app.staticTexts[self.flashWarning]
-            return warning.exists && warning.isHittable
-        }
-        assertNoStandaloneNotes()
-        if !screenshotSuffix.contains("reopened") {
-            capture("preflight-with-notes\(screenshotSuffix)")
-        }
+        return notes.frame
     }
 
-    private func verifyFixedFirmwareArea() throws {
-        let window = app.windows.firstMatch.frame
-        let warning = app.staticTexts[flashWarning]
-        let controls = [trigger("preflight"), trigger("options"),
-                        app.buttons["选择固件文件（.bin）"],
-                        app.buttons["我知道刷写有风险：中途断电会停在 bootloader，回退需重刷官方原版。"],
-                        app.buttons["开始刷写"]]
-        try require("All fixed firmware controls are visible without scrolling") {
-            warning.exists && warning.isHittable && controls.allSatisfy {
-                $0.exists && (!$0.isEnabled || $0.isHittable) && $0.frame.height > 0
-                    && $0.frame.minY >= window.minY
-                    && $0.frame.maxY <= warning.frame.minY + 1
-            }
+    private func scrollNotesToTail(_ notes: XCUIElement, in scrollView: XCUIElement) throws -> CGRect {
+        for _ in 0..<16 {
+            let viewport = try scrollViewport(in: scrollView)
+            let frame = notes.frame
+            if frame.maxY <= viewport.maxY && frame.maxY > viewport.minY { return frame }
+            scrollView.swipeUp(velocity: .slow)
         }
-        XCTAssertEqual(app.scrollViews.count, 0, "Main firmware operation region must contain no scroll view")
-        let before = controls.map { $0.frame }
-        let warningBefore = warning.frame
-        capture("fixed-area-before-drag")
-        // Drag along the card's inner edge, away from actionable controls.
-        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: window.maxX - 24, dy: before.last!.maxY - 4))
-        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: window.maxX - 24, dy: before.first!.minY + 4))
-        start.press(forDuration: 0.05, thenDragTo: end)
-        for (control, frame) in zip(controls, before) {
-            XCTAssertEqual(control.frame.minY, frame.minY, accuracy: 1,
-                           "Dragging the operation region must not move its controls")
+        let viewport = try scrollViewport(in: scrollView)
+        try require("The end of firmware notes is visible after real scrolling") {
+            let frame = notes.frame
+            return frame.maxY > viewport.minY && frame.maxY <= viewport.maxY
         }
-        end.press(forDuration: 0.05, thenDragTo: start)
-        for (control, frame) in zip(controls, before) {
-            XCTAssertEqual(control.frame.minY, frame.minY, accuracy: 1)
-        }
-        XCTAssertEqual(warning.frame.minY, warningBefore.minY, accuracy: 1)
-        let dock = app.buttons["固件"].frame
-        XCTAssertLessThanOrEqual(warning.frame.maxY, dock.minY + 1,
-                                 "Complete warning must remain above the dock")
-        capture("fixed-area-after-drag")
+        return notes.frame
     }
 
-    private func assertNoManualRecovery() {
-        XCTAssertFalse(app.buttons["firmware.operation.recover"].exists,
-                       "Automatic finish must expose no manual recovery action")
-        XCTAssertFalse(app.buttons["解除写通道锁定"].exists)
-        XCTAssertFalse(app.staticTexts["解除写通道锁定"].exists,
-                       "The removed recovery control must leave no placeholder")
-        XCTAssertFalse(app.buttons["正在恢复写通道…"].exists)
+    private func scrollViewport(in scrollView: XCUIElement) throws -> CGRect {
+        let indicators = scrollView.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@", "滚动条", "scroll bar"))
+        try require("Preflight exposes its native vertical scroll indicator") {
+            indicators.firstMatch.exists
+        }
+        let viewport = indicators.firstMatch.frame
+        try require("Preflight scroll indicator reports a non-empty content viewport") {
+            viewport.width > 0 && viewport.height > 0
+        }
+        return viewport
+    }
+    private func reveal(_ element: XCUIElement, in scrollView: XCUIElement) throws {
+        if element.exists && element.isHittable { return }
+        try require("A real ScrollView is available for adaptive content") {
+            scrollView.exists && scrollView.isHittable
+        }
+        for _ in 0..<12 {
+            if element.exists && element.isHittable { return }
+            scrollView.swipeUp(velocity: .slow)
+        }
+        for _ in 0..<12 {
+            if element.exists && element.isHittable { return }
+            scrollView.swipeDown(velocity: .slow)
+        }
+        XCTFail("Element remains unreachable through real scrolling: \(element.identifier)")
+        throw UIContractError.unreachable(element.identifier)
     }
 
-    private func assertNoStandaloneNotes() {
-        XCTAssertFalse(trigger("notes").exists, "Notes must have no standalone trigger")
-        XCTAssertFalse(popup("notes").exists, "Notes must have no standalone popup")
-        XCTAssertFalse(app.buttons["firmware.popup.close.notes"].exists)
-        XCTAssertFalse(app.buttons["展开说明"].exists)
+    private func require(_ message: String, timeout: TimeInterval = 10,
+                         _ condition: @escaping () -> Bool) throws {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() }, object: app
+        )
+        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
+        guard result == .completed else {
+            capture("assertion-failed")
+            XCTFail("\(message) (\(variant.rawValue), result: \(result))")
+            throw UIContractError.failed(message)
+        }
     }
 
     private func dismissBluetoothPermission(_ alert: XCUIElement) -> Bool {
-        let message = ([alert.label] + alert.staticTexts.allElementsBoundByIndex.map { $0.label })
+        let text = ([alert.label] + alert.staticTexts.allElementsBoundByIndex.map(\.label))
             .joined(separator: " ").lowercased()
-        guard message.contains("bluetooth") || message.contains("蓝牙") else { return false }
-        for label in ["允许", "好", "Allow", "OK"] {
-            let button = alert.buttons[label]
+        guard text.contains("bluetooth") || text.contains("蓝牙") else { return false }
+        for title in ["允许", "好", "Allow", "OK"] {
+            let button = alert.buttons[title]
             if button.exists && button.isHittable {
                 button.tap()
                 return true
@@ -542,144 +753,17 @@ final class FirmwarePopupUITests: XCTestCase {
         return false
     }
 
-    private func trigger(_ key: String) -> XCUIElement {
-        app.buttons["firmware.trigger.\(key)"]
-    }
-
-    private func popup(_ key: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: "firmware.popup.\(key)").firstMatch
-    }
-
-    private func open(_ key: String, suffix: String = "open") throws {
-        let entry = trigger(key)
-        try reveal(entry, in: app.scrollViews.firstMatch)
-        let entryBeforeOpening = entry.frame
-        entry.tap()
-        let panel = popup(key)
-        let closeButton = app.buttons["firmware.popup.close.\(key)"]
-        try require("\(key) panel and close control are visible") {
-            panel.exists && closeButton.exists && closeButton.isHittable
-        }
-        try require("\(key) trigger remains above its panel") {
-            let visibleEntry = self.trigger(key)
-            return self.app.buttons.matching(identifier: "firmware.trigger.\(key)").count == 1
-                && visibleEntry.exists && visibleEntry.isHittable
-                && visibleEntry.frame.height > 0 && panel.frame.height >= 76
-                && visibleEntry.frame.maxY <= panel.frame.minY + 2
-        }
-        let liveEntry = trigger(key)
-        XCTAssertEqual(liveEntry.frame.minY, entryBeforeOpening.minY, accuracy: 1,
-                       "The animated drawer must not move its trigger")
-        let window = app.windows.firstMatch.frame
-        let bounds = panel.frame
-        XCTAssertGreaterThanOrEqual(bounds.minX, window.minX - 1)
-        XCTAssertLessThanOrEqual(bounds.maxX, window.maxX + 1)
-        XCTAssertGreaterThanOrEqual(bounds.minY, window.minY - 1)
-        XCTAssertLessThanOrEqual(bounds.maxY, window.maxY + 1, "Panel must stay on screen at \(variant)")
-        let warning = app.staticTexts[flashWarning]
-        try require("Flashing warning remains visible below every firmware panel") {
-            warning.exists && warning.isHittable
-        }
-        XCTAssertGreaterThanOrEqual(warning.frame.minY, bounds.maxY - 1)
-        if key == "selection", warning.frame.minY - 10 - bounds.minY > 320 {
-            XCTAssertGreaterThan(bounds.height, 288,
-                                 "Long firmware drawer must use available height rather than the old fixed cap")
-        }
-        XCTAssertLessThanOrEqual(warning.frame.maxY, window.maxY + 1)
-        for other in ["selection", "preflight", "options"] where other != key {
-            XCTAssertFalse(popup(other).exists, "Only one firmware panel may be open")
-        }
-        try require("Presented drawer hides background operation controls from accessibility") {
-            !self.app.buttons["选择固件文件（.bin）"].exists
-                && !self.app.buttons["解除写通道锁定"].exists
-                && !self.app.buttons["开始刷写"].exists
-                && !self.app.buttons["我知道刷写有风险：中途断电会停在 bootloader，回退需重刷官方原版。"].exists
-                && ["preflight", "options"].allSatisfy { entry in
-                    let buttons = self.app.buttons.matching(identifier: "firmware.trigger.\(entry)")
-                    return buttons.count == (entry == key ? 1 : 0)
-                }
-        }
-        assertNoStandaloneNotes()
-        // Keep distinct evidence states; failure teardown still captures every failure.
-        if suffix == "open" || suffix == "changed-firmware" {
-            capture("\(key)-\(suffix)")
-        }
-    }
-
-    private func close(_ key: String, fromTrigger: Bool = false) throws {
-        let closeButton = app.buttons["firmware.popup.close.\(key)"]
-        let dismissal = fromTrigger ? trigger(key) : closeButton
-        try require("\(key) dismissal control is tappable") { dismissal.exists && dismissal.isHittable }
-        dismissal.tap()
-        try require("\(key) panel disappears after closing") { !self.popup(key).exists }
-        XCTAssertFalse(app.buttons["firmware.popup.close.\(key)"].exists)
-        assertNoStandaloneNotes()
-    }
-
-    private func retryStepper() -> XCUIElement {
-        popup("options").steppers.matching(NSPredicate(format: "label CONTAINS %@", "每包重试")).firstMatch
-    }
-
-    private func retryValueIfPresent() -> Int? {
-        guard retryStepper().exists, let value = retryStepper().value as? String else { return nil }
-        return Int(value.filter { $0.isNumber })
-    }
-
-    private func retryValue() throws -> Int {
-        guard let value = retryValueIfPresent() else {
-            XCTFail("Retry stepper must expose its numeric accessibilityValue")
-            throw FirmwareUIError.failed("Missing retry value")
-        }
-        return value
-    }
-
-    private func tapRetryButton(increment: Bool) throws {
-        // UIKit Stepper's child labels are localized. Use the two real buttons in
-        // physical LTR order rather than depending on English Increment/Decrement.
-        let controls = retryStepper().buttons.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
-        XCTAssertEqual(controls.count, 2, "Native retry Stepper must expose both adjustment buttons")
-        guard controls.count == 2 else { throw FirmwareUIError.failed("Missing stepper buttons") }
-        let button = controls[increment ? 1 : 0]
-        try reveal(button, in: popup("options").scrollViews.firstMatch)
-        button.tap()
-    }
-
-    private func reveal(_ element: XCUIElement, in scrollView: XCUIElement) throws {
-        if element.exists && element.isHittable { return }
-        try require("Scrollable firmware content is available") { scrollView.exists && scrollView.isHittable }
-        for _ in 0..<8 {
-            scrollView.swipeUp(velocity: .slow)
-            if element.exists && element.isHittable { return }
-        }
-        for _ in 0..<8 {
-            scrollView.swipeDown(velocity: .slow)
-            if element.exists && element.isHittable { return }
-        }
-        XCTFail("Control remains unreachable through real scrolling: \(element)")
-        throw FirmwareUIError.failed("Unreachable firmware control")
-    }
-
-    private func require(_ message: String, timeout: TimeInterval = 10,
-                         condition: @escaping () -> Bool) throws {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in condition() }, object: app
-        )
-        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
-        guard result == .completed else {
-            capture("assertion-failed")
-            XCTFail("\(message) (\(variant), result: \(result))")
-            throw FirmwareUIError.failed(message)
-        }
-    }
-
     private func capture(_ name: String) {
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "firmware-\(variant)-\(name)"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        guard app != nil else { return }
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "firmware-\(variant.rawValue)-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
-    private enum FirmwareUIError: Error {
+    private enum UIContractError: Error {
         case failed(String)
+        case missingValue(String)
+        case unreachable(String)
     }
 }

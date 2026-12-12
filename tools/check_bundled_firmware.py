@@ -3,8 +3,8 @@
 """check_bundled_firmware.py —— 校验 App 内置固件与内置目录代码是否一致
 
 做三件事：
-  1. 解析 XTBox/Core/XTFirmwareCatalog.swift 里的 12 条元数据
-  2. 按官方口径重算 XTBox/Resources/Firmware/*.bin 的 CRC32 / md5t / 长度
+  1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 12 条元数据
+  2. 按官方口径重算 XiaoteBox/Resources/Firmware/*.bin 的 CRC32 / md5t / 长度
   3. 与工作台清单 web/fw/manifest.json（可选）三方对齐
 
 CRC32 口径（与 XTCrc32.swift、官方 crc32.js 一致）：
@@ -28,8 +28,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CATALOG = os.path.join(ROOT, "XTBox", "Core", "XTFirmwareCatalog.swift")
-FW_DIR = os.path.join(ROOT, "XTBox", "Resources", "Firmware")
+CATALOG = os.path.join(ROOT, "XiaoteBox", "Core", "XTFirmwareCatalog.swift")
+FW_DIR = os.path.join(ROOT, "XiaoteBox", "Resources", "Firmware")
 
 
 def crc_table() -> list[int]:

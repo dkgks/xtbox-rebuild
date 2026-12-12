@@ -6,3 +6,9 @@ xcuserdata/
 .DS_Store
 Payload/
 check/
+__pycache__/
+*.pyc
+.venv/
+*.log
+.swiftpm/
+.version-backup-*/
