@@ -115,4 +115,5 @@ CI 在构建 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 - [文档索引](docs/README.md) —— 全部文档一览
 - [安装与使用](docs/安装与使用.md) · [GitHub Actions](docs/GitHub-Actions-从零开始.md)
 - [版本记录](docs/版本记录.md) —— 逐版改动、失败定位与耗时对照
+- [已知未修问题](docs/已知未修问题.md) —— 审查发现但未修复的问题，动手前先看这份
 - [LICENSE](LICENSE) —— 授权范围：App 源码 MIT、内置固件不随 MIT
