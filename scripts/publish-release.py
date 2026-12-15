@@ -50,9 +50,8 @@ TARGET_SHA = "a5e3d324c2ee22d5a1d7fa5a9e8600e580a02a5c"
 
 ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
-# 交付目录在仓库里的相对位置（自 01-工程/XiaoteBox 往上找到仓库根之后的路径）。
-# IPA 不进 Git（1.1 MB 二进制 + 交付产物），所以 clone 出来永远没有它，
-# 那种情况下必须用 --ipa 指到本地交付目录，脚本不做静默降级。
+# 交付目录在工作区里的相对位置。`02-交付/` 不进 Git（1.1 MB 二进制 + 交付产物），
+# 所以 clone 出来永远没有它，必须用 --ipa 指到本地交付目录，脚本不做静默降级。
 _IPA_REL = ("02-交付", "XiaoteBox-delivery",
             "main-full-48939045097-a1", "XiaoteBox-2.0-unsigned.ipa")
 
@@ -61,8 +60,8 @@ def _locate_ipa() -> tuple[str, list[str]]:
     """从脚本目录逐级向上找交付 IPA。
 
     本仓库有两种合法布局，硬编码固定层数只会在其中一种下失效：
-      * 深布局（本地工作区）：<仓库根>/01-工程/XiaoteBox/scripts/ → 向上 4 层到仓库根
-      * 浅布局（GitHub clone）：<仓库根>/scripts/              → 向上 2 层到仓库根
+      * 深布局（本地工作区）：<工作区根>/01-工程/XiaoteBox/scripts/ → 向上 4 层到工作区根
+      * 浅布局（GitHub clone）：<仓库根>/scripts/                   → 向上 2 层到仓库根
     向上搜索对两种都成立，找不到就返回兜底路径 + 已搜过的目录，交给调用方报错。
     """
     here = os.path.dirname(os.path.abspath(__file__))

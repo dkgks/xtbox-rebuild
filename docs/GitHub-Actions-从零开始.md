@@ -15,7 +15,7 @@ GitHub 仓库：[XTBox-refresh](https://github.com/yige5d/XTBox-refresh)。正�
 
 1. 打开本次运行，核对分支、提交 SHA 和模式。检查 `Regression test actual switch engine and BLE queue`、`Verify binary`、`Verify bundled firmware`；`full` 还需核对 UI 测试结果和证据。
 2. 从 Artifacts 下载 `xiaote-box-2.0-unsigned-ipa`，其中是 `XiaoteBox-2.0-unsigned.ipa`。`xiaote-box-core-regression-evidence` 含模式和核心日志；`full` 另查 `xiaote-box-firmware-ui-regression`。
-3. 将 IPA、校验报告和证据放在 `02-交付/XiaoteBox-delivery/` 的同一批次目录。IPA 为 arm64 未签名包，安装前需签名。软件验收不替代真机 BLE 验证。
+3. 产物不提交进仓库：未签名 IPA 挂到 Release，校验报告与截图证据留在本机工作区的 `02-交付/XiaoteBox-delivery/` 同一批次目录（该目录不进 Git）。IPA 为 arm64 未签名包，安装前需签名。软件验收不替代真机 BLE 验证。
 
 ## 排查
 

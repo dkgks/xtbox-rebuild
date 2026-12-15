@@ -12,3 +12,4 @@ __pycache__/
 *.log
 .swiftpm/
 .version-backup-*/
+02-交付/

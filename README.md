@@ -33,6 +33,10 @@
 | 分发 | 产物为 **arm64 未签名 IPA**，安装前需自行签名 |
 | Bundle | `cn.yige5d.xt`，与厂商官方 App 的标识不同，可与官方 App 共存 |
 
+## 下载
+
+仓库只放源码，二进制不进 Git。已交付的未签名 IPA 在 [Releases](https://github.com/yige5d/XTBox-refresh/releases)：[`v2.0.26`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26) 对应提交 `a5e3d324`（run 48939045097），[`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) 对应提交 `cde4a803`（run 48990736330）。产物为 arm64 未签名包，安装前需自行签名。
+
 ## 快速开始
 
 ```bash
