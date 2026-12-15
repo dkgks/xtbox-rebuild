@@ -52,8 +52,8 @@ ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
 # 交付目录在工作区里的相对位置。`02-交付/` 不进 Git（1.1 MB 二进制 + 交付产物），
 # 所以 clone 出来永远没有它，必须用 --ipa 指到本地交付目录，脚本不做静默降级。
-_IPA_REL = ("02-交付", "XiaoteBox-delivery",
-            "main-full-48939045097-a1", "XiaoteBox-2.0-unsigned.ipa")
+_DELIVERY_TAIL = ("02-交付", "XiaoteBox-delivery")
+_IPA_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
 
 def _locate_ipa() -> tuple[str, list[str]]:
@@ -62,31 +62,59 @@ def _locate_ipa() -> tuple[str, list[str]]:
     本仓库有两种合法布局，硬编码固定层数只会在其中一种下失效：
       * 深布局（本地工作区）：<工作区根>/01-工程/XiaoteBox/scripts/ → 向上 4 层到工作区根
       * 浅布局（GitHub clone）：<仓库根>/scripts/                   → 向上 2 层到仓库根
-    向上搜索对两种都成立，找不到就返回兜底路径 + 已搜过的目录，交给调用方报错。
+
+    批次目录名带 run id（`main-full-<run>-a<n>`）且每轮都变，所以不硬编码批次：
+    遍历交付根下所有批次，取 mtime 最新的那个 `XiaoteBox-2.0-unsigned.ipa`。
+    找到的是「最新的包」，不等于「当前 tag 要的包」——大小/SHA-256 校验负责兜底。
     """
     here = os.path.dirname(os.path.abspath(__file__))
     searched: list[str] = []
     cur = here
     for _ in range(8):
-        cand = os.path.join(cur, *_IPA_REL)
-        searched.append(os.path.dirname(cand))
-        if os.path.isfile(cand):
-            return cand, searched
+        delivery = os.path.join(cur, *_DELIVERY_TAIL)
+        searched.append(delivery)
+        if os.path.isdir(delivery):
+            cands = [
+                os.path.join(delivery, batch, _IPA_NAME)
+                for batch in sorted(os.listdir(delivery))
+            ]
+            cands = [c for c in cands if os.path.isfile(c)]
+            if cands:
+                cands.sort(key=os.path.getmtime, reverse=True)
+                return cands[0], searched
         parent = os.path.dirname(cur)
         if parent == cur:
             break
         cur = parent
-    return os.path.join(here, *_IPA_REL), searched
+    return os.path.join(here, *_DELIVERY_TAIL, "<批次>", _IPA_NAME), searched
 
 
 # 默认路径自动定位，允许用 --ipa 覆盖。
 DEFAULT_IPA, _IPA_SEARCHED = _locate_ipa()
 
-# 交付包里的事实数据：任何一项与本地文件不符就中止，避免挂错包。
-EXPECTED_SIZE = 1_160_007
-EXPECTED_SHA256 = "e4247f74ea369220ccca7027f359f04d7856dc456ad6b846c89b0e9e187b4705"
+# 每个正式 Release 对应一个已交付的包。这些是交付事实：任何一项与本地文件不符就中止，
+# 避免把 A 版的包挂到 B 版的 tag 上。新增 Release 时在这里加一行。
+PACKAGES = {
+    "v2.0.26": {
+        "size": 1_160_007,
+        "sha256": "e4247f74ea369220ccca7027f359f04d7856dc456ad6b846c89b0e9e187b4705",
+        "sha": "a5e3d324c2ee22d5a1d7fa5a9e8600e580a02a5c",
+        "run": 48_939_045_097,
+        "name": "Xiaote Box 2.0 (26) — 未签名 IPA",
+    },
+    "v2.0.26.1": {
+        "size": 1_291_180,
+        "sha256": "035d8e707b6b2baeb03029a5e8235e7afc233195975e5dd255b954a5d5733bd1",
+        "sha": "cde4a803fd41bb4b84fa37f2d9be675777a2ffa7",
+        "run": 48_990_736_330,
+        "name": "Xiaote Box 2.0 (26) — 未签名 IPA（r2）",
+    },
+}
+_DEFAULT_PKG = PACKAGES["v2.0.26"]
 
-RELEASE_NAME = "Xiaote Box 2.0 (26) — 未签名 IPA"
+EXPECTED_SIZE = _DEFAULT_PKG["size"]
+EXPECTED_SHA256 = _DEFAULT_PKG["sha256"]
+RELEASE_NAME = _DEFAULT_PKG["name"]
 
 RELEASE_BODY = """\
 Xiaote Box **2.0 (26)** 第一个正式 Release。附件是**未签名 IPA**，来自一次完整回归全部通过的构建。
@@ -434,16 +462,46 @@ def check_local_ipa(path: str, skip: bool) -> tuple[int, str]:
         if digest != EXPECTED_SHA256:
             problems.append(f"SHA-256 {digest} ≠ 预期 {EXPECTED_SHA256}")
         if problems:
+            matched = [
+                tag for tag, pkg in PACKAGES.items()
+                if pkg["size"] == size and pkg["sha256"] == digest
+            ]
+            hint = ""
+            if matched:
+                hint = (f"\n       这个包是 {matched[0]} 的交付事实，与当前 tag {TAG} 不符。"
+                        f"\n       要发布它请加：--tag {matched[0]}")
             raise PublishError(
-                "本地 IPA 与脚本记录的交付事实不一致，拒绝发布：\n         "
+                f"本地 IPA 与 {TAG} 记录的交付事实不一致，拒绝发布：\n         "
                 + "\n         ".join(problems)
+                + hint
                 + "\n       确实要发布这个包就加 --skip-integrity-check。"
             )
     return size, digest
 
 
+def _body_for(tag: str, pkg: dict) -> str:
+    """发布正文。v2.0.26 用写好的完整正文；后来的 rN 用事实表格 + 指向完整正文。"""
+    if tag == "v2.0.26":
+        return RELEASE_BODY
+    first_tag = next(iter(PACKAGES))
+    return (
+        f"Xiaote Box **2.0 (26)** 的 `{tag}` 重新出包。附件是**未签名 IPA**。\n\n"
+        "| 项 | 值 |\n| --- | --- |\n"
+        f"| 文件 | `{ASSET_NAME}` |\n"
+        f"| 大小 | **{pkg['size']:,} B** |\n"
+        f"| SHA-256 | `{pkg['sha256']}` |\n"
+        "| Bundle ID | `cn.yige5d.xt` |\n"
+        "| 版本 | `2.0`，`CFBundleVersion` = `26` |\n"
+        "| 签名 | **未签名**（需自行签名安装） |\n"
+        f"| 构建 run | [{pkg['run']}](https://github.com/{OWNER}/{REPO}/actions/runs/{pkg['run']}) |\n"
+        f"| head_sha | `{pkg['sha']}` |\n\n"
+        "安装方式、未覆盖项与边界声明与首个正式版一致，见 "
+        f"[`{first_tag}`](https://github.com/{OWNER}/{REPO}/releases/tag/{first_tag})。\n"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    global TAG, TARGET_SHA
+    global TAG, TARGET_SHA, EXPECTED_SIZE, EXPECTED_SHA256, RELEASE_NAME, RELEASE_BODY
     ap = argparse.ArgumentParser(
         description="发布 Xiaote Box GitHub Release（tag + release + 未签名 IPA asset）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -453,8 +511,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="只打印计划（默认行为，写出来更清楚）")
     ap.add_argument("--ipa", default=DEFAULT_IPA, help="本地 IPA 路径")
-    ap.add_argument("--tag", default=TAG, help=f"tag 名，默认 {TAG}")
-    ap.add_argument("--sha", default=TARGET_SHA, help="tag 指向的 commit")
+    ap.add_argument("--tag", default=TAG,
+                    help=f"tag 名，默认 {TAG}；已知：{', '.join(PACKAGES)}")
+    ap.add_argument("--sha", default=None,
+                    help="tag 指向的 commit；不给就用脚本里为该 tag 登记的 head_sha")
     ap.add_argument("--api-base", default="https://api.github.com",
                     help="API 根地址（自建/测试用）")
     ap.add_argument("--skip-integrity-check", action="store_true",
@@ -469,7 +529,16 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     TAG = args.tag
-    TARGET_SHA = args.sha
+    pkg = PACKAGES.get(TAG)
+    if pkg is None:
+        print(f"未知 tag {TAG}。脚本里登记过的 Release：{', '.join(PACKAGES)}\n"
+              f"新增 Release 前先在 PACKAGES 里加一行（大小 / SHA-256 / head_sha / run）。")
+        return 2
+    EXPECTED_SIZE = pkg["size"]
+    EXPECTED_SHA256 = pkg["sha256"]
+    RELEASE_NAME = pkg["name"]
+    RELEASE_BODY = _body_for(TAG, pkg)
+    TARGET_SHA = args.sha or pkg["sha"]
 
     if args.print_body:
         print(RELEASE_BODY)
