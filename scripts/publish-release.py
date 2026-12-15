@@ -110,6 +110,13 @@ PACKAGES = {
         "run": 48_990_736_330,
         "name": "Xiaote Box 2.0 (26) — 未签名 IPA（r2）",
     },
+    "v2.0.26.2": {
+        "size": 1_299_264,
+        "sha256": "93bb32694c36df65cbbec89b701afe1f57a7c3bc112e157a5394a15431829600",
+        "sha": "42cfac7add93f3ff8640f904b82922b996ebeedc",
+        "run": 49_489_757_377,
+        "name": "Xiaote Box 2.0 (26) — 未签名 IPA（r3）",
+    },
 }
 _DEFAULT_PKG = PACKAGES["v2.0.26"]
 
@@ -654,14 +661,33 @@ def check_local_ipa(path: str, skip: bool) -> tuple[int, str]:
     return size, digest
 
 
+# 重建包相对上一个包的实质变化。只写行为差异，不写重构与文档流水。
+# 空/缺省表示「只是重打包，行为与上一版一致」。
+_CHANGES_SINCE_PREVIOUS = {
+    "v2.0.26.2": """\
+**这个包与 `v2.0.26.1` 的二进制不同，包含三处行为修复**，不只是重打包。
+
+| 改动 | 影响 |
+| --- | --- |
+| OTA 未定义应答状态改判为失败 | 原来未定义的应答状态被当成成功；现在按失败处理并给出提示。刷写结果不再可能虚报成功 |
+| 接收帧校验和纳入判定框架 | 新增 `XTFrame.ChecksumEnforcement` 策略，当前为 `.observe`：校验和不符**只告警放行**并累计计数，不丢帧。切到 `.enforce` 只改一个常量 |
+| 诊断页新增两行观察项 | 「写缓冲区未排空 N 次」「上次结果帧 CRC」三态显示。两者**只记录不判定**，不影响刷写成败 |
+
+`v2.0.26.1` 之前的包在这三处都是旧行为。若你在意刷写结果不被误报为成功，请升级到这个包。
+""",
+}
+
+
 def _body_for(tag: str, pkg: dict) -> str:
     """发布正文。v2.0.26 用写好的完整正文；后来的 rN 用事实表格 + 指向完整正文。"""
     if tag == "v2.0.26":
         return RELEASE_BODY
     first_tag = next(iter(PACKAGES))
+    changes = _CHANGES_SINCE_PREVIOUS.get(tag)
     return (
         f"Xiaote Box **2.0 (26)** 的 `{tag}` 重新出包。附件是**未签名 IPA**。\n\n"
-        "| 项 | 值 |\n| --- | --- |\n"
+        + (changes + "\n" if changes else "")
+        + "| 项 | 值 |\n| --- | --- |\n"
         f"| 文件 | `{ASSET_NAME}` |\n"
         f"| 大小 | **{pkg['size']:,} B** |\n"
         f"| SHA-256 | `{pkg['sha256']}` |\n"
