@@ -82,8 +82,9 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
 ├─ scripts/publish-release.py  发 GitHub Release（tag + 未签名 IPA + 正文），默认 dry-run
 ├─ .gitattributes              固件 .bin 等按二进制处理，杜绝 eol 归一改坏字节
-├─ docs/                       安装使用、文档索引、逐版设计与修复记录
-└─ .github/workflows/          quick / full 出包流程 + 月度哨兵 schedule
+├─ docs/                       安装使用、文档索引、参考
+├─ docs/build-log/             逐版设计与修复记录（归档，回溯用）
+└─ .github/workflows/          quick / full 出包流程 + 月度哨兵 + 秒级 preflight
 ```
 
 ## 自检
