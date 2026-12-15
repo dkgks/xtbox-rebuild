@@ -32,10 +32,13 @@ targets:
   XiaoteBoxUITests:
     type: bundle.ui-testing
     platform: iOS
+    # 只收这一个文件。tools/ 下另外两个（switch_sync_regression / ble_reply_regression）
+    # 是 `@main` 命令行回归，它们还各自自带 XiaoteBoxBLE 桩，一起编进 UI 测试 target
+    # 会撞 @main 重复定义和类型重名。手写 pbxproj 里也只挂了这一个。
     sources:
       - path: tools
         includes:
-          - "*.swift"
+          - "firmware_popup_ui_tests.swift"
     dependencies:
       - target: XiaoteBox
     settings:
