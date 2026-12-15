@@ -147,6 +147,9 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
     /// 校验和不符的接收帧数。观察期靠它判断盒子实际口径是否与本地一致；
     /// 切到硬失败后，这里统计的是被丢弃的帧数。详见 `XTFrame.ChecksumEnforcement`。
     @Published private(set) var checksumMismatchCount: Int = 0
+    /// `.withoutResponse` 发送时「系统写缓冲区还没排空」的次数。
+    /// 只用于判断固定 0.02s 续发节奏是否偏快；不参与任何成功判定，也不改发送时序。
+    @Published private(set) var withoutResponseBackpressureCount: Int = 0
 
     /// 自动收尾用连接代次隔离旧请求；主动断开另有独立代次，禁止延时任务重新拉起连接。
     private(set) var connectionGeneration = UUID()
@@ -417,6 +420,7 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
         activeWriteChar = ch
         activeWriteType = type
         if data.count <= size {
+            noteWriteBufferPressure(p)
             p.writeValue(data, for: ch, type: type)
             if type == .withoutResponse {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
@@ -444,6 +448,7 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
             return
         }
         let head = chunkRemaining.removeFirst()
+        noteWriteBufferPressure(p)
         p.writeValue(head, for: ch, type: activeWriteType)
         if activeWriteType == .withoutResponse {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
@@ -452,6 +457,21 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
             }
         }
         // withResponse 分包由 didWriteValueFor 的确认推进。
+    }
+
+    /// 观察期探针：`.withoutResponse` 分包按固定 0.02s 节奏推进，不看链路是否吃得下。
+    ///
+    /// `canSendWriteWithoutResponse == false` 就是「系统写缓冲区还满着」的官方信号；
+    /// 这里**只计数、只记日志**，绝不改变发送时序 —— 改成按 backpressure 推进属于
+    /// 真实时序改动，要先有真机压测数据（日志里这条计数）才能判断值不值得动。
+    private func noteWriteBufferPressure(_ p: CBPeripheral) {
+        guard activeWriteType == .withoutResponse,
+              !p.canSendWriteWithoutResponse else { return }
+        withoutResponseBackpressureCount += 1
+        if withoutResponseBackpressureCount <= 5 || withoutResponseBackpressureCount % 50 == 0 {
+            log("⚠️ 写缓冲区仍未排空（第 \(withoutResponseBackpressureCount) 次），"
+                + "固定 0.02s 续发可能比链路快；仅记录，暂不改发送时序")
+        }
     }
 
     private func finishChunks(_ result: Result<Void, Error>) {

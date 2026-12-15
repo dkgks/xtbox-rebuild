@@ -44,6 +44,7 @@ final class FirmwarePopupUITests: XCTestCase {
     func testDefaultBuild26FirmwareAndLogs() throws {
         try run(variant: .default,
                 contentSize: "UICTContentSizeCategoryL",
+                expecting: "large",
                 appearance: "Light",
                 requestReduceMotion: false)
     }
@@ -51,15 +52,17 @@ final class FirmwarePopupUITests: XCTestCase {
     func testXXXLBuild26FirmwareAndLogs() throws {
         try run(variant: .xxxl,
                 contentSize: "UICTContentSizeCategoryXXXL",
+                expecting: "xxxLarge",
                 appearance: "Light",
                 requestReduceMotion: false)
     }
 
     func testAX3Build26FirmwareAndLogs() throws {
-        // The accessibility and reduced-motion launch keys are a request to the system.  We
-        // record the request, but deliberately do not claim that the simulator applied it.
+        // 启动参数只是「请求」系统换字号；App 侧探针把实际拿到的 dynamicTypeSize 读回来，
+        // 与请求值逐字比对，请求没被系统应用时用例直接失败，而不是静默按小字号验收。
         try run(variant: .ax3,
                 contentSize: "UICTContentSizeCategoryAccessibilityXL",
+                expecting: "accessibility3",
                 appearance: "Dark",
                 requestReduceMotion: true)
     }
@@ -81,6 +84,8 @@ final class FirmwarePopupUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let permission = springboard.alerts.firstMatch
         if permission.waitForExistence(timeout: 3) { _ = dismissBluetoothPermission(permission) }
+
+        try verifyDynamicTypeSizeApplied("large", requested: "UICTContentSizeCategoryL")
 
         let firmwareTab = app.tabBars.buttons["固件"]
         try require("固件 tab remains tappable for the local-file flow", timeout: 30) {
@@ -160,7 +165,8 @@ final class FirmwarePopupUITests: XCTestCase {
         return app.buttons["取消"].firstMatch
     }
 
-    private func run(variant: Variant, contentSize: String, appearance: String,
+    private func run(variant: Variant, contentSize: String,
+                     expecting typeSizeName: String, appearance: String,
                      requestReduceMotion: Bool) throws {
         self.variant = variant
         app.launchArguments = [
@@ -179,6 +185,9 @@ final class FirmwarePopupUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let permission = springboard.alerts.firstMatch
         if permission.waitForExistence(timeout: 3) { _ = dismissBluetoothPermission(permission) }
+
+        // 先证明「请求的字号真的生效」，再做界面断言：否则大字号的几何检查可能其实跑在默认字号下。
+        try verifyDynamicTypeSizeApplied(typeSizeName, requested: contentSize)
 
         try verifyNativeTabBarAndCaptureAllPages()
         let firmwareTab = app.tabBars.buttons["固件"]
@@ -736,6 +745,42 @@ final class FirmwarePopupUITests: XCTestCase {
             capture("assertion-failed")
             XCTFail("\(message) (\(variant.rawValue), result: \(result))")
             throw UIContractError.failed(message)
+        }
+    }
+
+    /// 读回 App **实际**的 dynamicTypeSize。
+    ///
+    /// 探针是 App 在 DEBUG 构建里挂的无障碍元素（标识 `uiTest.dynamicTypeSize`），
+    /// 内容是 SwiftUI environment 里真实取到的值，不是启动参数的回声。
+    private func readDynamicTypeSize(timeout: TimeInterval = 15) -> String? {
+        let probe = app.descendants(matching: .any)
+            .matching(identifier: "uiTest.dynamicTypeSize")
+            .firstMatch
+        guard probe.waitForExistence(timeout: timeout) else { return nil }
+        return probe.label
+    }
+
+    /// 断言启动参数请求的字号真的落到 App 上了。
+    ///
+    /// `-UIPreferredContentSizeCategoryName` 只是向系统提出请求，系统可能不采纳；
+    /// 一旦不采纳，这个用例就该红——否则后续所有几何断言都在错误前提下通过。
+    private func verifyDynamicTypeSizeApplied(_ expected: String,
+                                              requested: String) throws {
+        let actual = readDynamicTypeSize()
+        print("DYNAMIC_TYPE_ACTUAL variant=\(variant.rawValue) requested=\(requested) "
+              + "expected=\(expected) actual=\(actual ?? "<probe-missing>")")
+        guard let actual else {
+            XCTFail("App 侧字号探针不存在：uiTest.dynamicTypeSize 未出现在无障碍树中"
+                    + "（variant \(variant.rawValue)）。探针只在 DEBUG 构建里编译，"
+                    + "UI 测试必须跑 Debug 目标。")
+            throw UIContractError.failed("dynamicTypeSize probe missing")
+        }
+        XCTAssertEqual(actual, expected,
+                       "启动参数 \(requested) 没有真正生效：App 实际 dynamicTypeSize="
+                       + "\(actual)，期望 \(expected)（variant \(variant.rawValue)）")
+        if actual != expected {
+            capture("dynamic-type-mismatch")
+            throw UIContractError.failed("dynamicTypeSize \(actual) != \(expected)")
         }
     }
 

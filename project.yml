@@ -26,3 +26,36 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
+
+  # 与仓库里手写的 XiaoteBox.xcodeproj 对齐：UI 回归是一等 target，不再是「只在 xcodeproj 里有」。
+  # 源码在 tools/（工程里显示为 “UI Tests” 组），Debug 构建才带 `uiTest.dynamicTypeSize` 探针。
+  XiaoteBoxUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: tools
+        includes:
+          - "*.swift"
+    dependencies:
+      - target: XiaoteBox
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.yige5d.xt.ui-tests
+        PRODUCT_NAME: $(TARGET_NAME)
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: XiaoteBox
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  XiaoteBox:
+    build:
+      targets:
+        XiaoteBox: all
+    test:
+      targets:
+        - XiaoteBoxUITests

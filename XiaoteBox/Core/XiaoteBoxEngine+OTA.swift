@@ -182,6 +182,9 @@ extension XiaoteBoxEngine {
               otaState != .enteringOTA, otaState != .flashing, otaState != .verifying,
               let ble, let fw = selectedFirmware else { return }
         cancelRebootWait()
+        // 观察值按「这次刷写」清零，避免上一轮的结果帧读数被当成本轮的。
+        otaResultCRC = nil
+        otaResultPayloadLength = 0
         func preflightFailure(_ message: String, logMessage: String? = nil) {
             otaFailed = true
             setOtaState(.idle, message)
@@ -336,6 +339,7 @@ extension XiaoteBoxEngine {
                                              expect: [(0x72, 0x04)], timeoutMs: 12000)
             guard current() else { return }
             let status = tail.first ?? 0x01
+            observeResultCRC(tail, on: ble)
             if !XTOTA.resultSucceeded(status) {
                 let label = XTOTA.resultMeaning(status)
                 await finishFlashFailure("\(label)：盒子报告 status=\(String(format: "%02X", status))", id: id, on: ble,
@@ -363,5 +367,22 @@ extension XiaoteBoxEngine {
             ble.log("末包已明确确认，校验连接结束，按盒子正在重启处理：\(error.localizedDescription)")
         }
         finishFlashSuccess(id: id, deviceID: deviceID, userGeneration: userGeneration, on: ble)
+    }
+
+    /// 观察期：把结果帧里那 4 字节 CRC 解析出来记一笔，**不参与成功判定**。
+    ///
+    /// `XTOTA.crcFromResult` 早就定义了但从没被调用过。协议文档没说这 4 字节一定存在，
+    /// 也没有真机结果帧样本；在这种情况下把它当成功条件，会把「盒子报了成功但没带 CRC」
+    /// 误判成失败 —— 刷写是破坏性操作，宁可先只记录。等日志里攒出真机样本（诊断页
+    /// 「上次结果帧 CRC」非「未回报」）再决定要不要纳入校验。
+    private func observeResultCRC(_ payload: [UInt8], on transport: XiaoteBoxBLE) {
+        otaResultPayloadLength = payload.count
+        guard let crc = XTOTA.crcFromResult(payload) else {
+            otaResultCRC = nil
+            transport.log("结果帧 payload 只有 \(payload.count) 字节，未附带 CRC 字段；继续按 status 判定")
+            return
+        }
+        otaResultCRC = crc
+        transport.log(String(format: "结果帧附带 CRC 字段：0x%08X（仅记录，不作为成功条件）", crc))
     }
 }

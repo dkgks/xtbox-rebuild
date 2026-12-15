@@ -147,6 +147,7 @@ struct ContentView: View {
             page(.log) { diagnosticsSection }.tabItem { Label("诊断", systemImage: DockTab.log.icon) }.tag(DockTab.log)
         }
         .tint(Theme.accent)
+        .overlay(alignment: .topLeading) { uiTestTypeSizeProbe }
         .onAppear {
             guard !didLoad else { return }
             didLoad = true

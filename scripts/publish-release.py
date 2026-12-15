@@ -33,6 +33,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -399,9 +400,186 @@ def upload_endpoint(upload_url: str) -> str:
     return f"{base}?name={urllib.parse.quote(ASSET_NAME)}"
 
 
+def normalize_digest(value) -> str | None:
+    """把 API 的 `sha256:abc…` 归一成裸小写十六进制；不认识的格式返回 None。
+
+    `None` 的含义是「这条信息不可用」，调用方必须回落到下载后本地计算，
+    不能把它当成「内容不同」。
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if text.startswith("sha256:"):
+        text = text[len("sha256:"):]
+    return text if re.fullmatch(r"[0-9a-f]{64}", text) else None
+
+
+class _DropAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """跨主机 3xx 时丢掉 Authorization 头。
+
+    asset 下载会 302 到 objects.githubusercontent.com；带着 Bearer 去请求那边
+    会直接 401，所以重定向到别的主机时必须自己把鉴权头摘掉。
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return new
+        old_host = urllib.parse.urlsplit(req.full_url).netloc
+        new_host = urllib.parse.urlsplit(newurl).netloc
+        if new_host != old_host:
+            new.remove_header("Authorization")
+        return new
+
+
+def remote_asset_sha256(gh: GitHub, asset: dict) -> str:
+    """下载远端 asset 并边读边算 SHA-256（不落盘）。
+
+    只在 API 没给 digest 的老 asset 上才会走到这里。
+    """
+    url = asset.get("url")
+    if not url:
+        raise PublishError(
+            f"asset {asset.get('id')} 既没有 digest 也没有 url，无法校验内容。\n"
+            f"       请人工确认要不要删掉旧 asset 后重跑。"
+        )
+    opener = urllib.request.build_opener(_DropAuthOnCrossHostRedirect())
+    req = urllib.request.Request(
+        url, headers=gh._headers({"Accept": "application/octet-stream"}))
+    h = hashlib.sha256()
+    try:
+        with opener.open(req, timeout=300) as resp:
+            for chunk in iter(lambda: resp.read(1 << 20), b""):
+                h.update(chunk)
+    except urllib.error.HTTPError as exc:
+        raise PublishError(
+            f"下载 asset {asset.get('id')} 校验内容失败：HTTP {exc.code}") from None
+    except urllib.error.URLError as exc:
+        raise PublishError(
+            f"下载 asset {asset.get('id')} 校验内容失败：{exc.reason}") from None
+    return h.hexdigest()
+
+
+def classify_existing_asset(asset: dict, size: int, digest: str,
+                            fetch_remote_digest) -> str:
+    """判定远端同名 asset 与本地 IPA 是否同一份内容。
+
+    大小相同**不等于**内容相同：同一次修复重新出包时体积常常一字不差，
+    只看 size 会把「换了内容的包」当成已上传而跳过。所以必须比 SHA-256：
+    优先用 API 自带的 digest，没有才下载后本地算。
+
+    `fetch_remote_digest(asset) -> str` 由调用方注入，便于离线自测。
+    一致返回 `"identical"`；任何不一致都抛 PublishError 并说明下一步怎么做。
+    """
+    remote_size = int(asset.get("size", -1))
+    if remote_size != size:
+        raise PublishError(
+            f"同名 asset 已存在但大小是 {remote_size} B，本地是 {size} B。\n"
+            f"       请人工确认要不要删掉旧 asset（asset {asset.get('id')}）后重跑。"
+        )
+    remote_digest = normalize_digest(asset.get("digest"))
+    source = "API digest"
+    if remote_digest is None:
+        remote_digest = normalize_digest(fetch_remote_digest(asset))
+        source = "下载后本地计算"
+        if remote_digest is None:
+            raise PublishError(
+                f"asset {asset.get('id')} 的 digest 不可解析（{asset.get('digest')!r}），"
+                f"下载后也没算出有效的 SHA-256。\n"
+                f"       请人工确认要不要删掉旧 asset 后重跑。"
+            )
+    if remote_digest != digest:
+        raise PublishError(
+            f"同名 asset 大小都是 {size} B，但内容不同（{source}）：\n"
+            f"       远端 sha256={remote_digest}\n"
+            f"       本地 sha256={digest}\n"
+            f"       大小相同不能当作同一份包，脚本不会跳过。\n"
+            f"       请人工确认要不要删掉旧 asset（asset {asset.get('id')}）后重跑。"
+        )
+    log(f"      SHA-256 一致（{source}）→ 跳过上传")
+    return "identical"
+
+
+def self_test() -> int:
+    """离线自测：只校验同名 asset 的判定逻辑，不发任何网络请求。"""
+    size = 1160007
+    digest = "a" * 64
+    other = "b" * 64
+    failures = 0
+
+    def expect(name, fn, want_error_kw: str | None):
+        nonlocal failures
+        try:
+            fn()
+        except PublishError as exc:
+            if want_error_kw is None:
+                log(f"FAIL {name}：预期通过，实际报错：{exc}")
+                failures += 1
+            elif want_error_kw not in str(exc):
+                log(f"FAIL {name}：报错信息缺 {want_error_kw!r}：{exc}")
+                failures += 1
+            else:
+                log(f"ok   {name}")
+        else:
+            if want_error_kw is None:
+                log(f"ok   {name}")
+            else:
+                log(f"FAIL {name}：预期报错 {want_error_kw!r}，实际通过了")
+                failures += 1
+
+    def resolver_free(asset):
+        raise AssertionError("有 digest 时不该去下载")
+
+    expect("大小 + digest 都一致 → 跳过",
+           lambda: classify_existing_asset(
+               {"id": 1, "size": size, "digest": f"sha256:{digest}"},
+               size, digest, resolver_free), None)
+
+    expect("大小相同但 digest 不同 → 报错",
+           lambda: classify_existing_asset(
+               {"id": 2, "size": size, "digest": f"sha256:{other}"},
+               size, digest, resolver_free), "内容不同")
+
+    expect("大小不同 → 报错",
+           lambda: classify_existing_asset(
+               {"id": 3, "size": size + 1, "digest": f"sha256:{digest}"},
+               size, digest, resolver_free), "大小是")
+
+    expect("没有 digest，下载后一致 → 跳过",
+           lambda: classify_existing_asset(
+               {"id": 4, "size": size, "digest": None},
+               size, digest, lambda a: digest), None)
+
+    expect("没有 digest，下载后不同 → 报错",
+           lambda: classify_existing_asset(
+               {"id": 5, "size": size, "digest": None},
+               size, digest, lambda a: other), "内容不同")
+
+    expect("digest 是不可解析的算法 → 回落到下载比对",
+           lambda: classify_existing_asset(
+               {"id": 6, "size": size, "digest": "md5:deadbeef"},
+               size, digest, lambda a: digest), None)
+
+    expect("digest 为空串 → 回落到下载比对",
+           lambda: classify_existing_asset(
+               {"id": 7, "size": size, "digest": ""},
+               size, digest, lambda a: digest), None)
+
+    expect("完全缺 digest 字段 → 回落到下载比对",
+           lambda: classify_existing_asset(
+               {"id": 8, "size": size},
+               size, digest, lambda a: digest), None)
+
+    if failures:
+        log(f"自测失败 {failures} 项")
+        return 1
+    log("自测通过：8 项")
+    return 0
+
+
 def step_asset(gh: GitHub | None, dry_run: bool, release: dict,
                ipa_path: str, size: int, digest: str) -> dict:
-    """GET 资产列表；同名同大小则跳过，否则 POST 上传二进制。"""
+    """GET 资产列表；同名且 SHA-256 一致则跳过，否则 POST 上传二进制。"""
     log(f"[3/4] asset  {ASSET_NAME}  {size} B  sha256={digest}")
     log(f"[4/4] 上传  POST <upload_url>?name={ASSET_NAME}  "
         f"Content-Type: application/octet-stream")
@@ -409,7 +587,7 @@ def step_asset(gh: GitHub | None, dry_run: bool, release: dict,
     if dry_run:
         log(f"      GET  /repos/{OWNER}/{REPO}/releases/<id>/assets  → 判断同名资产是否存在")
         log(f"      上传 {ipa_path}")
-        log("      同名且大小相同 → 跳过；同名但大小不同 → 报错退出")
+        log("      同名且 SHA-256 一致 → 跳过；同名但大小或内容不同 → 报错退出")
         return {"state": "planned", "browser_download_url": None}
 
     release_id = release.get("id")
@@ -419,13 +597,10 @@ def step_asset(gh: GitHub | None, dry_run: bool, release: dict,
     for a in assets or []:
         if a.get("name") != ASSET_NAME:
             continue
-        if int(a.get("size", -1)) == size:
-            log(f"      已存在 {size} B（id={a.get('id')}）→ 跳过上传")
-            return {"state": "exists", "browser_download_url": a.get("browser_download_url")}
-        raise PublishError(
-            f"同名 asset 已存在但大小是 {a.get('size')} B，本地是 {size} B。\n"
-            f"       请人工确认要不要删掉旧 asset（release {release_id} asset {a.get('id')}）后重跑。"
-        )
+        classify_existing_asset(a, size, digest,
+                                lambda asset: remote_asset_sha256(gh, asset))
+        log(f"      已存在 {size} B（id={a.get('id')}）→ 跳过上传")
+        return {"state": "exists", "browser_download_url": a.get("browser_download_url")}
 
     upload_url = release.get("upload_url")
     if not upload_url:
@@ -526,7 +701,12 @@ def main(argv: list[str] | None = None) -> int:
                          "（PATCH；正文逐字符相同则跳过）。不加此开关不碰正文")
     ap.add_argument("--print-plan", action="store_true",
                     help="打印最终会发的 release JSON（不含 token）后退出")
+    ap.add_argument("--self-test", action="store_true",
+                    help="离线自测同名 asset 的 SHA-256 判定（不联网）后退出")
     args = ap.parse_args(argv)
+
+    if args.self_test:
+        return self_test()
 
     TAG = args.tag
     pkg = PACKAGES.get(TAG)

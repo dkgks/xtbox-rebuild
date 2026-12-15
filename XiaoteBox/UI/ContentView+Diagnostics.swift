@@ -30,6 +30,8 @@ extension ContentView {
                     detailRow("保存指令被 App 拦截", value: "\(engine.dangerBlocked) 次")
                     detailRow("接收帧校验和不符", value: "\(engine.checksumMismatch) 次")
                     detailRow("校验和策略", value: XTFrame.isChecksumVerified ? "硬失败（丢帧）" : "观察（告警放行）")
+                    detailRow("写缓冲区未排空", value: "\(engine.writeBackpressure) 次")
+                    detailRow("上次结果帧 CRC", value: otaResultCRCText)
                     Text("这是本机的指令检查计数，不是盒子上报的诊断数据。")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
@@ -60,6 +62,19 @@ extension ContentView {
         case .none: return engine.isReading ? engine.readStage : "未确认"
         }
     }
+
+    /// 结果帧 CRC 的展示口径：明确区分「还没刷过」「刷过但这帧没带 CRC」「带了」。
+    /// 这一行是观察期的取证入口，等真机样本攒够再决定要不要把它变成成功条件。
+    private var otaResultCRCText: String {
+        if let crc = engine.otaResultCRC {
+            return String(format: "0x%08X（仅记录）", crc)
+        }
+        if engine.otaResultPayloadLength > 0 {
+            return "未附带（\(engine.otaResultPayloadLength) 字节）"
+        }
+        return "未回报"
+    }
+
     /// 扫 App 自己的 Documents / Inbox：Finder 文件共享、或「文件」App 里拖进来的 .bin
     func scanLocalFirmware() {
         let fm = FileManager.default
@@ -90,6 +105,27 @@ extension ContentView {
         guard !FileManager.default.fileExists(atPath: target.path) else { return }
         try? Data(repeating: 0x5A, count: 4096).write(to: target, options: .atomic)
     }
+
+    /// 仅 UI 测试使用：把 App **实际拿到**的 dynamicTypeSize 暴露成一个可读的无障碍元素。
+    ///
+    /// 启动参数 `-UIPreferredContentSizeCategoryName` 只是向系统「请求」一个字号，
+    /// 系统有没有真的应用，只有读回 App 自己的 environment 才有结论。
+    /// 元素固定 1×1 且不挡点击，除了无障碍树以外不产生任何可见影响。
+    var uiTestTypeSizeProbe: some View {
+        Text(typeSize.uiTestName)
+            .font(.system(size: 1))
+            .foregroundStyle(.clear)
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(false)
+            .accessibilityIdentifier("uiTest.dynamicTypeSize")
+            .accessibilityLabel(typeSize.uiTestName)
+            .allowsHitTesting(false)
+    }
+    #endif
+
+    #if !DEBUG
+    /// Release 构建里探针整段不编译，这里只留一个空视图占位，保证 body 里的 overlay 写法不变。
+    var uiTestTypeSizeProbe: some View { EmptyView() }
     #endif
 
     /// 删掉本机导入的固件文件：同名的 Documents / Inbox 副本一起清掉，再刷新列表
@@ -193,3 +229,27 @@ extension ContentView {
         }
     }
 }
+
+#if DEBUG
+/// 仅 UI 测试使用：把 DynamicTypeSize 翻成可断言、可读日志的稳定短名。
+///
+/// 系统没给 `DynamicTypeSize` 提供 `description`，而 UI 测试必须能把「请求的字号」和
+/// 「App 实际拿到的字号」逐字比对。这里按 `allCases` 的声明顺序取名，不写 switch：
+/// 少一个 switch 就少一次「枚举是不是 frozen、要不要 @unknown default」的编译分歧。
+/// 顺序与大小关系一致（xSmall → accessibility5 递增），但测试只认名字，不依赖大小比较。
+extension DynamicTypeSize {
+    private static let uiTestNames = [
+        "xSmall", "small", "medium", "large", "xLarge", "xxLarge", "xxxLarge",
+        "accessibility1", "accessibility2", "accessibility3", "accessibility4", "accessibility5",
+    ]
+
+    var uiTestName: String {
+        guard let index = DynamicTypeSize.allCases.firstIndex(of: self),
+              index < DynamicTypeSize.uiTestNames.count else {
+            // 系统新增了字号：宁可让用例红（读数是 unknown），也不要静默按旧名字通过。
+            return "unknown"
+        }
+        return DynamicTypeSize.uiTestNames[index]
+    }
+}
+#endif

@@ -123,6 +123,14 @@ final class XiaoteBoxEngine: ObservableObject {
     @Published private(set) var dangerBlocked = 0
     /// 校验和不符的接收帧计数；观察期靠它判断盒子实际校验和口径。
     @Published private(set) var checksumMismatch = 0
+    /// 写缓冲区未排空的次数（`.withoutResponse` 发送时统计）；观察期只看不改时序。
+    @Published private(set) var writeBackpressure = 0
+    /// 最近一次 OTA 结果帧里解析到的 CRC 字段。**只记录，不作为成功条件**：
+    /// 协议文档没写死这 4 字节，真机样本确认前拿它判定会把成功误报成失败。
+    /// （写入点在 `XiaoteBoxEngine+OTA.swift` 的 `observeResultCRC`。）
+    @Published var otaResultCRC: UInt32?
+    /// 最近一次 OTA 结果帧的原始字节数，配合上面的 CRC 判断这条回报到底带没带该字段。
+    @Published var otaResultPayloadLength = 0
     @Published var r79Unlocked = false
 
     @Published var selectedFirmware: Firmware?
@@ -219,6 +227,9 @@ final class XiaoteBoxEngine: ObservableObject {
 
         ble.$checksumMismatchCount
             .assign(to: &$checksumMismatch)
+
+        ble.$withoutResponseBackpressureCount
+            .assign(to: &$writeBackpressure)
     }
 
     var readRequestID: UUID?
