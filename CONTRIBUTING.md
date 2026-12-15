@@ -48,7 +48,7 @@ CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check
 
 | 模式 | 用途 | 大致耗时 |
 | --- | --- | --- |
-| `quick` | 日常验证、push 到 main 自动跑 | 约 5 分钟 |
+| `quick` | 日常验证、push 到 main 自动跑 | 构建约 3 分钟，含 macos 排队实测约 8 分钟 |
 | `full` | 发版前、改了 UI 布局 | 约 29 分钟（含模拟器 UI 验收） |
 
 推 `main` 会自动触发 `quick`；`full` 只在手动 dispatch 时跑。

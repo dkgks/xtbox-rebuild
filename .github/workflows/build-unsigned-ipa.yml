@@ -18,7 +18,8 @@ on:
     - cron: '0 3 1 * *'
   push:
     # 推 main 自动跑 quick：堵住「代码没跑过任何回归就进 main」这个洞。
-    # quick 跳过模拟器 UI，实测整条链约 5 分钟（full+UI 约 29 分钟）；
+    # quick 跳过模拟器 UI：build job 实测 3 分 11 秒（macos 排队另计，首次实测 5 分 03 秒），
+    # full+UI 约 29 分钟；
     # 公有仓库 Actions 分钟不计费。要完整 UI 验收仍走手动 dispatch 选 full。
     # 注意这里跑的是完整 quick（含出包），不只是核心回归——出包步骤顺带验证
     # lipo arm64 与包内固件，等于每次 push 都做一次端到端体检。
