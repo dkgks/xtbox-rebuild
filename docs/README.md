@@ -43,3 +43,9 @@
 | [中文简洁日志 · build14 R1 候选](build-log/中文简洁日志-build14.md) | build 14 |
 | [刷写「没反应 / 写入超时」根因定位（build13）](build-log/刷写失败定位-build13.md) | build 13 |
 | [固件页点击修复 · 2.0 (3)](build-log/固件浮层点击修复.md) | 2.0 (3) |
+
+## 素材
+
+| 目录 | 内容 |
+| --- | --- |
+| [README 截图](assets/screenshots/README.md) | 主页 5 张界面的来源 run、缩放命令，以及「为什么不去掉模拟器的 BLE 提示」 |
