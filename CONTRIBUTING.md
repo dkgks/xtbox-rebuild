@@ -1,0 +1,67 @@
+# 参与贡献
+
+这是个个人项目，但欢迎 issue 和 PR。下面几条是**实测踩过的坑**，先看完能省一轮返工。
+
+## 环境现实
+
+维护这台机器的环境**没有 `xcodebuild`、没有 `swift`**。所以：
+
+- 本地改不了 Swift 行为并验证，只能「改文件 + 走 API 提交 + 用云端 Actions 当编译器」
+- 涉及 Swift 逻辑的改动，必须在 PR 里等 CI 绿了才算数
+- 真机相关的结论（BLE 连接、实际刷写）只能由有设备的人出日志
+
+如果你有完整的 Xcode 环境，可以直接本地跑 `scripts/make-ipa.sh`，比云端快得多。
+
+## 提交前必须过的两道
+
+这两项不依赖 Xcode，Linux 上也能跑，**请本地先跑一遍**：
+
+```bash
+scripts/bump-version.sh --check          # Info.plist / pbxproj / project.yml 三处版本一致
+python3 tools/check_bundled_firmware.py  # 12 个固件的长度 / CRC32 / md5t 与 catalog 一致
+```
+
+CI 里的 `Preflight` 工作流会在每次 push 和 PR 上自动跑这两项，加上内部目录与凭据扫描。
+它跑在 `ubuntu-latest`，通常几十秒出结果。
+
+## 版本号只有一个真源
+
+`XiaoteBox/Resources/Info.plist` 是唯一真源，`project.pbxproj` 与 `project.yml` 必须跟它一致。
+改版本用脚本，不要手改三处：
+
+```bash
+scripts/bump-version.sh 2.1 27   # 同时改三处，写前备份到 .version-backup-<时间戳>/
+```
+
+手改漏一处，CI 第一步就会失败。
+
+## 改固件要重算镜像头
+
+内置固件有自己的校验头，改完 `.bin` 必须重算，否则 App 侧校验不过：
+
+- `0x258`：u16 LE，文件总长
+- `0x25A..0x269`：16 位大写 hex = MD5(整包且这 16 字节清零)[8:24]
+
+CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check_bundled_firmware.py` 确认。
+
+## 构建模式怎么选
+
+| 模式 | 用途 | 大致耗时 |
+| --- | --- | --- |
+| `quick` | 日常验证、push 到 main 自动跑 | 约 5 分钟 |
+| `full` | 发版前、改了 UI 布局 | 约 29 分钟（含模拟器 UI 验收） |
+
+推 `main` 会自动触发 `quick`；`full` 只在手动 dispatch 时跑。
+
+## 不要碰的东西
+
+- `02-交付/`、`03-历史构建/`、`04-资料/` 不入库（已在 `.gitignore`），别 `git add -f` 加回来
+- 仓库历史做过重写（`02-交付` 已从全部历史移除）。**不要用 `git rebase` 或 force push 前不确认**——
+  Release 的 tag 指向的提交 SHA 不能变，否则已发布的下载链接会断
+- 分支保护只禁删除，force push 是**故意开着的**（历史重写需要）。这意味着推错了没法靠保护兜底
+
+## PR 约定
+
+- 一个 PR 一件事，标题写清「改了什么 / 为什么」
+- 涉及行为改动（尤其是 BLE / OTA）请在描述里说明怎么验证的；没验证过就明说
+- 修了已知未修问题里的项，在 PR 正文写 `Closes #N`，并同步更新 `docs/已知未修问题.md`

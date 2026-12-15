@@ -1,0 +1,22 @@
+version: 2
+updates:
+  # 工作流里用到的 actions：checkout / cache / upload-artifact / download-artifact / action-gh-release
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      day: "1"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    labels:
+      - "ci"
+      - "dependencies"
+    groups:
+      # 五个 actions 一起升，避免拆成 5 个 PR 互相排队
+      github-actions:
+        patterns:
+          - "*"
+
+  # Python 只用于 scripts/ 和 tools/ 下的辅助脚本，没有 requirements.txt，
+  # 所以这里不配 pip 生态——真引入依赖时再加。
