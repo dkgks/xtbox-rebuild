@@ -28,7 +28,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
   <img src="docs/assets/screenshots/04-诊断.jpg" width="23%" alt="诊断">
 </p>
 
-<p align="center"><sub>连接 · 开关 · 固件 · 诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/49473909075">run 49473909075</a></sub></p>
+<p align="center"><sub>连接 · 开关 · 固件 · 诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377">run 49489757377</a></sub></p>
 
 ---
 
@@ -142,7 +142,8 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) | `cde4a803` | run 48990736330 | 1,291,180 B | 最新发布 |
+| [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 最新发布 |
+| [`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) | `cde4a803` | run 48990736330 | 1,291,180 B | 上一版 |
 | [`v2.0.26`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26) | `a5e3d324` | run 48939045097 | 1,160,007 B | 首个发布 |
 
 都是 arm64 未签名包，装之前要自己签名 —— 见 [安装与使用](docs/安装与使用.md)。签名需要一台 Mac 或一台能跑 AltStore / Sideloadly 的电脑；完全没有 Mac 的话看 [没有 Mac 怎么编译](docs/没有Mac怎么编译.md)。
@@ -175,7 +176,7 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 
 | 模式 | 内容 | 实测耗时 |
 | --- | --- | --- |
-| `quick` **快速生成 IPA** | 核心回归 + Release 编译 + 架构与包内固件检查 | 5–8 分钟 |
+| `quick` **快速生成 IPA** | 核心回归 + Release 编译 + 架构与包内固件检查 | 3–5 分钟 |
 | `full` **完整 UI 验收** | 再加默认字号 / XXXL / AX3 三档模拟器 UI 与交互用例 | 15–29 分钟 |
 
 ## 质量保障
@@ -212,11 +213,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-`main` 当前 `cd0086c6`，2.0 (26)。
+`main` 当前 `2fbb6bba`，2.0 (26)。
 
-- **完整 UI 验收** [run 49473909075](https://github.com/yige5d/XTBox-refresh/actions/runs/49473909075)：`build` 任务 23 步全过、`release` 任务按预期跳过，耗时 14 分 47 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。
+- **完整 UI 验收** [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，`build` 任务 23 步全过、`release` 任务按预期跳过，22 分 13 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,299,264 B，即 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2)。
 - 产物 arm64 未签名，12 个内置固件共 653,224 字节与源码逐字节一致。
-- 上两轮：`cde4a803` [run 48990736330](https://github.com/yige5d/XTBox-refresh/actions/runs/48990736330)（24 步，20 分 08 秒）、`a5e3d324` [run 48939045097](https://github.com/yige5d/XTBox-refresh/actions/runs/48939045097)（29 分 01 秒）。
+- **push 触发的 quick** [run 49506795457](https://github.com/yige5d/XTBox-refresh/actions/runs/49506795457)：`2fbb6bba`，第 2 次尝试通过，`build` 任务 3 分 33 秒（首次尝试排队 15 分钟后被 GitHub 侧取消，同一 run 重跑，不新增 run）。
+- 上两轮：`db849dea` [run 49473909075](https://github.com/yige5d/XTBox-refresh/actions/runs/49473909075)（23 步，14 分 47 秒）、`cde4a803` [run 48990736330](https://github.com/yige5d/XTBox-refresh/actions/runs/48990736330)（24 步，20 分 08 秒）。
 
 ## 已知限制
 
@@ -224,8 +226,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 - **真机未覆盖**：实机签名安装、真机蓝牙连接与刷写效果、iOS 27 及更高版本，都没验证过。所有「已通过」只对应文中写明的构建与模拟器设备，不构成真机结论。
 - **帧校验和目前只观察不拦**：`XTFrame.checksumEnforcement` 默认 `.observe` —— 校验和算出来会累计计数并在诊断页显示「接收帧校验和不符」，但**不丢帧**。要翻成 `.enforce` 需要一次真机完整日志且该项为 0（[#2](https://github.com/yige5d/XTBox-refresh/issues/2)）。
-- **OTA 未定义应答按失败处理**（已修）：只接受 `0x00` / `0x01`，其余一律记「应答未定义，按失败重试」。
-- 其余待处理：[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只按大小判断、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试请求大字号没证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 若干卫生项。
+- 其余审查发现已全部收口并关闭：[#1](https://github.com/yige5d/XTBox-refresh/issues/1) OTA 未定义应答、[#3](https://github.com/yige5d/XTBox-refresh/issues/3) push 不跑回归、[#4](https://github.com/yige5d/XTBox-refresh/issues/4) IPA 内固件逐文件哈希、[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只看大小、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试字号未证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 其余卫生项；现只剩上面第 2 条在观察期。
 
 ## 授权
 

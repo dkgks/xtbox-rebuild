@@ -4,11 +4,15 @@ README 顶部与「界面一览」用的 5 张图，全部取自真实运行，�
 
 | 文件 | 界面 | 来源 |
 | --- | --- | --- |
-| `01-连接.jpg` | 连接页 | run 49473909075 · `firmware-default-tab-连接` |
-| `02-开关.jpg` | 开关页 | run 49473909075 · `firmware-default-switch-header-and-actions` |
-| `03-固件.jpg` | 固件页 | run 49473909075 · `firmware-default-firmware-final` |
-| `04-诊断.jpg` | 诊断页 | run 49473909075 · `firmware-default-diagnostics-log-summary` |
-| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 49473909075 · `firmware-default-popup-preflight` |
+| `01-连接.jpg` | 连接页 | run 49489757377 · `firmware-default-tab-连接` |
+| `02-开关.jpg` | 开关页 | run 49489757377 · `firmware-default-switch-header-and-actions` |
+| `03-固件.jpg` | 固件页 | run 49489757377 · `firmware-default-firmware-final` |
+| `04-诊断.jpg` | 诊断页 | run 49489757377 · `firmware-default-diagnostics-log-summary` |
+| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 49489757377 · `firmware-default-popup-preflight` |
+
+全部五张于 v2.0.26.2 出包时整批重取，跑的是同一次构建的同一批附件，不混用不同 run 的图。
+这次诊断页新增「写缓冲区未排空」「上次结果帧 CRC」两行，旧图缺这两行，所以必须换；
+其余四张界面没变，换只是为了与 `04` 同一次 run、状态栏时间一致。
 
 ## 生成方式
 
