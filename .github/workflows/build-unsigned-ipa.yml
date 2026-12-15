@@ -49,7 +49,7 @@ jobs:
       ipa_name: ${{ steps.version.outputs.ipa }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Resolve version from Info.plist
         id: version
@@ -137,7 +137,7 @@ jobs:
 
       - name: Upload core regression evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: xiaote-box-core-regression-evidence
           path: |
@@ -148,7 +148,7 @@ jobs:
 
       - name: Restore compiler module cache
         if: ${{ inputs.build_mode == 'full' }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -334,7 +334,7 @@ jobs:
 
       - name: Upload UI simulator regression evidence
         if: ${{ always() && inputs.build_mode == 'full' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: xiaote-box-firmware-ui-regression
           path: |
@@ -403,10 +403,21 @@ jobs:
           N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
           BYTES=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
           echo "包内固件：$N 个 / $BYTES 字节"
-          ls -l "$DIR"
           if [ "$N" != "12" ]; then echo "::error::固件数量应为 12，实际 $N"; exit 1; fi
           if [ "$BYTES" != "653224" ]; then echo "::error::固件总字节应为 653224，实际 $BYTES"; exit 1; fi
-          echo "✅ 12 个内置固件已随 App 打包"
+
+          # 数量与总字节只是必要条件，不是充分条件：换掉一个等长文件、或两个文件
+          # 对调内容，两者都不变。所以逐个比 SHA-256，同时覆盖文件名、数量与内容。
+          SRC=XiaoteBox/Resources/Firmware
+          ( cd "$SRC" && shasum -a 256 *.bin ) > /tmp/fw_src.txt
+          ( cd "$DIR" && shasum -a 256 *.bin ) > /tmp/fw_pkg.txt
+          if ! diff -u /tmp/fw_src.txt /tmp/fw_pkg.txt; then
+            echo "::error::包内固件与源码不一致（上面的 - 是源码，+ 是包内）"
+            exit 1
+          fi
+          echo "包内固件逐文件 SHA-256 与源码一致："
+          cat /tmp/fw_pkg.txt
+          echo "✅ 12 个内置固件已随 App 打包，且逐文件校验一致"
 
       - name: Verify app size
         if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}
@@ -415,7 +426,7 @@ jobs:
           du -sh check/Payload/XiaoteBox.app
           du -sh "$IPA_NAME"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         if: ${{ !cancelled() && steps.verify_binary.outcome == 'success' && steps.verify_firmware.outcome == 'success' }}
         with:
           name: xiaote-box-${{ steps.version.outputs.short }}-unsigned-ipa
@@ -424,7 +435,7 @@ jobs:
 
       - name: Save compiled module cache
         if: ${{ !cancelled() && inputs.build_mode == 'full' && steps.compile_ui.outcome == 'success' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         continue-on-error: true
         timeout-minutes: 2
         with:
@@ -445,7 +456,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: xiaote-box-${{ needs.build.outputs.version_short }}-unsigned-ipa
 
@@ -459,6 +470,6 @@ jobs:
           echo "资产：${{ needs.build.outputs.ipa_name }} $(wc -c < "${{ needs.build.outputs.ipa_name }}") 字节"
 
       - name: Release on tag
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: ${{ needs.build.outputs.ipa_name }}

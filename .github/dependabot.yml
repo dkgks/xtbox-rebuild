@@ -1,19 +1,27 @@
 version: 2
 updates:
-  # 工作流里用到的 actions：checkout / cache / upload-artifact / download-artifact / action-gh-release
+  # 工作流里用到的 actions：checkout / upload-artifact / download-artifact /
+  # cache / softprops-action-gh-release。
+  #
+  # 所有 action 都已按 commit SHA 固定（防上游改标签指向），注释里保留原版本号。
+  # 固定到 SHA 后不会自动跟着 tag 走，所以更需要 dependabot 定期提醒升级——
+  # 它认得 `uses: owner/repo@<sha>  # vN` 这种写法，会直接把 SHA 换掉。
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
-      day: "1"
-    open-pull-requests-limit: 3
+      interval: "weekly"
+      day: "monday"
+      time: "03:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 2
     commit-message:
       prefix: "ci"
     labels:
       - "ci"
       - "dependencies"
     groups:
-      # 五个 actions 一起升，避免拆成 5 个 PR 互相排队
+      # 五个 actions 一起升，避免拆成 5 个 PR —— 单独升一个容易和其余版本组合出
+      # 没验证过的搭配，一起升至少保证是同一轮 CI 全绿。
       github-actions:
         patterns:
           - "*"

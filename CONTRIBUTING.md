@@ -51,7 +51,18 @@ CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check
 | `quick` | 日常验证、push 到 main 自动跑 | 构建约 3 分钟，含 macos 排队实测约 8 分钟 |
 | `full` | 发版前、改了 UI 布局 | 约 29 分钟（含模拟器 UI 验收） |
 
-推 `main` 会自动触发 `quick`；`full` 只在手动 dispatch 时跑。
+推 `main` / 开 PR 会自动触发 `quick`；`full` 只在手动 dispatch 时跑。发版一律 `full`。
+
+另外有个 `Preflight`（`ubuntu-latest`，**2 秒**）在每次 push/PR 上跑：版本三处一致、
+内置固件逐文件校验、内部目录与凭据扫描。它与 build 里的同名检查是冗余第二道——
+本地能跑的两个脚本先跑一遍，就不用等 CI：
+
+```bash
+scripts/bump-version.sh --check
+python3 tools/check_bundled_firmware.py
+```
+
+发版流程见 [docs/发版清单.md](docs/发版清单.md)，六步，别跳。
 
 ## 不要碰的东西
 
@@ -65,3 +76,15 @@ CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check
 - 一个 PR 一件事，标题写清「改了什么 / 为什么」
 - 涉及行为改动（尤其是 BLE / OTA）请在描述里说明怎么验证的；没验证过就明说
 - 修了已知未修问题里的项，在 PR 正文写 `Closes #N`，并同步更新 `docs/已知未修问题.md`
+
+## 依赖与 Action 版本
+
+workflow 里的 action **一律按 commit SHA 固定**，不跟浮标签（防上游改标签指向）。注释里
+保留人类可读的版本号：
+
+```yaml
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+```
+
+升级交给 dependabot（每周一 03:00，五个 action 编一组出一个 PR）。**不要手改 SHA**——
+让 dependabot 提，然后看那一轮 CI 是否全绿再合。

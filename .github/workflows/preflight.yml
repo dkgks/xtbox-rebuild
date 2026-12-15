@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Show runtime
         run: |
@@ -54,6 +54,9 @@ jobs:
           echo "源码固件：$N 个 / $BYTES 字节"
           if [ "$N" != "12" ]; then echo "::error::固件数量应为 12，实际 $N"; exit 1; fi
           if [ "$BYTES" != "653224" ]; then echo "::error::固件总字节应为 653224，实际 $BYTES"; exit 1; fi
+          # 打包 + 包内逐文件 SHA-256 比对放在 build 里做（那里才有包）；
+          # 这里只守住源码侧：数量、总字节、以及每个文件都与 catalog 一致
+          # （上一步 check_bundled_firmware.py 已逐文件校验长度 / CRC32 / md5t）。
 
       - name: No secrets or internal material in tracked files
         run: |
