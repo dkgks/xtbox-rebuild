@@ -63,6 +63,9 @@ final class XiaoteBoxBLE: ObservableObject {
     var userDisconnected = false
     @Published var dangerBlockedCount = 0
     @Published var checksumMismatchCount = 0
+    /// 与真实 XiaoteBoxBLE 同名：引擎会订阅它转发「写缓冲区未排空」次数。
+    /// 真实成员是 private(set)，这里用普通 var 以便用例直接赋值触发。
+    @Published var withoutResponseBackpressureCount = 0
     var firmwareVersion = ""
     var reportedVersion = "MCU_V0.1.R4_test"
     var failVersion = false
