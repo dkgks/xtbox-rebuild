@@ -144,6 +144,9 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
     var logLines: [String] { logStore.diagnosticLines }
     @Published private(set) var dangerSeenCount: Int = 0
     @Published private(set) var dangerBlockedCount: Int = 0
+    /// 校验和不符的接收帧数。观察期靠它判断盒子实际口径是否与本地一致；
+    /// 切到硬失败后，这里统计的是被丢弃的帧数。详见 `XTFrame.ChecksumEnforcement`。
+    @Published private(set) var checksumMismatchCount: Int = 0
 
     /// 自动收尾用连接代次隔离旧请求；主动断开另有独立代次，禁止延时任务重新拉起连接。
     private(set) var connectionGeneration = UUID()
@@ -524,7 +527,27 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
 
     private func handleNotification(_ data: Data) {
         let bytes = [UInt8](data)
-        for frame in demux.feed(bytes) {
+        for cut in demux.feed(bytes) {
+            let frame = cut.bytes
+            // 观察期：只告警放行，拿到真机口径后再切硬失败。
+            // 硬失败时这里直接 continue，帧不再进入任何解析分支。
+            if !cut.checksumMatches {
+                checksumMismatchCount += 1
+                if XTFrame.isChecksumVerified {
+                    log("⚠️ 校验和不符，已丢弃：期望 \(String(format: "%02X", XTFrame.computedChecksum(of: frame)))，"
+                        + "实际 \(String(format: "%02X", XTFrame.declaredChecksum(of: frame) ?? 0x00))"
+                        + " · \(frame.map { String(format: "%02X", $0) }.joined(separator: " "))")
+                    continue
+                }
+                if checksumMismatchCount <= 20 {
+                    log("⚠️ 校验和不符但仍放行（\(checksumMismatchCount))：期望 "
+                        + "\(String(format: "%02X", XTFrame.computedChecksum(of: frame)))，实际 "
+                        + "\(String(format: "%02X", XTFrame.declaredChecksum(of: frame) ?? 0x00))"
+                        + " · \(frame.map { String(format: "%02X", $0) }.joined(separator: " "))")
+                } else if checksumMismatchCount == 21 {
+                    log("⚠️ 校验和不符继续出现，暂停逐帧告警，仅累计计数（诊断页可查）")
+                }
+            }
             guard let ins = XTFrame.inspect(frame) else { continue }
             log("RX \(frame.map { String(format: "%02X", $0) }.joined(separator: " "))")
             // 接收帧交给调用方按页帧 / ACK / 授权应答协议解码。

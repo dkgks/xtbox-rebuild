@@ -62,6 +62,7 @@ final class XiaoteBoxBLE: ObservableObject {
     var reconnectAttempts = 0
     var userDisconnected = false
     @Published var dangerBlockedCount = 0
+    @Published var checksumMismatchCount = 0
     var firmwareVersion = ""
     var reportedVersion = "MCU_V0.1.R4_test"
     var failVersion = false
@@ -133,7 +134,7 @@ final class XiaoteBoxBLE: ObservableObject {
 
     func request(frame: [UInt8], expect: [(UInt8, UInt8)], timeoutMs: Int = 3000) async throws -> [UInt8] {
         guard state == .ready else { throw XTBLEError.notReady }
-        guard let info = XTFrame.inspect(frame), frame.last == info.checksum else {
+        guard let info = XTFrame.inspect(frame), frame.last == info.computedChecksum else {
             throw XTBLEError.unexpected("bad TX frame")
         }
         requests.append(frame)
@@ -640,6 +641,42 @@ struct SwitchSyncRegression {
                              && !ble.requests.contains { $0[2] == 0x72 && $0[3] == 4 },
                              "rejected data packet advanced or skipped retry")
             cleanupCases.append("packet_rejected_\(status)")
+        }
+        // 未定义应答不得被当成「这一包收下了」。刷写是破坏性操作，误报成功代价更高。
+        for status: UInt8 in [0xFF, 0x04, 0x7F] {
+            let (ble, engine) = try await flashPeer { $0.packetStatus = status }
+            engine.flashRetries = 2
+            await engine.flash()
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaPackets == [1,1]
+                             && !ble.requests.contains { $0[2] == 0x72 && $0[3] == 4 },
+                             "undefined packet status advanced or skipped retry")
+            try cleanupCheck(!ble.logs.contains { $0.contains("✅ 固件更新完成") },
+                             "undefined packet status logged success")
+            try cleanupCheck(ble.logs.contains { $0.contains("应答未定义") },
+                             "undefined packet status was not reported as undefined")
+            cleanupCases.append(String(format: "packet_undefined_%02X", status))
+        }
+        // 结果帧回未定义状态：同样必须走失败路径，不能凭末包 ACK=0 兜底成功。
+        for status: UInt8 in [0xFF, 0x04] {
+            let (ble, engine) = try await flashPeer { $0.resultStatus = status }
+            await engine.flash()
+            try failureReleased(engine)
+            try cleanupCheck(ble.otaPackets == [1,2,3]
+                             && !ble.logs.contains { $0.contains("✅ 固件更新完成") },
+                             "undefined result status was accepted as success")
+            cleanupCases.append(String(format: "result_undefined_%02X", status))
+        }
+        // 白名单里的接受码必须仍然通过：0x01 就是现有 resultScenarios 依赖的「非零但接受」。
+        do {
+            let (ble, engine) = try await flashPeer { $0.packetStatus = 0x01 }
+            await engine.flash()
+            try cleanupCheck(ble.otaPackets == [1,2,3]
+                             && ble.logs.contains { $0.contains("✅ 固件更新完成") },
+                             "accepted status 0x01 was wrongly rejected")
+            try await timersStarted(ble)
+            await finishTimers(ble, engine)
+            cleanupCases.append("packet_accepted_01")
         }
         let resultScenarios: [(String, UInt8?, XTBLEError, Bool)] = [
             ("timeout_nonzero_ack", 0x01, .timeout, false),
@@ -1379,11 +1416,32 @@ struct SwitchSyncRegression {
             let rx=XTFrame.build(0x90,0,payload)
             let demux=XTRxDemux()
             let frames=demux.feed(Array(rx.prefix(9))) + demux.feed(Array(rx.dropFirst(9)))
-            try check(frames == [rx],"valid split 144/0 RX was lost")
-            guard let decoded=XTFrame.inspect(frames[0]), case .success = XTSwitch.decodePage(decoded.gateBytes) else {
+            try check(frames.map { $0.bytes } == [rx],"valid split 144/0 RX was lost")
+            try check(frames.allSatisfy { $0.checksumMatches },"valid 144/0 RX checksum was reported wrong")
+            guard let decoded=XTFrame.inspect(frames[0].bytes), case .success = XTSwitch.decodePage(decoded.gateBytes) else {
                 throw XTBLEError.unexpected("valid 144/0 page failed decode")
             }
         }
+        // 帧校验和：切分与判定必须分开，观察期不被切断，收紧后能被 identified。
+        do {
+            let good = XTFrame.build(0x90, 0x01, [0,0,0,0,5,9,0xA0,0x80])
+            try check(XTFrame.checksumMatches(good), "builder frame failed checksum")
+            try check(XTFrame.lengthIsExact(good), "builder frame reported inexact length")
+            var bad = good
+            bad[bad.count - 1] = good[good.count - 1] &+ 0x01
+            try check(!XTFrame.checksumMatches(bad), "corrupted checksum accepted by predicate")
+            let extra = good + [0x00]
+            try check(!XTFrame.lengthIsExact(extra), "trailing byte accepted as exact length")
+            // 观察期：必须照旧切出来并保留帧，只是标记不符。
+            let demux = XTRxDemux()
+            let observed = demux.feed(bad)
+            try check(observed.map { $0.bytes } == [bad] && observed.first?.checksumMatches == false,
+                      "observe mode dropped or misjudged a mismatched frame")
+            // 硬失败：帧在 feed 阶段就能被识别为坏帧，调用方据此丢弃。
+            try check(XTFrame.checksumEnforcement == .observe,
+                      "checksum enforcement must stay observe until a real-device log proves clean")
+        }
+
         // Raw inverse-bit mapping stays covered above; unknown features must not initiate device work.
         for initial: UInt8 in [0x00,0x08,0x10,0x18,0x77,0x7F,0xFF] {
             let (ble, engine)=try await connected { $0.deviceFlags=initial }

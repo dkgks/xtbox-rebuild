@@ -94,18 +94,81 @@ enum XTFrame {
         let cmd: UInt8
         let sub: UInt8
         let len: Int
-        let checksum: UInt8
+        /// 帧头 + 载荷的累加和，即帧末校验字节「应当」等于的值。
+        let computedChecksum: UInt8
+        /// 帧末实际携带的校验字节。
+        let declaredChecksum: UInt8
         let gateBytes: [UInt8]
+
+        var checksumMatches: Bool { computedChecksum == declaredChecksum }
     }
 
+    /// 校验和策略（对应 docs/已知未修问题.md 第二节的「先观察、再收紧」）：
+    /// - `.observe`：校验和不符只告警放行。用途是拿到真机原始收发记录，确认盒子实际
+    ///   发出的校验和口径与本地一致。
+    /// - `.enforce`：校验和不符的帧直接丢弃。
+    ///
+    /// 切到 `.enforce` 前必须有一次真机日志证明观察期没有告警，否则可能让现成可用的
+    /// 链路整体失联。切法就是改这一个常量，没有第二处。
+    enum ChecksumEnforcement: Equatable {
+        case observe
+        case enforce
+    }
+
+    static let checksumEnforcement: ChecksumEnforcement = .observe
+    static var isChecksumVerified: Bool { checksumEnforcement == .enforce }
+
+    /// 帧头与载荷的累加和。传入完整帧（含帧末校验字节）时结果不受末字节影响。
+    static func computedChecksum(of bytes: [UInt8]) -> UInt8 {
+        guard let len = declaredLength(of: bytes) else {
+            return bytes.prefix(max(0, bytes.count - 1)).reduce(UInt8(0)) { $0 &+ $1 }
+        }
+        let bodyEnd = min(6 + len, bytes.count)
+        guard bodyEnd > 0 else { return 0 }
+        return bytes[0..<bodyEnd].reduce(UInt8(0)) { $0 &+ $1 }
+    }
+
+    /// 帧末实际携带的校验字节；帧不完整时为 nil。
+    static func declaredChecksum(of bytes: [UInt8]) -> UInt8? {
+        guard let len = declaredLength(of: bytes) else { return nil }
+        let index = 6 + len
+        guard index < bytes.count else { return nil }
+        return bytes[index]
+    }
+
+    /// 帧头声明的载荷长度；不是 55 AA 帧头时为 nil。
+    static func declaredLength(of bytes: [UInt8]) -> Int? {
+        guard bytes.count >= 6, bytes[0] == 0x55, bytes[1] == 0xAA else { return nil }
+        return Int(bytes[4]) << 8 | Int(bytes[5])
+    }
+
+    /// 声明长度与帧总长是否精确相符（不允许声明帧之后多余字节）。
+    static func lengthIsExact(_ bytes: [UInt8]) -> Bool {
+        guard let len = declaredLength(of: bytes) else { return false }
+        return bytes.count == 6 + len + 1
+    }
+
+    /// 帧末校验字节是否等于累加和。
+    static func checksumMatches(_ bytes: [UInt8]) -> Bool {
+        guard let declared = declaredChecksum(of: bytes) else { return false }
+        return declared == computedChecksum(of: bytes)
+    }
+
+    /// 协议解析入口。观察期只做结构解析，不按策略丢弃帧——策略集中在调用方一处判定，
+    /// 这样才能在不改行为的前提下先观察。切到 `.enforce` 后这里把校验和不符、以及
+    /// 声明长度之后还挂着多余字节的帧一并拒掉（原来长度判断是 `>=`）。
     static func inspect(_ bytes: [UInt8]) -> Inspected? {
         guard bytes.count >= 7, bytes[0] == 0x55, bytes[1] == 0xAA else { return nil }
         let len  = Int(bytes[4]) << 8 | Int(bytes[5])
         guard bytes.count >= 6 + len + 1 else { return nil }
+        if isChecksumVerified {
+            guard bytes.count == 6 + len + 1, checksumMatches(bytes) else { return nil }
+        }
         let body = Array(bytes[0..<(6 + len)])
         let sum  = body.reduce(UInt8(0)) { $0 &+ $1 }
         return Inspected(cmd: bytes[2], sub: bytes[3], len: len,
-                         checksum: sum, gateBytes: Array(bytes[6..<(6 + len)]))
+                         computedChecksum: sum, declaredChecksum: bytes[6 + len],
+                         gateBytes: Array(bytes[6..<(6 + len)]))
     }
 
     /// 危险帧守卫：0x90/0x00 隐道里，只放行授权握手与保存/查询的已知 op 编码。
@@ -568,6 +631,26 @@ enum XTOTA {
         default: return String(format: "未知状态 0x%02x", status)
         }
     }
+
+    /// 逐包应答的「接受」白名单。
+    ///
+    /// 协议按 0/1 接受、2 失败、3 超时定义。改成白名单是为了让未定义值（例如 0xFF、
+    /// 或解析错位读到的垃圾字节）不再被当成「这一包收下了」——刷写是破坏性操作，
+    /// 误报成功的代价高于报错。
+    static func packetAccepted(_ status: UInt8) -> Bool {
+        switch status {
+        case 0x00, 0x01: return true
+        default: return false
+        }
+    }
+
+    /// 结果帧的「成功」白名单。口径与 `packetAccepted` 一致。
+    static func resultSucceeded(_ status: UInt8) -> Bool {
+        switch status {
+        case 0x00, 0x01: return true
+        default: return false
+        }
+    }
 }
 
 // MARK: - 收流分帧
@@ -576,12 +659,18 @@ final class XTRxDemux {
     private var buf: [UInt8] = []
     private let maxBuffer = 8192
 
+    /// 一帧切分结果。结构合法与否单独带出来，是否按策略丢弃由调用方决定。
+    struct Frame {
+        let bytes: [UInt8]
+        let checksumMatches: Bool
+    }
+
     func reset() { buf.removeAll(keepingCapacity: true) }
 
-    /// 按 55 AA 切帧，处理分包 / 粘包
-    func feed(_ bytes: [UInt8]) -> [[UInt8]] {
+    /// 按 55 AA 切帧，处理分包 / 粘包。只切不判，校验结论随帧返回。
+    func feed(_ bytes: [UInt8]) -> [Frame] {
         buf.append(contentsOf: bytes)
-        var out: [[UInt8]] = []
+        var out: [Frame] = []
         while true {
             while buf.count >= 2 && !(buf[0] == 0x55 && buf[1] == 0xAA) {
                 buf.removeFirst()
@@ -590,7 +679,9 @@ final class XTRxDemux {
             let len = Int(buf[4]) << 8 | Int(buf[5])
             let total = 6 + len + 1
             if buf.count < total { break }
-            out.append(Array(buf[0..<total]))
+            let frame = Array(buf[0..<total])
+            out.append(Frame(bytes: frame,
+                             checksumMatches: XTFrame.checksumMatches(frame)))
             buf.removeFirst(total)
         }
         if buf.count > maxBuffer { buf.removeFirst(buf.count - maxBuffer) }
@@ -604,7 +695,9 @@ final class XTRxDemux {
             guard buf[i] == 0x55, buf[i + 1] == 0xAA else { i += 1; continue }
             let len = Int(buf[i + 4]) << 8 | Int(buf[i + 5])
             guard i + 6 + len + 1 <= buf.count else { return nil }
-            if buf[i + 2] == cmd, buf[i + 3] == sub {
+            let frame = Array(buf[i..<(i + 6 + len + 1)])
+            if buf[i + 2] == cmd, buf[i + 3] == sub,
+               !XTFrame.isChecksumVerified || XTFrame.checksumMatches(frame) {
                 return Array(buf[(i + 6)..<(i + 6 + len)])
             }
             i += 6 + len + 1

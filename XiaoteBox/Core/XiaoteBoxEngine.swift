@@ -121,6 +121,8 @@ final class XiaoteBoxEngine: ObservableObject {
     @Published var otaFailed = false
 
     @Published private(set) var dangerBlocked = 0
+    /// 校验和不符的接收帧计数；观察期靠它判断盒子实际校验和口径。
+    @Published private(set) var checksumMismatch = 0
     @Published var r79Unlocked = false
 
     @Published var selectedFirmware: Firmware?
@@ -214,6 +216,9 @@ final class XiaoteBoxEngine: ObservableObject {
 
         ble.$dangerBlockedCount
             .assign(to: &$dangerBlocked)
+
+        ble.$checksumMismatchCount
+            .assign(to: &$checksumMismatch)
     }
 
     var readRequestID: UUID?

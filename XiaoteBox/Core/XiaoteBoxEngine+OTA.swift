@@ -289,13 +289,20 @@ extension XiaoteBoxEngine {
                                                          expect: [(0x72, 0x04)], timeoutMs: 4000)
                     guard current() else { return }
                     let status = payload.first ?? 0x00
-                    if status != 0x02, status != 0x03 {
+                    if XTOTA.packetAccepted(status) {
                         lastPacketStatus = payload.first
                         lastPacketConfirmed = seq == total && payload.first == 0x00
                         ok = true
                         break
                     }
-                    ble.log(String(format: "包 #%d 被拒（第 %d 次）：status=0x%02X", seq, attempt, status))
+                    // 未定义状态不再被当成「收下了」。0x02/0x03 沿用原有重试措辞，
+                    // 其余值单独报出来，便于真机排查应答错位。
+                    if status == 0x02 || status == 0x03 {
+                        ble.log(String(format: "包 #%d 被拒（第 %d 次）：status=0x%02X", seq, attempt, status))
+                    } else {
+                        ble.log(String(format: "包 #%d 应答未定义（第 %d 次）：status=0x%02X，按失败重试",
+                                       seq, attempt, status))
+                    }
                 } catch {
                     guard current() else { return }
                     if attempt > 1 {
@@ -329,7 +336,7 @@ extension XiaoteBoxEngine {
                                              expect: [(0x72, 0x04)], timeoutMs: 12000)
             guard current() else { return }
             let status = tail.first ?? 0x01
-            if status == 0x02 || status == 0x03 {
+            if !XTOTA.resultSucceeded(status) {
                 let label = XTOTA.resultMeaning(status)
                 await finishFlashFailure("\(label)：盒子报告 status=\(String(format: "%02X", status))", id: id, on: ble,
                                          logMessage: "❌ 更新失败：盒子回报 \(label)")

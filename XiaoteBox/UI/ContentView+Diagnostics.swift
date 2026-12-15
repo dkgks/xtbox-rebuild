@@ -28,6 +28,8 @@ extension ContentView {
                 }
                 Card(title: "App 本地记录") {
                     detailRow("保存指令被 App 拦截", value: "\(engine.dangerBlocked) 次")
+                    detailRow("接收帧校验和不符", value: "\(engine.checksumMismatch) 次")
+                    detailRow("校验和策略", value: XTFrame.isChecksumVerified ? "硬失败（丢帧）" : "观察（告警放行）")
                     Text("这是本机的指令检查计数，不是盒子上报的诊断数据。")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
