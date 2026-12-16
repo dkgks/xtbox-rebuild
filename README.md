@@ -209,13 +209,13 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 触发线
 
-出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight。
+出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md` 或 `docs/**` 的提交不触发构建（仍跑 Preflight）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
 
 ### 最近一次验收
 
 v2.0.26.2 构建自 `42cfac7a`，2.0 (26)。此后到现在的提交都只改文档，不动代码、不产出 Release。
 
-- **完整 UI 验收** [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，`build` 任务 23 步全过、`release` 任务按预期跳过，22 分 13 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,299,264 B，即 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2)。
+- **完整 UI 验收** [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，`build` 任务 23 步全过，22 分 13 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,299,264 字节，即 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2)。
 - 产物 arm64 未签名，12 个内置固件共 653,224 字节与源码逐字节一致。
 - **push 触发的 quick** [run 49515941401](https://github.com/yige5d/XTBox-refresh/actions/runs/49515941401)：`839b86a2`，23 步全过，`build` 任务 4 分 3 秒（排队约 5 分钟后起跑）；前一次 [run 49506795457](https://github.com/yige5d/XTBox-refresh/actions/runs/49506795457)（`2fbb6bba`，第 2 次尝试通过，3 分 33 秒；首次尝试排队 15 分钟后被 GitHub 侧取消，同一 run 重跑，不新增 run）。
 - 上两轮：`db849dea` [run 49473909075](https://github.com/yige5d/XTBox-refresh/actions/runs/49473909075)（23 步，14 分 47 秒）、`cde4a803` [run 48990736330](https://github.com/yige5d/XTBox-refresh/actions/runs/48990736330)（24 步，20 分 08 秒）。
