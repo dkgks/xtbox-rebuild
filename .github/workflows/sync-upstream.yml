@@ -1,0 +1,64 @@
+name: Sync Upstream Every 24h
+
+on:
+  schedule:
+    # Run every 24 hours at 02:00 UTC (10:00 CST)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync fork with upstream
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BRANCH="main"
+          echo "Syncing ${GITHUB_REPOSITORY} (${BRANCH}) with upstream..."
+          if gh api --method POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch="${BRANCH}"; then
+            echo "Upstream sync succeeded via merge-upstream API."
+            exit 0
+          fi
+
+          echo "merge-upstream API failed (likely upstream history rewrite or merge conflict); falling back to git reset while preserving sync workflow..."
+          PARENT_REPO="$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.parent.full_name')"
+          if [ -z "${PARENT_REPO}" ] || [ "${PARENT_REPO}" = "null" ]; then
+            echo "::error::Could not determine upstream parent repository."
+            exit 1
+          fi
+          echo "Detected upstream parent: ${PARENT_REPO}"
+
+          WORKDIR="$(mktemp -d)"
+          trap 'rm -rf "${WORKDIR}"' EXIT
+          mkdir -p "${WORKDIR}/repo"
+          cd "${WORKDIR}/repo"
+
+          git init -b "${BRANCH}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote add upstream "https://github.com/${PARENT_REPO}.git"
+
+          git fetch origin "${BRANCH}"
+          OLD_ORIGIN_SHA="$(git rev-parse "origin/${BRANCH}")"
+          git show "${OLD_ORIGIN_SHA}:.github/workflows/sync-upstream.yml" > "${WORKDIR}/sync-upstream.yml"
+
+          git fetch upstream "${BRANCH}"
+          git checkout -B "${BRANCH}" "upstream/${BRANCH}"
+
+          mkdir -p .github/workflows
+          cp "${WORKDIR}/sync-upstream.yml" .github/workflows/sync-upstream.yml
+          git add .github/workflows/sync-upstream.yml
+
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: preserve 24h upstream sync workflow"
+          fi
+
+          git push --force-with-lease="refs/heads/${BRANCH}:${OLD_ORIGIN_SHA}" origin "${BRANCH}"
+          echo "Upstream sync succeeded via git fallback (rebased onto ${PARENT_REPO}@${BRANCH})."
