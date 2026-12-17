@@ -58,6 +58,22 @@ jobs:
           # 这里只守住源码侧：数量、总字节、以及每个文件都与 catalog 一致
           # （上一步 check_bundled_firmware.py 已逐文件校验长度 / CRC32 / md5t）。
 
+      - name: Web firmware manifest matches catalog
+        run: |
+          set -euo pipefail
+          # web/fw 的 12 个 .bin 必须与 Resources/Firmware 同字节，
+          # size / CRC32 / md5t 与 Swift 目录及 web/fw/manifest.json 三方一致；
+          # 顺带核 vendor/ 三个原厂协议库的 sha256 没被改动。
+          python3 web/tools/check_web_fw.py
+
+      - name: Web protocol vectors
+        run: |
+          set -euo pipefail
+          # 直接调 web/vendor 原厂协议库算 49 条向量：
+          # 帧构造 / 隐道 / 授权帧 / CRC32（12 固件）/ 状态页解码 / 拆帧器 / 版本判定。
+          node --version
+          node web/tests/vectors.mjs
+
       - name: No secrets or internal material in tracked files
         run: |
           set -euo pipefail
