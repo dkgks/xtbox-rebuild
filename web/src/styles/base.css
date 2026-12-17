@@ -1,0 +1,591 @@
+/* web/src/styles/base.css —— 基础布局与组件样式
+   颜色与尺寸全部来自 tokens.css（由 Swift 的 Theme / AppLayout 生成），此处不出现字面色值。
+   目标：与 SwiftUI 版视觉一致——720 宽、16 内边距、圆角 16 卡片、44 最小触控。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--xt-bg);
+  color: var(--xt-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100vh;
+  padding-bottom: calc(var(--xt-minimum-hit-size) * 2);
+}
+
+/* ── 骨架 ───────────────────────────────────────────────────────────── */
+.app {
+  max-width: var(--xt-maximum-width);
+  margin: 0 auto;
+  padding: var(--xt-page-inset);
+  display: flex;
+  flex-direction: column;
+  gap: var(--xt-page-inset);
+}
+
+.app__head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.app__title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.app__subtitle {
+  color: var(--xt-dim);
+  font-size: 13px;
+  margin: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xt-page-inset);
+}
+
+/* ── Dock（底部四板块）─────────────────────────────────────────────── */
+.dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  background: color-mix(in srgb, var(--xt-card) 92%, transparent);
+  border-top: 1px solid var(--xt-line);
+  backdrop-filter: blur(12px);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+.dock__inner {
+  width: 100%;
+  max-width: var(--xt-maximum-width);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.dock__tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--xt-dim);
+  font: inherit;
+  font-size: 12px;
+  min-height: var(--xt-minimum-hit-size);
+  padding: 8px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  border-radius: 12px;
+}
+
+.dock__tab[aria-selected="true"] {
+  color: var(--xt-accent);
+  font-weight: 600;
+}
+
+.dock__icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+/* ── 卡片 ───────────────────────────────────────────────────────────── */
+.card {
+  background: var(--xt-card);
+  border-radius: 16px;
+  padding: var(--xt-card-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.card__title {
+  font-size: 17px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.card__badge {
+  margin-left: auto;
+  color: var(--xt-dim);
+  font-size: 13px;
+  text-align: right;
+}
+
+.card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── 按钮 ───────────────────────────────────────────────────────────── */
+.btn {
+  appearance: none;
+  font: inherit;
+  min-height: var(--xt-minimum-hit-size);
+  padding: 6px 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: center;
+  background: var(--xt-card2);
+  color: var(--xt-text);
+  font-weight: 600;
+}
+
+.btn:disabled {
+  color: var(--xt-dim);
+  cursor: not-allowed;
+  background: var(--xt-card2);
+}
+
+.btn--primary {
+  background: var(--xt-button);
+  color: var(--xt-on-primary);
+}
+
+.btn--primary:disabled {
+  background: var(--xt-card2);
+  color: var(--xt-dim);
+}
+
+.btn--secondary {
+  background: transparent;
+  border-color: var(--xt-line);
+  color: var(--xt-accent);
+}
+
+.btn--secondary:disabled {
+  color: var(--xt-dim);
+}
+
+.btn--danger {
+  background: var(--xt-err-bg);
+  color: var(--xt-err);
+  border-color: color-mix(in srgb, var(--xt-err) 32%, transparent);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--xt-accent);
+  padding: 6px 8px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-row > .btn {
+  flex: 1 1 160px;
+}
+
+/* ── 状态标签 ───────────────────────────────────────────────────────── */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--xt-card2);
+  color: var(--xt-text-body);
+}
+
+.status--ok {
+  background: var(--xt-ok-bg);
+  color: var(--xt-ok);
+}
+
+.status--warn {
+  background: var(--xt-warn-bg);
+  color: var(--xt-warn);
+}
+
+.status--err {
+  background: var(--xt-err-bg);
+  color: var(--xt-err);
+}
+
+.status--dim {
+  background: var(--xt-card2);
+  color: var(--xt-dim);
+}
+
+.status--accent {
+  background: color-mix(in srgb, var(--xt-accent) 14%, transparent);
+  color: var(--xt-accent);
+}
+
+/* ── 键值行 ─────────────────────────────────────────────────────────── */
+.kv {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.kv__k {
+  color: var(--xt-dim);
+  min-width: 6.5em;
+}
+
+.kv__v {
+  color: var(--xt-text-body);
+  word-break: break-all;
+}
+
+/* ── 表单 ───────────────────────────────────────────────────────────── */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-size: 14px;
+  color: var(--xt-text-body);
+}
+
+.field__row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.input {
+  font: inherit;
+  min-height: var(--xt-minimum-hit-size);
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--xt-line);
+  background: var(--xt-bg);
+  color: var(--xt-text);
+  width: 100%;
+}
+
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: var(--xt-minimum-hit-size);
+  cursor: pointer;
+}
+
+.check input {
+  width: 22px;
+  height: 22px;
+  margin: 2px 0 0;
+  accent-color: var(--xt-button);
+  flex: 0 0 auto;
+}
+
+.check__text {
+  font-size: 14px;
+  color: var(--xt-text-body);
+}
+
+/* ── 开关条目 ───────────────────────────────────────────────────────── */
+.switch-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-top: 1px solid var(--xt-line);
+}
+
+.switch-row:first-child {
+  border-top: 0;
+}
+
+.switch-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-row__label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.switch-row__desc {
+  font-size: 13px;
+  color: var(--xt-dim);
+}
+
+.switch-row__toggle {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--xt-line);
+  background: var(--xt-card2);
+  position: relative;
+  cursor: pointer;
+  min-height: 32px;
+  padding: 0;
+}
+
+.switch-row__toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--xt-card);
+  transition: transform 0.16s ease;
+}
+
+.switch-row__toggle[aria-checked="true"] {
+  background: var(--xt-button);
+  border-color: var(--xt-button);
+}
+
+.switch-row__toggle[aria-checked="true"]::after {
+  transform: translateX(20px);
+}
+
+.switch-row__toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── 进度条 ─────────────────────────────────────────────────────────── */
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.progress__track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--xt-card2);
+  overflow: hidden;
+}
+
+.progress__bar {
+  height: 100%;
+  background: var(--xt-button);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.progress__label {
+  font-size: 13px;
+  color: var(--xt-dim);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ── 列表 ───────────────────────────────────────────────────────────── */
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.list__row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--xt-line);
+  font-size: 14px;
+}
+
+.list__row:first-child {
+  border-top: 0;
+}
+
+.list__time {
+  color: var(--xt-dim);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.list__text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* ── 提示块 ─────────────────────────────────────────────────────────── */
+.note {
+  font-size: 13px;
+  color: var(--xt-text-body);
+  background: var(--xt-card2);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.note--warn {
+  background: var(--xt-warn-bg);
+  color: var(--xt-warn);
+}
+
+.note--err {
+  background: var(--xt-err-bg);
+  color: var(--xt-err);
+}
+
+.note--ok {
+  background: var(--xt-ok-bg);
+  color: var(--xt-ok);
+}
+
+/* ── 弹层（底部抽屉，同 SwiftUI sheet）─────────────────────────────── */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet {
+  width: 100%;
+  max-width: var(--xt-maximum-width);
+  max-height: 88vh;
+  background: var(--xt-card);
+  border-radius: 18px 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--xt-card-inset);
+  gap: 14px;
+  overflow: auto;
+}
+
+.sheet__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sheet__title {
+  font-size: 17px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.sheet__close {
+  margin-left: auto;
+}
+
+.sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.sheet__foot {
+  display: flex;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.sheet__foot > .btn {
+  flex: 1;
+}
+
+/* ── 杂项 ───────────────────────────────────────────────────────────── */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.muted {
+  color: var(--xt-dim);
+  font-size: 13px;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--xt-card2);
+  color: var(--xt-dim);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 大字号（对应 SwiftUI 的 AX 字号档）：卡片头改为竖排 */
+@media (min-width: 1px) and (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+@media (max-width: 480px) {
+  body {
+    font-size: 15px;
+  }
+  .card__head {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .card__badge {
+    margin-left: 0;
+    text-align: left;
+  }
+}

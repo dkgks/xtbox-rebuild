@@ -74,6 +74,20 @@ jobs:
           node --version
           node web/tests/vectors.mjs
 
+      - name: Web tokens match Swift Theme
+        run: |
+          set -euo pipefail
+          # web/src/styles/tokens.css 与 tokens.json 必须与 Swift 的 Theme/AppLayout 一致；
+          # 只比对，不改文件（--check 不一致就非零退出）。
+          python3 web/tools/gen_tokens.py --check
+
+      - name: Web UI smoke
+        run: |
+          set -euo pipefail
+          # 界面字符串级验收：46 个 data-testid、base.css 无字面色值、
+          # GOG 反向位、刷写进度、诊断原始帧、未连接禁用态、block-reason 消失条件。
+          node web/tests/ui_smoke.mjs
+
       - name: No secrets or internal material in tracked files
         run: |
           set -euo pipefail
