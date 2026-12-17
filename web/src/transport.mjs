@@ -137,7 +137,12 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
         ver && ver.ok && ver.text ? `，当前固件 ${ver.text}` : '，未读到固件版本'
       }`,
     );
-    await readSwitches();
+    // 读开关失败不算连接失败：盒子已经连上，让用户看到「已连接 + 读不到开关」比回退到「未连接」更有用
+    try {
+      await readSwitches();
+    } catch (e) {
+      log(`已连接，但读开关失败：${(e && e.message) || e}`, 'error');
+    }
   }
 
   async function readSwitches() {

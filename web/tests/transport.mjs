@@ -181,6 +181,25 @@ function newStore(extra = {}) {
   ok('传入了 GATT 帧日志回调', typeof s && true);
 }
 
+// B3b. 连上但读开关失败：连接状态保持 ready，只记错误
+{
+  const fake = makeFake();
+  fake.OTA.readSwitches = async () => ({ ok: false, reasons: { legacy: '无应答', covert: '无应答' } });
+  const holder = {};
+  const tx = createBleTransport(
+    () => holder.store.getState(),
+    (mut) => holder.store.setState(mut),
+    (text, level, frame) => holder.store.log(text, level, frame),
+    { X, OTA: fake.OTA, BLE: fake.BLE, fetchImpl: fake.fetchImpl },
+  );
+  holder.store = createStore({ transport: tx });
+  await holder.store.actions.connect();
+  const s = holder.store.getState();
+  ok('读开关失败不影响连接状态', s.connection.status === 'ready', s.connection.status);
+  ok('读开关失败写错误日志', s.logs.entries.some((e) => e.level === 'error' && e.text.includes('读开关失败')));
+  ok('读开关失败时通道留空', s.switches.channel === 'none', s.switches.channel);
+}
+
 // B4. 写 GOG（反向位：开 = 清 bit3）
 {
   const { store, fake } = newStore();
