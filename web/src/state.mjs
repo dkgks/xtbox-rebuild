@@ -1,8 +1,11 @@
 // web/src/state.mjs —— 单页状态与动作。
-// P1 阶段用模拟传输（MOCK）：不连真机也能走完全部界面；P2 会把 openBleTransport() 换成真实实现，
-// 面板与外壳不需要改动。
+// 传输有两套：真实 Web Bluetooth（transport.mjs）与模拟（本文件 mockTransport）。
+// 默认按浏览器能力选：支持蓝牙走真机，否则退回模拟（页头会写明「模拟传输」）；
+// 加 ?mock=1 可强制模拟。面板与外壳不区分两者。
 
-import { FLAG, EXCLUSIVE, allSwitches } from './data.mjs';
+import { FLAG, nextFlags, FW_MANIFEST_URL } from './data.mjs';
+import { createBleTransport, bleSupported } from './transport.mjs';
+import { loadFirmwareBytes, verifyFirmware } from './fwbytes.mjs';
 
 const BLE_LINK = '3fc5b87c-bcc1-11ee-a506-0242ac120002';
 
@@ -80,10 +83,27 @@ function clone(o) {
   return typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o));
 }
 
+/** 默认传输：能蓝牙就用真机，否则退回模拟；?mock=1 强制模拟 */
+function pickTransport(getState, setState, log) {
+  let forcedMock = false;
+  try {
+    if (typeof location !== 'undefined' && location.search) {
+      const q = new URLSearchParams(location.search);
+      forcedMock = q.get('mock') === '1' || q.get('transport') === 'mock';
+    }
+  } catch {
+    /* 没有 location（node 环境）就当没强制 */
+  }
+  if (!forcedMock && bleSupported()) return createBleTransport(getState, setState, log);
+  return mockTransport(getState, setState);
+}
+
 export function createStore({ state, transport } = {}) {
   let s = state || initialState();
   const subs = new Set();
-  const tx = transport || mockTransport(getState, setState);
+  const tx = transport || pickTransport(getState, setState, log);
+  // 页头与连接面板靠这个字段区分「模拟传输 / 真机」
+  s.connection.mock = tx.kind !== 'ble';
 
   function getState() {
     return s;
@@ -140,6 +160,15 @@ export function createStore({ state, transport } = {}) {
       try {
         await tx.connect();
       } catch (e) {
+        // 用户在选择器里点了取消：回到未连接，不算失败
+        if (e && e.code === 'CANCELLED') {
+          setState((n) => {
+            n.connection.status = 'idle';
+            n.connection.lastError = '';
+          });
+          log('已取消选择盒子');
+          return;
+        }
         setState((n) => {
           n.connection.status = 'failed';
           n.connection.lastError = String(e && e.message ? e.message : e);
@@ -215,6 +244,21 @@ export function createStore({ state, transport } = {}) {
     },
 
     // ── 固件与刷写 ────────────────────────────────────────────────────
+    /** 取字节并逐项核对清单：大小 / 头部长度 / 完整性值 / CRC32 / SHA-256 */
+    async preflightFirmware() {
+      const fw = s.firmware.selected;
+      if (!fw) return;
+      try {
+        if (typeof tx.preflight !== 'function') throw new Error('当前传输不支持预检');
+        await tx.preflight(fw);
+      } catch (e) {
+        const msg = String(e && e.message ? e.message : e);
+        setState((n) => {
+          n.firmware.preflight[fw.id] = { ok: false, items: [], notes: [`预检失败：${msg}`] };
+        });
+        log(`预检失败：${msg}`, 'error');
+      }
+    },
     selectFirmware(id) {
       setState((n) => {
         n.firmware.selected = n.firmware.bundled.find((f) => f.id === id) || null;
@@ -297,8 +341,7 @@ export function mockTransport(getState, setState, { speed = 1, autoLoadFirmware 
 
   async function loadFirmware() {
     try {
-      const mod = await import('./data.mjs');
-      const res = await fetch(mod.FW_MANIFEST_URL, { cache: 'no-cache' });
+      const res = await fetch(FW_MANIFEST_URL, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`清单 HTTP ${res.status}`);
       const man = await res.json();
       setState((n) => {
@@ -354,25 +397,10 @@ export function mockTransport(getState, setState, { speed = 1, autoLoadFirmware 
     },
     async writeSwitch(id, on) {
       await wait(160);
-      const bit = FLAG[id];
-      if (bit == null) throw new Error(`未知开关 ${id}`);
+      if (FLAG[id] == null) throw new Error(`未知开关 ${id}`);
       setState((n) => {
-        const invert = id === 'GOG';
-        const onBit = (v) => (invert ? (v & ~bit) & 0xff : (v | bit) & 0xff);
-        const offBit = (v) => (invert ? (v | bit) & 0xff : (v & ~bit) & 0xff);
-        let next = on ? onBit(n.switches.flags) : offBit(n.switches.flags);
-        for (const [a, b] of EXCLUSIVE) {
-          if (on && id === a) {
-            const other = allSwitches().find((x) => x.id === b);
-            const ob = other ? FLAG[other.id] : null;
-            if (ob) next &= ~ob & 0xff;
-          }
-          if (on && id === b) {
-            const other = allSwitches().find((x) => x.id === a);
-            const ob = other ? FLAG[other.id] : null;
-            if (ob) next &= ~ob & 0xff;
-          }
-        }
+        // 反向位与互斥规则只写在 data.mjs 的 nextFlags 里，真机与模拟共用
+        const next = nextFlags(n.switches.flags, id, on);
         n.switches.flags = next;
         n.switches.intentFlags = next;
         n.switches.status = sampleStatus(next);
@@ -386,6 +414,15 @@ export function mockTransport(getState, setState, { speed = 1, autoLoadFirmware 
         n.switches.intentFlags = 0;
         n.switches.status = sampleStatus(0);
       });
+    },
+    /** 预检不连盒子：字节来自 fw/，校验口径与真机传输完全一样 */
+    async preflight(fw) {
+      const bytes = await loadFirmwareBytes(fw);
+      const res = await verifyFirmware(fw, bytes);
+      setState((n) => {
+        n.firmware.preflight[fw.id] = res;
+      });
+      return res;
     },
     async flash(fw) {
       if (flashing) return;

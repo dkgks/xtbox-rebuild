@@ -88,7 +88,13 @@ function preflightBody(ctx, h) {
     preHtml = `<div class="stack" data-testid="firmware.preflight.notes">${h.empty('尚未预检')}</div>`;
   }
   const body = `<div class="stack">${kvRows}</div>${noteHtml}${preHtml}`;
-  const foot = h.btn({ label: '关闭', kind: 'primary', action: 'close' });
+  const foot =
+    h.btn({
+      label: '开始预检',
+      kind: 'primary',
+      testid: 'firmware.preflight.run',
+      action: 'run-preflight',
+    }) + h.btn({ label: '关闭', kind: 'secondary', action: 'close' });
   return { body, foot };
 }
 
@@ -293,6 +299,23 @@ export function bind(root, ctx) {
   // 头部关闭按钮 + 底部关闭按钮
   root.querySelectorAll('[data-action="close"]').forEach((el) => {
     el.onclick = close;
+  });
+
+  // 预检：取固件字节并按清单逐项核对（结果写回 firmware.preflight，本弹层随即重绘）
+  root.querySelectorAll('[data-action="run-preflight"]').forEach((el) => {
+    el.onclick = async () => {
+      const label = el.textContent;
+      el.disabled = true;
+      el.textContent = '预检中…';
+      try {
+        if (ctx.act && typeof ctx.act.preflightFirmware === 'function') await ctx.act.preflightFirmware();
+      } finally {
+        if (el.isConnected) {
+          el.disabled = false;
+          el.textContent = label;
+        }
+      }
+    };
   });
 
   // 选择固件：选中后关闭

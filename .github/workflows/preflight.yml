@@ -88,6 +88,13 @@ jobs:
           # GOG 反向位、刷写进度、诊断原始帧、未连接禁用态、block-reason 消失条件。
           node web/tests/ui_smoke.mjs
 
+      - name: Web transport and preflight
+        run: |
+          set -euo pipefail
+          # 传输层：12 个真实固件的预检口径（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）
+          # + 假 BLE/OTA 走连接、读开关、写开关（反向位与互斥）、全部关闭、刷写事件、断线。
+          node web/tests/transport.mjs
+
       - name: No secrets or internal material in tracked files
         run: |
           set -euo pipefail

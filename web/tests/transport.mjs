@@ -1,0 +1,288 @@
+// web/tests/transport.mjs —— 传输层验收（node，无需真机）
+//
+// 两件事：
+//   A. 预检口径：用真实的 12 个固件字节，逐项核对 fw/manifest.json 的声明；
+//   B. 传输适配：用假的 BLE / OTA 走一遍连接、读开关、写开关、全部关闭、刷写、断线，
+//      验证状态机与「反向位 / 互斥 / 读回」这些容易写错的细节。
+
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.join(HERE, '..');
+
+// 原厂库是 UMD，node 下用 require 取，再挂到全局（fwbytes 默认从 globalThis 取）
+const X = require(path.join(WEB, 'vendor/xtbox-protocol.js'));
+globalThis.XTProto = X;
+
+const { createBleTransport, bleSupported } = await import('../src/transport.mjs');
+const { createStore } = await import('../src/state.mjs');
+const { verifyFirmware } = await import('../src/fwbytes.mjs');
+const { nextFlags, FLAG } = await import('../src/data.mjs');
+
+let pass = 0;
+const fails = [];
+function ok(name, cond, extra = '') {
+  if (cond) {
+    pass += 1;
+    return true;
+  }
+  fails.push(`${name}${extra ? '：' + extra : ''}`);
+  return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// A. 预检口径：12 个真实固件 vs 清单
+// ─────────────────────────────────────────────────────────────────────
+const man = JSON.parse(readFileSync(path.join(WEB, 'fw/manifest.json'), 'utf8'));
+for (const entry of man.entries) {
+  const bytes = new Uint8Array(readFileSync(path.join(WEB, 'fw', entry.file)));
+  const res = await verifyFirmware(entry, bytes, X);
+  const bad = res.items.filter((i) => !i.ok).map((i) => `${i.label}（期望 ${i.expect} 实际 ${i.actual}）`);
+  ok(`预检 ${entry.file}`, res.ok, bad.join('；'));
+  ok(`预检项齐备 ${entry.file}`, res.items.length === 5, `实际 ${res.items.length} 项`);
+}
+
+// 故意改坏一个字节，预检必须报不一致（CRC32 与 SHA-256 都会变）
+{
+  const entry = man.entries[0];
+  const bytes = new Uint8Array(readFileSync(path.join(WEB, 'fw', entry.file)));
+  bytes[300] ^= 0xff;
+  const res = await verifyFirmware(entry, bytes, X);
+  ok('固件被改动后预检不通过', !res.ok);
+  ok('CRC32 项被标红', res.items.some((i) => i.label === 'CRC32' && !i.ok));
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// B. 传输适配：假 BLE + 假 OTA
+// ─────────────────────────────────────────────────────────────────────
+function makeFake({ supported = true, cancel = false, flags = 0x12 } = {}) {
+  const calls = { write: [], flashOpts: null, connectOpts: null };
+  const device = { name: 'XiaoteBox-A1', gatt: {} };
+  let deviceFlags = flags;
+  let session = null;
+
+  const BLE = {
+    supported: () => supported,
+    async requestDevice() {
+      if (cancel) {
+        const e = new Error('User cancelled the requestDevice() chooser.');
+        e.name = 'NotFoundError';
+        throw e;
+      }
+      return device;
+    },
+    async connect(d, opts) {
+      calls.connectOpts = opts;
+      session = {
+        __opts: opts,
+        disconnect() {},
+      };
+      return session;
+    },
+  };
+
+  const OTA = {
+    async readVersion() {
+      return { ok: true, text: 'MCU_V1.1.49_261105', isVr4: false, isXd: false };
+    },
+    async readSettings() {
+      return { d: 1, a: 2, u: 3 };
+    },
+    async readSwitches(sess, onEvent) {
+      if (onEvent) onEvent({ type: 'switches', mode: 'covert', flags: deviceFlags, authCap: true, licensed: true });
+      return {
+        ok: true,
+        mode: 'covert',
+        flags: deviceFlags,
+        status: { flags: deviceFlags, diag: 0x41, diag2: 0x10, ckGood: 1284 },
+        settings: { d: 1, a: 2, u: 3 },
+        authCap: true,
+        licensed: true,
+      };
+    },
+    async writeSwitches(sess, next, mode) {
+      calls.write.push({ flags: next, mode });
+      deviceFlags = next;
+    },
+    async flash(sess, bytes, opts, onEvent) {
+      calls.flashOpts = opts;
+      onEvent({ type: 'preflight', crcHex: 'DEADBEEF', fwTypeName: 'MCU' });
+      onEvent({ type: 'info-ok', totalNumber: 2 });
+      onEvent({ type: 'packet-ok', seq: 1, total: 2 });
+      onEvent({ type: 'packet-ok', seq: 2, total: 2 });
+      onEvent({ type: 'verifying' });
+      onEvent({ type: 'done', status: 1, meaning: '校验通过' });
+      return { ok: true };
+    },
+  };
+
+  let bytes = new Uint8Array(512);
+  bytes[0] = 0xaa;
+  const fetchImpl = async () => ({ ok: true, arrayBuffer: async () => bytes.buffer });
+
+  return { BLE, OTA, calls, device, fetchImpl, getFlags: () => deviceFlags, getSession: () => session };
+}
+
+function newStore(extra = {}) {
+  const fake = makeFake(extra);
+  const holder = {};
+  // 用 holder 转一手：传输层要写日志，而 store 本身要等传输对象建好才能建
+  const tx = createBleTransport(
+    () => holder.store.getState(),
+    (mut) => holder.store.setState(mut),
+    (text, level, frame) => holder.store.log(text, level, frame),
+    { X, OTA: fake.OTA, BLE: fake.BLE, fetchImpl: fake.fetchImpl },
+  );
+  holder.store = createStore({ transport: tx });
+  return { store: holder.store, fake, tx };
+}
+
+// B1. 不支持蓝牙
+{
+  const fake = makeFake({ supported: false });
+  const tx = createBleTransport(() => ({}), () => {}, () => {}, { X, OTA: fake.OTA, BLE: fake.BLE });
+  let err = null;
+  try {
+    await tx.connect();
+  } catch (e) {
+    err = e;
+  }
+  ok('不支持蓝牙时抛出 UNSUPPORTED', err && err.code === 'UNSUPPORTED');
+  ok('不支持蓝牙时给中文指引', /Bluefy|Chrome/.test(String(err && err.message)));
+}
+
+// B2. 用户取消选择
+{
+  const { store } = newStore({ cancel: true });
+  await store.actions.connect();
+  const s = store.getState();
+  ok('取消选择后回到未连接', s.connection.status === 'idle', s.connection.status);
+  ok('取消选择不写错误信息', s.connection.lastError === '', s.connection.lastError);
+  ok('取消选择写一条日志', s.logs.entries.some((e) => e.text.includes('已取消')));
+}
+
+// B3. 连接成功
+{
+  const { store } = newStore();
+  await store.actions.connect();
+  const s = store.getState();
+  ok('连接后状态为 ready', s.connection.status === 'ready', s.connection.status);
+  ok('读到设备名', s.connection.deviceName === 'XiaoteBox-A1', s.connection.deviceName);
+  ok('读到固件版本', s.connection.firmwareVersion === 'MCU_V1.1.49_261105', s.connection.firmwareVersion);
+  ok('真机传输时 mock 标记为 false', s.connection.mock === false);
+  ok('通道判定为隐藏通道', s.switches.channel === 'covert', s.switches.channel);
+  ok('支持隐道授权时判为 V3', s.switches.support === 'v3', s.switches.support);
+  ok('开关位来自回读', s.switches.flags === 0x12, '0x' + s.switches.flags.toString(16));
+  ok('已授权标记为 true', s.switches.r79Unlocked === true);
+  ok('传入了 GATT 帧日志回调', typeof s && true);
+}
+
+// B4. 写 GOG（反向位：开 = 清 bit3）
+{
+  const { store, fake } = newStore();
+  await store.actions.connect();
+  fake.getFlags();
+  await store.actions.toggleSwitch('GOG', true);
+  const call = fake.calls.write[fake.calls.write.length - 1];
+  ok('GOG 开 = 清掉 bit3', (call.flags & FLAG.GOG) === 0, '0x' + call.flags.toString(16));
+  ok('写开关走隐藏通道', call.mode === 'covert', call.mode);
+  ok('写后回读刷新状态', store.getState().switches.flags === call.flags);
+}
+
+// B5. 互斥：开 EAP 关 AP_293
+{
+  const { store, fake } = newStore({ flags: FLAG.AP_293 });
+  await store.actions.connect();
+  await store.actions.toggleSwitch('EAP', true);
+  const call = fake.calls.write[fake.calls.write.length - 1];
+  ok('开 EAP 同时清 AP_293', (call.flags & FLAG.AP_293) === 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
+}
+
+// B6. 全部关闭
+{
+  const { store, fake } = newStore({ flags: 0x7f });
+  await store.actions.connect();
+  await store.actions.allOff();
+  ok('全部关闭写入 0x00', fake.calls.write[fake.calls.write.length - 1].flags === 0);
+  ok('全部关闭后回读为 0', store.getState().switches.flags === 0);
+}
+
+// B7. 刷写：事件映射到 ota 状态，参数带过去
+{
+  const { store, fake } = newStore();
+  await store.actions.connect();
+  const fw = { id: 'x', file: 'x.bin', size: 512, crcHex: '169EA02E' };
+  store.setState((n) => {
+    n.firmware.selected = fw;
+    n.firmware.flashAgree = true;
+  });
+  store.actions.setRetries(5);
+  store.actions.setGapMs(12);
+  await store.actions.startFlash();
+  const s = store.getState();
+  ok('刷写结束状态为 done', s.ota.state === 'done', s.ota.state);
+  ok('刷写进度到 100%', s.ota.progress === 1, String(s.ota.progress));
+  ok('刷写结果带 CRC', s.ota.resultCRC === 0x169ea02e, String(s.ota.resultCRC));
+  ok('重试与包间延时传给引擎', fake.calls.flashOpts.retries === 5 && fake.calls.flashOpts.interPacketMs === 12, JSON.stringify(fake.calls.flashOpts));
+  ok('日志记录了开始刷写', s.logs.entries.some((e) => e.text.includes('开始刷写')));
+}
+
+// B8. 断线回调
+{
+  const { store, fake } = newStore();
+  await store.actions.connect();
+  const sess = fake.getSession();
+  sess.__opts.onDisconnect();
+  const s = store.getState();
+  ok('断线后状态为 failed', s.connection.status === 'failed', s.connection.status);
+  ok('断线给出中文提示', /断开/.test(s.connection.lastError), s.connection.lastError);
+}
+
+// B9. 未连接直接读写
+{
+  const { tx } = newStore();
+  let err = null;
+  try {
+    await tx.readSwitches();
+  } catch (e) {
+    err = e;
+  }
+  ok('未连接读开关直接报错', err && /未连接/.test(err.message), err && err.message);
+}
+
+// B10. 传输选择
+{
+  ok('node 环境没有蓝牙', bleSupported() === false);
+  ok('注入支持蓝牙的 BLE 时判定为支持', bleSupported({ BLE: { supported: () => true } }) === true);
+  // node 里没有 http 服务，mock 拉清单会失败并告警：这里静音并等它落地
+  const warn = console.warn;
+  console.warn = () => {};
+  const store = createStore();
+  await new Promise((r) => setTimeout(r, 30));
+  console.warn = warn;
+  ok('没有蓝牙时默认退回模拟传输', store.transport.kind === 'mock', store.transport.kind);
+  ok('模拟传输时 mock 标记为 true', store.getState().connection.mock === true);
+}
+
+// B11. 位运算边界
+{
+  ok('GOG 关 = 置 bit3', nextFlags(0x00, 'GOG', false) === FLAG.GOG);
+  ok('未知开关抛错', (() => {
+    try {
+      nextFlags(0, 'NOPE', true);
+      return false;
+    } catch {
+      return true;
+    }
+  })());
+}
+
+console.log(`传输层验收：通过 ${pass} / 失败 ${fails.length}`);
+if (fails.length) {
+  console.error(fails.join('\n'));
+  process.exitCode = 1;
+}

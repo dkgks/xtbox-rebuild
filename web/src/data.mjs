@@ -116,3 +116,30 @@ export const DIAG2 = [
 
 /** 固件清单（运行时从 fw/manifest.json 拉取；这里只是默认值，便于离线预览） */
 export const FW_MANIFEST_URL = new URL('../fw/manifest.json', import.meta.url).href;
+
+/** 固件 .bin 的绝对地址（与清单同目录，浏览器与 node 都用 import.meta.url 拼） */
+export function firmwareUrl(file) {
+  return new URL('../fw/' + file, import.meta.url).href;
+}
+
+/**
+ * 单个开关拨动后的 flags 字节。
+ * GOG 是反向位（位为 0 才表示"开"）；EXCLUSIVE 里成对的开关互斥，开一个要关另一个。
+ * mock 与真实传输共用这一份，避免两处算得不一样。
+ */
+export function nextFlags(current, id, on) {
+  const bit = FLAG[id];
+  if (bit == null) throw new Error(`未知开关 ${id}`);
+  const invert = id === 'GOG';
+  const base = current & 0xff;
+  let next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
+  if (on) {
+    for (const [a, b] of EXCLUSIVE) {
+      const other = id === a ? b : id === b ? a : null;
+      if (!other) continue;
+      const ob = FLAG[other];
+      if (ob) next = next & ~ob & 0xff;
+    }
+  }
+  return next;
+}
