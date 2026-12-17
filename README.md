@@ -121,7 +121,7 @@ flowchart LR
 ├─ .gitattributes              固件 .bin 等按二进制处理，杜绝 eol 归一改坏字节
 ├─ docs/                       安装使用、文档索引、参考
 ├─ docs/build-log/             逐版设计与修复记录（归档，回溯用）
-├─ web/                        浏览器版：原厂协议库 + 12 固件 + 协议向量（不参与 Xcode 构建）
+├─ web/                        浏览器版：原厂协议库 + 11 固件 + 协议向量（不参与 Xcode 构建）
 └─ .github/workflows/          quick / full 出包流程 + 月度哨兵 + 秒级 preflight
 ```
 
