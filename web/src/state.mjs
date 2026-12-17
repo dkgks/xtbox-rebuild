@@ -5,7 +5,13 @@
 
 import { FLAG, nextFlags, FW_MANIFEST_URL } from './data.mjs';
 import { createBleTransport, bleSupported } from './transport.mjs';
-import { loadFirmwareBytes, verifyFirmware } from './fwbytes.mjs';
+import {
+  loadFirmwareBytes,
+  verifyFirmware,
+  inspectFirmware,
+  putLocalBytes,
+  removeLocalBytes,
+} from './fwbytes.mjs';
 
 const BLE_LINK = '3fc5b87c-bcc1-11ee-a506-0242ac120002';
 
@@ -98,12 +104,39 @@ function pickTransport(getState, setState, log) {
   return mockTransport(getState, setState);
 }
 
-export function createStore({ state, transport } = {}) {
+export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
   let s = state || initialState();
   const subs = new Set();
   const tx = transport || pickTransport(getState, setState, log);
   // 页头与连接面板靠这个字段区分「模拟传输 / 真机」
   s.connection.mock = tx.kind !== 'ble';
+
+  // 内置固件清单与传输无关：模拟与真机都要加载。
+  // P2 之前这一步只在 mockTransport 里做，真机模式下清单一直是空的。
+  async function loadBundledManifest() {
+    const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!doFetch) return;
+    try {
+      const res = await doFetch(manifestUrl || FW_MANIFEST_URL, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`清单 HTTP ${res.status}`);
+      const man = await res.json();
+      const entries = Array.isArray(man && man.entries) ? man.entries : [];
+      setState((n) => {
+        n.firmware.bundled = entries.map((e) => ({ ...e, bundled: true }));
+        n.firmware.bundledLoaded = true;
+        n.firmware.bundledVerified = entries.length;
+        if (!n.firmware.selected) n.firmware.selected = n.firmware.bundled[0] || null;
+      });
+    } catch (e) {
+      setState((n) => {
+        n.firmware.bundledLoaded = false;
+      });
+      if (typeof console !== 'undefined') console.warn('加载固件清单失败：', (e && e.message) || e);
+    }
+  }
+  // node 测试没有页面环境，未注入 fetchImpl 时不自动加载，避免相对 URL 报错
+  const hasBrowserEnv = typeof location !== 'undefined' && typeof document !== 'undefined';
+  if (fetchImpl || hasBrowserEnv) loadBundledManifest();
 
   function getState() {
     return s;
@@ -261,7 +294,10 @@ export function createStore({ state, transport } = {}) {
     },
     selectFirmware(id) {
       setState((n) => {
-        n.firmware.selected = n.firmware.bundled.find((f) => f.id === id) || null;
+        n.firmware.selected =
+          n.firmware.bundled.find((f) => f.id === id) ||
+          n.firmware.local.find((f) => f.id === id) ||
+          null;
         n.firmware.flashAgree = false;
       });
     },
@@ -280,21 +316,88 @@ export function createStore({ state, transport } = {}) {
         n.firmware.flashGapMs = Math.max(0, Math.min(100, Number(v) || 0));
       });
     },
-    async importLocal(name, size) {
+    /**
+     * 导入本地固件。
+     * 新签名：importLocal(file) —— file 是 File-like（有 name / size / arrayBuffer()），会真读字节；
+     * 旧签名 importLocal(name, size) 仍保留，但只记名字与大小、标为不可刷。
+     */
+    async importLocal(fileOrName, sizeArg) {
+      const file =
+        typeof fileOrName === 'string'
+          ? { name: fileOrName, size: sizeArg, arrayBuffer: null }
+          : fileOrName;
+      const name = (file && file.name) || '未命名.bin';
+      const id = `local:${name}`;
+      let bytes = null;
+      if (file && typeof file.arrayBuffer === 'function') {
+        try {
+          bytes = new Uint8Array(await file.arrayBuffer());
+        } catch (e) {
+          log(`读取本地固件失败：${name}（${(e && e.message) || e}）`, 'error');
+        }
+      }
+      let entry;
+      if (bytes && bytes.length >= 0x26a) {
+        const X = typeof globalThis !== 'undefined' ? globalThis.XTProto : null;
+        const info = inspectFirmware(bytes, X);
+        putLocalBytes(id, bytes);
+        entry = {
+          id,
+          name,
+          file: name,
+          label: name,
+          group: '本地',
+          local: true,
+          size: bytes.length,
+          crcHex: info.crcHex,
+          md5t: info.md5t,
+          version: '',
+          sha256: '',
+          ok: info.ok,
+        };
+      } else {
+        entry = {
+          id,
+          name,
+          file: name,
+          label: name,
+          group: '本地',
+          local: true,
+          size: bytes ? bytes.length : (file && file.size) || 0,
+          crcHex: '',
+          md5t: '',
+          version: '',
+          sha256: '',
+          ok: false,
+        };
+      }
       setState((n) => {
-        n.firmware.local.push({ name, size, ok: true });
+        n.firmware.local = [...n.firmware.local.filter((f) => f.id !== id), entry];
+        delete n.firmware.preflight[id];
       });
-      log(`导入本地固件：${name}（${size} 字节）`);
+      log(`导入本地固件：${name}（${entry.size} 字节${entry.ok ? '' : '，文件头未通过自检'}）`);
+      return entry;
     },
     deleteLocal(name) {
+      const id = String(name).startsWith('local:') ? String(name) : `local:${name}`;
+      removeLocalBytes(id);
       setState((n) => {
-        n.firmware.local = n.firmware.local.filter((f) => f.name !== name);
+        n.firmware.local = n.firmware.local.filter((f) => f.name !== name && f.id !== id);
+        delete n.firmware.preflight[id];
+        if (n.firmware.selected && n.firmware.selected.id === id) {
+          n.firmware.selected = n.firmware.bundled[0] || null;
+          n.firmware.flashAgree = false;
+        }
       });
       log(`已删除本地固件：${name}`);
     },
     async startFlash() {
       const fw = s.firmware.selected;
       if (!fw || !s.firmware.flashAgree) return;
+      if (fw.local && fw.ok === false) {
+        log('这个本地固件的文件头没通过自检，不能刷写', 'error');
+        return;
+      }
       setState((n) => {
         n.ota.state = 'entering';
         n.ota.progress = 0;
@@ -335,30 +438,11 @@ export function createStore({ state, transport } = {}) {
  * 模拟传输：按真实时序推进状态，只为界面开发与自动化测试服务。
  * P2 换成 Web Bluetooth 实现时，接口（connect/disconnect/readSwitches/writeSwitch/allOff/flash）不变。
  */
-export function mockTransport(getState, setState, { speed = 1, autoLoadFirmware = true } = {}) {
+export function mockTransport(getState, setState, { speed = 1 } = {}) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms / speed));
   let flashing = false;
 
-  async function loadFirmware() {
-    try {
-      const res = await fetch(FW_MANIFEST_URL, { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`清单 HTTP ${res.status}`);
-      const man = await res.json();
-      setState((n) => {
-        n.firmware.bundled = man.entries.map((e) => ({ ...e, bundled: true }));
-        n.firmware.bundledLoaded = true;
-        n.firmware.bundledVerified = man.entries.length;
-        if (!n.firmware.selected) n.firmware.selected = n.firmware.bundled[0] || null;
-      });
-    } catch (e) {
-      setState((n) => {
-        n.firmware.bundledLoaded = false;
-      });
-      console.warn('加载固件清单失败：', e && e.message ? e.message : e);
-    }
-  }
-
-  if (autoLoadFirmware && typeof fetch === 'function') loadFirmware();
+  // 固件清单由 createStore 统一加载（与传输无关），这里不再重复拉取。
 
   return {
     kind: 'mock',

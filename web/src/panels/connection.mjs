@@ -10,12 +10,13 @@ const STATUS = {
   scanning: { kind: 'accent', text: '正在搜索' },
   connecting: { kind: 'accent', text: '正在连接' },
   discovering: { kind: 'accent', text: '正在发现服务' },
+  reconnecting: { kind: 'accent', text: '正在重连' },
   ready: { kind: 'ok', text: '已连接' },
   failed: { kind: 'err', text: '连接失败' },
 };
 
 // Swift 的 connectionBusy / otaBusy
-const BUSY = new Set(['scanning', 'connecting', 'discovering']);
+const BUSY = new Set(['scanning', 'connecting', 'discovering', 'reconnecting']);
 const OTA_BUSY = new Set(['entering', 'flashing', 'verifying', 'rebooting']);
 
 // 各状态下的说明文案，取自 Swift 的 linkHint（失败态由 lastError 单独提示）
@@ -26,6 +27,8 @@ function hintFor(status) {
     case 'connecting':
     case 'discovering':
       return '正在准备通信，请保持 App 在前台。';
+    case 'reconnecting':
+      return '连接意外断开，正在用同一台盒子重试；保持盒子通电并靠近手机。';
     case 'ready':
       return '开关改动即时写入盒子，并自动回读核对。更换盒子前请先断开。';
     case 'failed':

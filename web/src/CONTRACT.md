@@ -54,7 +54,7 @@ state.switches   = { flags, intentFlags, channel, support, isVr4, isR3b, status,
 state.firmware   = { bundled[], bundledLoaded, bundledVerified, selected, preflight{}, local[], flashAgree, flashRetries, flashGapMs }
    bundled[i] = { id, file, label, group, size, crcHex, md5t, sha256, version, note, bundled:true }
    preflight[id] = { ok, items:[{label, expect, actual, ok}], notes:[string] }
-   local[i] = { name, size, ok }
+   local[i] = { id:'local:<文件名>', name, file, label, group:'本地', local:true, size, crcHex, md5t, version, sha256, ok }
 state.ota        = { state, progress, message, failed, resultCRC, resultPayloadLength,
                      dangerBlocked, checksumMismatch, writeBackpressure }
    state: idle | entering | flashing | verifying | rebooting | done | failed
@@ -69,7 +69,8 @@ act.setTab(tab)            act.openSheet(route)      act.closeSheet()
 act.connect()              act.disconnect()
 act.refreshSwitches()      act.toggleSwitch(id, on)  act.allOff()   act.confirmV3(bool)
 act.selectFirmware(id)     act.setFlashAgree(bool)   act.setRetries(n)  act.setGapMs(n)
-act.importLocal(name,size) act.deleteLocal(name)     act.startFlash()
+act.importLocal(file)      act.deleteLocal(name)     act.startFlash()
+   // importLocal 收 File-like（name / size / arrayBuffer()），旧签名 (name, size) 仍兼容但条目不可刷
 act.setLogMode(mode)       act.setFollow(bool)       act.copyLog()  act.openShare()
 act.logDetail(bool)
 ```

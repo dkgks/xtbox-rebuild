@@ -21,35 +21,45 @@ function resetTransient() {
 }
 
 // ── 1. 选择固件 ────────────────────────────────────────────────────────
-function selectionBody(ctx, h) {
-  const f = ctx.state.firmware || {};
-  const bundled = f.bundled || [];
-  if (!f.bundledLoaded) {
-    return { body: h.empty('固件清单未加载'), foot: '' };
-  }
-  if (!bundled.length) {
-    return { body: h.empty('暂无内置固件'), foot: '' };
-  }
-  const selectedId = f.selected && f.selected.id;
-  const rows = bundled
-    .map((fw) => {
-      const isSel = fw.id === selectedId;
-      return `<div class="list__row" role="button" tabindex="0" data-testid="firmware.choice.${h.esc(
-        fw.id,
-      )}" data-action="select-firmware" data-id="${h.esc(fw.id)}" aria-pressed="${
-        isSel ? 'true' : 'false'
-      }">
+// 一个固件行：内置与本地共用同一结构，只有徽章文案来自条目自身
+function selectionRow(fw, selectedId, h) {
+  const id = fw.id || '';
+  const isSel = id !== '' && id === selectedId;
+  const text = fw.label || fw.name || '';
+  // 本地条目的分组固定写「本地」；内置条目若有缺失则退回「内置」
+  const group = fw.group || (fw.local ? '本地' : '内置');
+  // 本地条目可能拿不到 CRC32（内容没读到时是空串），空值就不硬拼一个假值
+  const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
+  const tid = id ? ` data-testid="firmware.choice.${h.esc(id)}"` : '';
+  return `<div class="list__row" role="button" tabindex="0"${tid} data-action="select-firmware" data-id="${h.esc(
+    id,
+  )}" aria-pressed="${isSel ? 'true' : 'false'}">
         <span class="stack">
-          <span class="list__text">${h.esc(fw.label)}</span>
-          <span><span class="badge">${h.esc(fw.group)}</span> <span class="mono muted">${h.esc(
+          <span class="list__text">${h.esc(text)}</span>
+          <span><span class="badge">${h.esc(group)}</span> <span class="mono muted">${h.esc(
             fw.size,
-          )} 字节 · CRC32 ${h.esc(fw.crcHex)}</span></span>
+          )} 字节${crc}</span></span>
           ${isSel ? h.status({ kind: 'ok', text: '当前选择' }) : ''}
         </span>
       </div>`;
-    })
-    .join('');
-  const footer = `<div class="muted">共 ${bundled.length} 个内置固件，结构预检通过 ${h.esc(
+}
+
+function selectionBody(ctx, h) {
+  const f = ctx.state.firmware || {};
+  const bundled = f.bundled || [];
+  const local = f.local || [];
+  // 内置清单没加载、本地也一条都没有，才算清单未就绪
+  if (!f.bundledLoaded && !local.length) {
+    return { body: h.empty('固件清单未加载'), foot: '' };
+  }
+  // 两份清单都空：确实没有可选固件
+  if (!bundled.length && !local.length) {
+    return { body: h.empty('暂无内置固件'), foot: '' };
+  }
+  const selectedId = (f.selected && f.selected.id) || '';
+  // 先内置、后本地
+  const rows = [...bundled, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const footer = `<div class="muted">共 ${bundled.length} 个内置固件、${local.length} 个本地固件，结构预检通过 ${h.esc(
     f.bundledVerified || 0,
   )} 个。选择一项即可返回，之后仍需核对车辆适配。</div>`;
   return { body: `<div class="stack">${rows}</div>${footer}`, foot: '' };
@@ -62,14 +72,15 @@ function preflightBody(ctx, h) {
   if (!fw) {
     return { body: h.empty('请先选择固件'), foot: '' };
   }
+  // 本地固件没有清单里的版本与 SHA-256：这两行空着就不显示，别留两行空值
   const kvRows = [
     h.kv('名称', fw.label),
     h.kv('分组', fw.group),
     h.kv('大小', `${fw.size} 字节`),
-    h.kv('CRC32', fw.crcHex, { mono: true }),
-    h.kv('完整性值', fw.md5t, { mono: true }),
-    h.kv('版本', fw.version, { mono: true }),
-    h.kv('SHA-256', fw.sha256, { mono: true }),
+    h.kv('CRC32', fw.crcHex || '—', { mono: true }),
+    h.kv('完整性值', fw.md5t || '—', { mono: true }),
+    fw.version ? h.kv('版本', fw.version, { mono: true }) : '',
+    fw.sha256 ? h.kv('SHA-256', fw.sha256, { mono: true }) : '',
   ].join('');
   const noteHtml = fw.note ? h.note(fw.note) : '';
   const p = (f.preflight && f.preflight[fw.id]) || null;
@@ -145,6 +156,10 @@ function fileBody(ctx, h) {
         const name = fw.name;
         const en = h.esc(name);
         const confirming = pendingDelete === name;
+        // 内容没读到时 CRC32 为空串，不显示假值；同时给一条重新导入的提示
+        const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
+        const bad =
+          fw.ok === false ? h.status({ kind: 'err', text: '文件内容未取到，请重新导入' }) : '';
         const confirmHtml = confirming
           ? h.btn({
               label: '确认删除',
@@ -156,7 +171,8 @@ function fileBody(ctx, h) {
           : '';
         return `<div class="list__row" data-testid="firmware.local.${en}">
           <span class="list__text">${en}</span>
-          <span class="mono muted">${h.esc(fw.size)} 字节</span>
+          <span class="mono muted">${h.esc(fw.size)} 字节${crc}</span>
+          ${bad}
           ${h.btn({
             label: '删除',
             kind: 'danger',
@@ -347,13 +363,25 @@ export function bind(root, ctx) {
     };
   }
 
-  // 导入本地固件（只取文件名与大小，不读文件内容）
+  // 导入本地固件：优先把整个文件交给状态层真读字节，没有 arrayBuffer 时退回旧签名
   const importInput = root.querySelector('[data-testid="firmware.import.file"]');
   if (importInput) {
-    importInput.onchange = () => {
+    importInput.onchange = async () => {
       const file = importInput.files && importInput.files[0];
       if (!file) return;
-      if (ctx.act && typeof ctx.act.importLocal === 'function') ctx.act.importLocal(file.name, file.size);
+      if (!ctx.act || typeof ctx.act.importLocal !== 'function') return;
+      try {
+        if (typeof file.arrayBuffer === 'function') {
+          await ctx.act.importLocal(file);
+        } else {
+          // 老浏览器没有 arrayBuffer()：只能记名字与大小，条目会被标为不可刷
+          ctx.act.importLocal(file.name, file.size);
+        }
+      } catch {
+        // 读取失败由状态层记日志并产出 ok:false 的条目，这里不留未处理异常
+      }
+      // 清空 value：同一个文件再选一次也要能触发 change
+      importInput.value = '';
     };
   }
 

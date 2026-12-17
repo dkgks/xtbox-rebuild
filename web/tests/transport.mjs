@@ -59,11 +59,12 @@ for (const entry of man.entries) {
 // ─────────────────────────────────────────────────────────────────────
 // B. 传输适配：假 BLE + 假 OTA
 // ─────────────────────────────────────────────────────────────────────
-function makeFake({ supported = true, cancel = false, flags = 0x12 } = {}) {
-  const calls = { write: [], flashOpts: null, connectOpts: null };
+function makeFake({ supported = true, cancel = false, flags = 0x12, failConnects = 0 } = {}) {
+  const calls = { write: [], flashOpts: null, connectOpts: null, connects: 0 };
   const device = { name: 'XiaoteBox-A1', gatt: {} };
   let deviceFlags = flags;
   let session = null;
+  let failLeft = failConnects;
 
   const BLE = {
     supported: () => supported,
@@ -76,6 +77,12 @@ function makeFake({ supported = true, cancel = false, flags = 0x12 } = {}) {
       return device;
     },
     async connect(d, opts) {
+      calls.connects += 1;
+      // 断线后的重连用同一个 device 再调 connect，这里可以按需要让它失败几次
+      if (calls.connects > 1 && failLeft > 0) {
+        failLeft -= 1;
+        throw new Error('GATT 连接失败');
+      }
       calls.connectOpts = opts;
       session = {
         __opts: opts,
@@ -127,7 +134,7 @@ function makeFake({ supported = true, cancel = false, flags = 0x12 } = {}) {
   return { BLE, OTA, calls, device, fetchImpl, getFlags: () => deviceFlags, getSession: () => session };
 }
 
-function newStore(extra = {}) {
+function newStore(extra = {}, depsExtra = {}) {
   const fake = makeFake(extra);
   const holder = {};
   // 用 holder 转一手：传输层要写日志，而 store 本身要等传输对象建好才能建
@@ -135,7 +142,7 @@ function newStore(extra = {}) {
     () => holder.store.getState(),
     (mut) => holder.store.setState(mut),
     (text, level, frame) => holder.store.log(text, level, frame),
-    { X, OTA: fake.OTA, BLE: fake.BLE, fetchImpl: fake.fetchImpl },
+    { X, OTA: fake.OTA, BLE: fake.BLE, fetchImpl: fake.fetchImpl, ...depsExtra },
   );
   holder.store = createStore({ transport: tx });
   return { store: holder.store, fake, tx };
@@ -250,15 +257,37 @@ function newStore(extra = {}) {
   ok('日志记录了开始刷写', s.logs.entries.some((e) => e.text.includes('开始刷写')));
 }
 
-// B8. 断线回调
+// B8. 断线回调：先自动重连，连不上才报失败（P3）
 {
-  const { store, fake } = newStore();
+  const { store, fake } = newStore({}, { reconnectDelays: [0, 0, 0] });
   await store.actions.connect();
   const sess = fake.getSession();
   sess.__opts.onDisconnect();
+  ok('断线后立即进入正在重连', store.getState().connection.status === 'reconnecting', store.getState().connection.status);
+  await new Promise((r) => setTimeout(r, 40));
   const s = store.getState();
-  ok('断线后状态为 failed', s.connection.status === 'failed', s.connection.status);
-  ok('断线给出中文提示', /断开/.test(s.connection.lastError), s.connection.lastError);
+  ok('假 BLE 重连成功后回到 ready', s.connection.status === 'ready', s.connection.status);
+  ok('重连用的是同一个盒子且不再弹选择器', fake.calls.connects === 2, String(fake.calls.connects));
+  ok('日志记录了重新连上', s.logs.entries.some((e) => e.text.includes('已重新连上')));
+
+  // 重连全部失败：给中文提示，停在 failed
+  const bad = newStore({ failConnects: 3 }, { reconnectDelays: [0, 0, 0] });
+  await bad.store.actions.connect();
+  bad.fake.getSession().__opts.onDisconnect();
+  await new Promise((r) => setTimeout(r, 40));
+  const s2 = bad.store.getState();
+  ok('三次重连都失败后状态为 failed', s2.connection.status === 'failed', s2.connection.status);
+  ok('重连失败给出中文提示', /断开/.test(s2.connection.lastError) && /重连/.test(s2.connection.lastError), s2.connection.lastError);
+  ok('重连次数有上限（1 次初连 + 3 次重试）', bad.fake.calls.connects === 4, String(bad.fake.calls.connects));
+
+  // 用户主动断开：不该再自动重连
+  const man = newStore({}, { reconnectDelays: [0, 0, 0] });
+  await man.store.actions.connect();
+  const msess = man.fake.getSession();
+  man.store.actions.disconnect();
+  msess.__opts.onDisconnect();
+  await new Promise((r) => setTimeout(r, 30));
+  ok('主动断开后不自动重连', man.fake.calls.connects === 1 && man.store.getState().connection.status === 'idle', `${man.fake.calls.connects}/${man.store.getState().connection.status}`);
 }
 
 // B9. 未连接直接读写
