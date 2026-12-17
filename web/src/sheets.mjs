@@ -11,7 +11,8 @@ const TITLES = {
   share: '导出日志',
 };
 
-// 删除确认与删除结果属于弹层内的临时界面状态（不进 store，随弹层关闭清空）
+// 删除确认与删除结果属于弹层内的临时界面状态（不进 store，随弹层关闭清空）。
+// pendingDelete 存条目的稳定键（优先 id），这样同名不同批次的条目不会互相顶掉确认态。
 let pendingDelete = null;
 let deleteResult = '';
 
@@ -20,28 +21,41 @@ function resetTransient() {
   deleteResult = '';
 }
 
+/** 本地条目的稳定键：有 id 用 id（local:<文件名>），没有就退回名字 */
+function localKey(fw) {
+  return (fw && (fw.id || fw.name)) || '';
+}
+
 // ── 1. 选择固件 ────────────────────────────────────────────────────────
-// 一个固件行：内置与本地共用同一结构，只有徽章文案来自条目自身
+// 一个固件行：内置与本地共用同一结构，只有徽章文案与状态来自条目自身
 function selectionRow(fw, selectedId, h) {
   const id = fw.id || '';
   const isSel = id !== '' && id === selectedId;
-  const text = fw.label || fw.name || '';
-  // 本地条目的分组固定写「本地」；内置条目若有缺失则退回「内置」
+  // 内容没读到的本地固件：留在列表里让人看见问题所在，但不给点（刷写前 state 侧也会拦）
+  const unusable = fw.ok === false;
   const group = fw.group || (fw.local ? '本地' : '内置');
   // 本地条目可能拿不到 CRC32（内容没读到时是空串），空值就不硬拼一个假值
   const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
   const tid = id ? ` data-testid="firmware.choice.${h.esc(id)}"` : '';
-  return `<div class="list__row" role="button" tabindex="0"${tid} data-action="select-firmware" data-id="${h.esc(
-    id,
-  )}" aria-pressed="${isSel ? 'true' : 'false'}">
-        <span class="stack">
-          <span class="list__text">${h.esc(text)}</span>
-          <span><span class="badge">${h.esc(group)}</span> <span class="mono muted">${h.esc(
-            fw.size,
-          )} 字节${crc}</span></span>
-          ${isSel ? h.status({ kind: 'ok', text: '当前选择' }) : ''}
-        </span>
-      </div>`;
+  const attrs = unusable
+    ? `${tid} aria-disabled="true"`
+    : `${tid} role="button" tabindex="0" data-action="select-firmware" data-id="${h.esc(
+        id,
+      )}" aria-pressed="${isSel ? 'true' : 'false'}"`;
+  const stateHtml = unusable
+    ? h.status({ kind: 'err', text: '文件内容未取到，请先重新导入' })
+    : isSel
+      ? h.status({ kind: 'ok', text: '当前选择' })
+      : '';
+  return `<div class="list__row"${attrs}>
+    <span class="stack">
+      <span class="list__text">${h.esc(fw.label || fw.name || '')}</span>
+      <span><span class="badge">${h.esc(group)}</span> <span class="mono muted">${h.esc(
+        fw.size,
+      )} 字节${crc}</span></span>
+      ${stateHtml}
+    </span>
+  </div>`;
 }
 
 function selectionBody(ctx, h) {
@@ -59,9 +73,10 @@ function selectionBody(ctx, h) {
   const selectedId = (f.selected && f.selected.id) || '';
   // 先内置、后本地
   const rows = [...bundled, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
-  const footer = `<div class="muted">共 ${bundled.length} 个内置固件、${local.length} 个本地固件，结构预检通过 ${h.esc(
-    f.bundledVerified || 0,
-  )} 个。选择一项即可返回，之后仍需核对车辆适配。</div>`;
+  const unusable = local.filter((fw) => fw.ok === false).length;
+  const hint = unusable ? `其中 ${unusable} 个本地固件文件内容没取到，不能选，请重新导入。` : '';
+  const okCount = h.esc(f.bundledVerified || 0);
+  const footer = `<div class="muted">共 ${bundled.length} 个内置固件、${local.length} 个本地固件，结构预检通过 ${okCount} 个。${hint}选择一项即可返回，之后仍需核对车辆适配。</div>`;
   return { body: `<div class="stack">${rows}</div>${footer}`, foot: '' };
 }
 
@@ -100,42 +115,19 @@ function preflightBody(ctx, h) {
   }
   const body = `<div class="stack">${kvRows}</div>${noteHtml}${preHtml}`;
   const foot =
-    h.btn({
-      label: '开始预检',
-      kind: 'primary',
-      testid: 'firmware.preflight.run',
-      action: 'run-preflight',
-    }) + h.btn({ label: '关闭', kind: 'secondary', action: 'close' });
+    h.btn({ label: '开始预检', kind: 'primary', testid: 'firmware.preflight.run', action: 'run-preflight' }) +
+    h.btn({ label: '关闭', kind: 'secondary', action: 'close' });
   return { body, foot };
 }
 
 // ── 3. 刷写参数 ────────────────────────────────────────────────────────
 function optionsBody(ctx, h) {
   const f = ctx.state.firmware || {};
-  const retries = h.field({
-    label: '每包重试',
-    name: 'flashRetries',
-    value: f.flashRetries,
-    type: 'number',
-    testid: 'firmware.retries',
-    min: 1,
-    max: 20,
-  });
-  const gap = h.field({
-    label: '包间延时',
-    name: 'flashGapMs',
-    value: f.flashGapMs,
-    type: 'number',
-    testid: 'firmware.gap',
-    min: 0,
-    max: 100,
-  });
-  const body = `<div class="stack">
-    ${retries}
-    <div class="muted">单包失败后重发次数，默认 8</div>
-    ${gap}
-    <div class="muted">安卓丢包时可设 10–20 毫秒，默认 0</div>
-  </div>`;
+  const retries = h.field({ label: '每包重试', name: 'flashRetries', value: f.flashRetries, type: 'number',
+    testid: 'firmware.retries', min: 1, max: 20 });
+  const gap = h.field({ label: '包间延时', name: 'flashGapMs', value: f.flashGapMs, type: 'number',
+    testid: 'firmware.gap', min: 0, max: 100 });
+  const body = `<div class="stack">${retries}<div class="muted">单包失败后重发次数，默认 8</div>${gap}<div class="muted">安卓丢包时可设 10–20 毫秒，默认 0</div></div>`;
   return { body, foot: '' };
 }
 
@@ -153,42 +145,34 @@ function fileBody(ctx, h) {
   } else {
     const rows = local
       .map((fw) => {
-        const name = fw.name;
-        const en = h.esc(name);
-        const confirming = pendingDelete === name;
+        const en = h.esc(fw.name);
+        const key = h.esc(localKey(fw));
+        const confirming = pendingDelete === localKey(fw);
         // 内容没读到时 CRC32 为空串，不显示假值；同时给一条重新导入的提示
         const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
         const bad =
           fw.ok === false ? h.status({ kind: 'err', text: '文件内容未取到，请重新导入' }) : '';
-        const confirmHtml = confirming
-          ? h.btn({
-              label: '确认删除',
-              kind: 'danger',
-              testid: 'firmware.local.delete.confirm',
-              action: 'local-delete-confirm',
-              extra: `data-name="${en}"`,
-            }) + h.btn({ label: '取消', kind: 'ghost', action: 'local-delete-cancel' })
-          : '';
+        // 状态标签放进竖排的 stack 里：窄屏只会让这一行变高，不会把右侧按钮挤到没地方
+        const buttons = confirming
+          ? h.btn({ label: '确认删除', kind: 'danger', testid: 'firmware.local.delete.confirm',
+              action: 'local-delete-confirm', extra: `data-delete-key="${key}"` }) +
+            h.btn({ label: '取消', kind: 'ghost', action: 'local-delete-cancel' })
+          : h.btn({ label: '删除', kind: 'danger', testid: `firmware.local.delete.${en}`,
+              action: 'local-delete', extra: `data-delete-key="${key}"` });
         return `<div class="list__row" data-testid="firmware.local.${en}">
-          <span class="list__text">${en}</span>
-          <span class="mono muted">${h.esc(fw.size)} 字节${crc}</span>
-          ${bad}
-          ${h.btn({
-            label: '删除',
-            kind: 'danger',
-            testid: `firmware.local.delete.${en}`,
-            action: 'local-delete',
-            extra: `data-name="${en}"`,
-          })}
-          ${confirmHtml}
-        </div>`;
+      <span class="stack">
+        <span class="list__text">${en}</span>
+        <span class="mono muted">${h.esc(fw.size)} 字节${crc}</span>
+        ${bad}
+      </span>
+      ${buttons}
+    </div>`;
       })
       .join('');
     listHtml = `<div class="stack">${rows}</div>`;
   }
   const resultHtml = deleteResult
-    ? `<div class="muted" data-testid="firmware.local.delete-result">已删除 ${h.esc(deleteResult)}</div>`
-    : '';
+    ? `<div class="muted" data-testid="firmware.local.delete-result">已删除 ${h.esc(deleteResult)}</div>` : '';
   return { body: `${input}${listHtml}${resultHtml}`, foot: '' };
 }
 
@@ -196,12 +180,8 @@ function fileBody(ctx, h) {
 function shareBody(ctx, h) {
   const desc = h.note('日志只在本机生成，导出会下载一个 .txt 文件');
   const foot =
-    h.btn({
-      label: '下载日志',
-      kind: 'primary',
-      testid: 'firmware.popup.share.download',
-      action: 'download-log',
-    }) + h.btn({ label: '复制到剪贴板', kind: 'secondary', action: 'copy-log' });
+    h.btn({ label: '下载日志', kind: 'primary', testid: 'firmware.popup.share.download',
+      action: 'download-log' }) + h.btn({ label: '复制到剪贴板', kind: 'secondary', action: 'copy-log' });
   return { body: desc, foot };
 }
 
@@ -221,12 +201,8 @@ export function render(ctx) {
   const h = ctx.h;
   const { body, foot } = BODIES[route](ctx, h);
   const title = TITLES[route];
-  const closeBtn = h.btn({
-    label: '关闭',
-    kind: 'ghost',
-    testid: `firmware.popup.close.${route}`,
-    action: 'close',
-  });
+  const closeBtn = h.btn({ label: '关闭', kind: 'ghost', testid: `firmware.popup.close.${route}`,
+    action: 'close' });
   return `<div class="sheet-backdrop" data-sheet="${route}">
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" data-testid="firmware.popup.${route}">
     <div class="sheet__head">
@@ -274,10 +250,8 @@ function downloadLog(text, filename) {
 // 删除确认需要即时刷新弹层内容（不依赖外部再次渲染）
 function refresh(root, ctx) {
   const html = render(ctx);
-  const backdrop =
-    root.classList && root.classList.contains('sheet-backdrop')
-      ? root
-      : root.querySelector && root.querySelector('.sheet-backdrop');
+  const backdrop = root.classList && root.classList.contains('sheet-backdrop')
+    ? root : root.querySelector && root.querySelector('.sheet-backdrop');
   if (!backdrop) return;
   const parent = backdrop.parentNode;
   if (parent && 'outerHTML' in backdrop) {
@@ -334,7 +308,7 @@ export function bind(root, ctx) {
     };
   });
 
-  // 选择固件：选中后关闭
+  // 选择固件：选中后关闭（内容没取到的本地条目没有这个动作，点了也不会进这里）
   root.querySelectorAll('[data-action="select-firmware"]').forEach((el) => {
     const pick = () => {
       if (ctx.act && typeof ctx.act.selectFirmware === 'function') ctx.act.selectFirmware(el.dataset.id);
@@ -371,12 +345,9 @@ export function bind(root, ctx) {
       if (!file) return;
       if (!ctx.act || typeof ctx.act.importLocal !== 'function') return;
       try {
-        if (typeof file.arrayBuffer === 'function') {
-          await ctx.act.importLocal(file);
-        } else {
-          // 老浏览器没有 arrayBuffer()：只能记名字与大小，条目会被标为不可刷
-          ctx.act.importLocal(file.name, file.size);
-        }
+        // 老浏览器没有 arrayBuffer()：只能记名字与大小，条目会被标为不可刷
+        if (typeof file.arrayBuffer === 'function') await ctx.act.importLocal(file);
+        else ctx.act.importLocal(file.name, file.size);
       } catch {
         // 读取失败由状态层记日志并产出 ok:false 的条目，这里不留未处理异常
       }
@@ -385,17 +356,21 @@ export function bind(root, ctx) {
     };
   }
 
-  // 本机固件删除：先确认，再删除
+  // 本机固件删除：先确认，再删除。确认态以稳定键为准，同名条目不会互相顶掉。
   root.querySelectorAll('[data-action="local-delete"]').forEach((el) => {
     el.onclick = () => {
-      pendingDelete = el.dataset.name;
+      pendingDelete = el.dataset.deleteKey || '';
       deleteResult = '';
       refresh(root, ctx);
     };
   });
   root.querySelectorAll('[data-action="local-delete-confirm"]').forEach((el) => {
     el.onclick = () => {
-      const name = el.dataset.name;
+      const key = el.dataset.deleteKey || '';
+      const local = (ctx.state && ctx.state.firmware && ctx.state.firmware.local) || [];
+      const hit = local.find((fw) => localKey(fw) === key);
+      // 找不到条目（状态已变）就按 local:<文件名> 反推名字，交给状态层再判一次
+      const name = (hit && hit.name) || key.replace(/^local:/, '');
       pendingDelete = null;
       deleteResult = name;
       if (ctx.act && typeof ctx.act.deleteLocal === 'function') ctx.act.deleteLocal(name);
@@ -413,8 +388,7 @@ export function bind(root, ctx) {
   if (downloadBtn) {
     downloadBtn.onclick = () => {
       const entries = (ctx.state && ctx.state.logs && ctx.state.logs.entries) || [];
-      const text = entries.map(formatEntry).join('\n');
-      downloadLog(text, logFilename());
+      downloadLog(entries.map(formatEntry).join('\n'), logFilename());
     };
   }
   const copyBtn = root.querySelector('[data-action="copy-log"]');

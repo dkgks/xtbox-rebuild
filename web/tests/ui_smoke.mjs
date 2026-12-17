@@ -131,7 +131,12 @@ st.firmware.preflight = {
     notes: ['前 256 字节不参与 CRC 校验'],
   },
 };
-st.firmware.local = [{ name: 'my-local.bin', size: 53816, ok: true }];
+st.firmware.local = [
+  // 一条可用的本地固件（带 id，删除确认以 id 为键）
+  { id: 'local:my-local.bin', name: 'my-local.bin', size: 53816, ok: true, crcHex: 'ABCD1234' },
+  // 一条内容没取到的（只可能是老浏览器或读失败）：要留在列表里但不可选
+  { id: 'local:broken.bin', name: 'broken.bin', size: 3, ok: false, crcHex: '' },
+];
 st.logs.mode = 'detailed';
 st.logs.detailOpen = true;
 st.logs.hasCopied = true;
@@ -237,6 +242,25 @@ else fails.push('刷写进度未按 42% 渲染');
 // 原始帧只在详细模式出现
 if (out.diagnostics.includes('55 aa 82 02 00 01 02 86')) pass += 1;
 else fails.push('详细模式未显示原始帧');
+
+// 本地固件：删除按钮必须带稳定键（删除确认以 id 为键，同名条目不会互相顶掉）
+if (/data-delete-key="local:my-local\.bin"/.test(out.sheets)) pass += 1;
+else fails.push('本地固件删除按钮缺少 data-delete-key');
+
+// 内容没取到的本地固件：留在列表里给人看见，但不许点选
+{
+  const broken = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:broken\.bin"[^>]*>/);
+  if (!broken) {
+    fails.push('内容没取到的本地固件在选择弹层里没渲染出来');
+  } else if (!/aria-disabled="true"/.test(broken[0]) || /data-action/.test(broken[0])) {
+    fails.push(`内容没取到的本地固件仍可点选：${broken[0].slice(0, 140)}`);
+  } else {
+    pass += 1;
+  }
+  const good = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:my-local\.bin"[^>]*>/);
+  if (good && /data-action="select-firmware"/.test(good[0]) && !/aria-disabled/.test(good[0])) pass += 1;
+  else fails.push(`可用的本地固件行不能选择：${good ? good[0].slice(0, 140) : '未找到'}`);
+}
 
 // 中文文案抽查（防止出现英文占位）
 for (const [label, html] of Object.entries({ 连接: out.connection, 固件: out.firmware, 开关: out.switches, 诊断: out.diagnostics })) {
