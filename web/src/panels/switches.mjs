@@ -1,4 +1,4 @@
-// web/src/panels/switches.mjs —— 「3. 辅助功能开关」面板。
+// web/src/panels/switches.mjs —— 「辅助功能开关」面板。
 // 移植自 XiaoteBox/UI/ContentView+Switches.swift：
 //   状态徽章 → 头卡（读取当前开关 / 全部关闭 / V3 固件确认）→ 按组开关卡 → 新增功能卡。
 // 数据一律来自 ctx.state；写操作只经 ctx.act。
@@ -182,7 +182,7 @@ function headerCard(ctx, ready) {
     v3Controls(ctx, ready),
   ].join('');
 
-  return h.card({ title: '3. 辅助功能开关', testid: 'switches.header-card', body });
+  return h.card({ title: '辅助功能开关', testid: 'switches.header-card', body });
 }
 
 /** 一组开关一张卡：main + additions 各自独立成条目 */
