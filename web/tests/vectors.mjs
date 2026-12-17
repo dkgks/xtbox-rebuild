@@ -85,7 +85,7 @@ eq('CRC32(A1_stock).totalNumber', crcA1.totalNumber, 190);
 eq('CRC32(A1_stock).totalLength', crcA1.totalLength, 48572);
 eq('CRC32(A1_stock).unprotectedPrefix', crcA1.unprotectedPrefix, 256);
 
-// 12 个固件 CRC 与清单一致
+// 所有内置固件 CRC 与清单一致
 const man = JSON.parse(readFileSync(path.join(FW, 'manifest.json'), 'utf8'));
 let crcOk = 0;
 for (const ent of man.entries) {
@@ -97,7 +97,7 @@ for (const ent of man.entries) {
   if (hdr !== ent.md5t) bad.push(`md5t 不符 ${ent.file}：头 ${hdr}，清单 ${ent.md5t}`);
   if (data.length !== ent.size) bad.push(`size 不符 ${ent.file}`);
 }
-ok('12 个固件 CRC 全部一致', crcOk === 12, `一致 ${crcOk}/12`);
+ok(`${man.entries.length} 个固件 CRC 全部一致`, crcOk === man.entries.length, `一致 ${crcOk}/${man.entries.length}`);
 
 // ── 6. 状态页解码（48 字节镜像）────────────────────────────────────────
 const img = new Array(48).fill(0);

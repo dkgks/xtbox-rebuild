@@ -1,7 +1,7 @@
 // web/tests/transport.mjs —— 传输层验收（node，无需真机）
 //
 // 两件事：
-//   A. 预检口径：用真实的 12 个固件字节，逐项核对 fw/manifest.json 的声明；
+//   A. 预检口径：用真实的全部内置固件字节，逐项核对 fw/manifest.json 的声明；
 //   B. 传输适配：用假的 BLE / OTA 走一遍连接、读开关、写开关、全部关闭、刷写、断线，
 //      验证状态机与「反向位 / 互斥 / 读回」这些容易写错的细节。
 
@@ -35,7 +35,7 @@ function ok(name, cond, extra = '') {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// A. 预检口径：12 个真实固件 vs 清单
+// A. 预检口径：真实内置固件 vs 清单
 // ─────────────────────────────────────────────────────────────────────
 const man = JSON.parse(readFileSync(path.join(WEB, 'fw/manifest.json'), 'utf8'));
 for (const entry of man.entries) {

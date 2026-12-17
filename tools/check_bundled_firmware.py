@@ -3,7 +3,7 @@
 """check_bundled_firmware.py —— 校验 App 内置固件与内置目录代码是否一致
 
 做三件事：
-  1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 12 条元数据
+  1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 11 条元数据
   2. 按官方口径重算 XiaoteBox/Resources/Firmware/*.bin 的 CRC32 / md5t / 长度
   3. 与工作台清单 web/fw/manifest.json（可选）三方对齐
 
@@ -129,8 +129,8 @@ def main() -> int:
             print(f"  ✓ {rec['file']}  {len(data)} B  CRC {crc}  md5t {mt}")
 
     print(f"\n合计 {len(items)} 个 / {total} 字节")
-    if items and len(items) != 12:
-        print("⚠️ 条目数不是 12")
+    if items and len(items) != 11:
+        print("⚠️ 条目数不是 11")
         bad += 1
     extra = set(f for f in os.listdir(FW_DIR) if f.endswith(".bin")) - {r["file"] for r in items}
     if extra:

@@ -334,8 +334,8 @@ extension ContentView {
 
     struct FwGroup { let title: String; let items: [XiaoteBoxEngine.Firmware] }
 
-    private static let fwGroupOrder = ["★ 推荐先用", "实验版·表盘兼容",
-                                      "V-R4 系（不连官方表盘）", "测试版 V3 / V1", "官方与回退"]
+    private static let fwGroupOrder = ["测试版 V3 / V1", "★ 推荐先用", "实验版·表盘兼容",
+                                      "V-R4 系（不连官方表盘）", "官方与回退"]
 
     private var fwTotalBytes: Int { engine.bundledFirmware.reduce(0) { $0 + $1.size } }
 

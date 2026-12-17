@@ -11,9 +11,21 @@
     "offset": "0x25A",
     "length": 16
   },
-  "count": 12,
-  "totalBytes": 653224,
+  "count": 11,
+  "totalBytes": 598820,
   "entries": [
+    {
+      "id": "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix",
+      "file": "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix.bin",
+      "label": "测试版V3",
+      "group": "测试版",
+      "size": 54260,
+      "crcHex": "EE4770A5",
+      "md5t": "2ED8E7BAE4833F1D",
+      "sha256": "a647b97d2864e3058e57226851fe755be94c6faf8fa1f4fa6181e4a957b8b02a",
+      "version": "MCU_V1.1.49_261105",
+      "note": "测试版，谨慎刷写，有变砖和失去保修的风险"
+    },
     {
       "id": "mcu_1.1.49_dialcompat_unlocked",
       "file": "mcu_1.1.49_dialcompat_unlocked.bin",
@@ -49,30 +61,6 @@
       "sha256": "e3560b8ce08166d8596e4cb161dd3482ebd56470d25e06a6e2d58714ec416237",
       "version": "MCU_V1.1.49_261105",
       "note": "官方原版固件，完全未改动。任何问题都可以刷回这一版。"
-    },
-    {
-      "id": "mcu_1.1.49_dialcompat_1130_eap331_log_persist_gog_fix",
-      "file": "mcu_1.1.49_dialcompat_1130_eap331_log_persist_gog_fix.bin",
-      "label": "测试版V3+日志",
-      "group": "测试版",
-      "size": 54404,
-      "crcHex": "93B2A32C",
-      "md5t": "0CBD1A251F653F02",
-      "sha256": "f8378ecf102412f7c5120a772d79b7ea33ee9fc4f403399d7be5cf3b699553e9",
-      "version": "MCU_V1.1.49_261105",
-      "note": "在测试版V3基础上加装调试日志通道；页面「设备调试日志」面板可看固件内部状态（flags/钩子命中/mux/层级）。其余补丁完全相同。谨慎刷写。"
-    },
-    {
-      "id": "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix",
-      "file": "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix.bin",
-      "label": "测试版V3",
-      "group": "测试版",
-      "size": 54260,
-      "crcHex": "EE4770A5",
-      "md5t": "2ED8E7BAE4833F1D",
-      "sha256": "a647b97d2864e3058e57226851fe755be94c6faf8fa1f4fa6181e4a957b8b02a",
-      "version": "MCU_V1.1.49_261105",
-      "note": "测试版，谨慎刷写，有变砖和失去保修的风险"
     },
     {
       "id": "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist",

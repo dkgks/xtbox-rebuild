@@ -4,7 +4,7 @@
 检查三件事：
   1. web/fw/*.bin 与 XiaoteBox/Resources/Firmware/ 同名文件逐字节相同（sha256），
      且 size / crcHex / md5t 与 XTFirmwareCatalog.swift、web/fw/manifest.json 三方一致；
-     0x258 头长 == 文件长度；总数 12、总字节 653224。
+     0x258 头长 == 文件长度；总数 11、总字节 598820。
   2. web/fw/manifest.json 与 XTFirmwareCatalog.swift 逐字段一致（标签/备注/分组/顺序）。
   3. web/vendor/ 三个文件 sha256 与原厂镜像一致（未被改动）。
 
@@ -24,8 +24,8 @@ WEB_FW = ROOT / "fw"
 MANIFEST = WEB_FW / "manifest.json"
 VENDOR = ROOT / "vendor"
 
-EXPECT_COUNT = 12
-EXPECT_BYTES = 653224
+EXPECT_COUNT = 11
+EXPECT_BYTES = 598820
 
 # 与镜像 SUMS256.txt 一致的 vendor 指纹
 VENDOR_SHA256 = {
