@@ -60,8 +60,8 @@ final class XiaoteBoxEngine: ObservableObject {
         case stale
     }
 
-    /// 默认预选固件：稳定版·表盘兼容（保留官方版本号 1.1.49、支持官方表盘、已实车验证）
-    static let defaultFirmwareID = "mcu_1.1.49_dialcompat"
+    /// 默认预选固件：测试版 V3（无日志版）
+    static let defaultFirmwareID = "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix"
 
     struct Firmware: Identifiable, Equatable {
         let id: String

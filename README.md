@@ -67,7 +67,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | **蓝牙连接** | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
 | **七项功能开关** | 按位含义显示并读写，写前读取、写后完整回读校验，只有回读匹配才报成功 |
 | **OTA 刷写** | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
-| **内置固件** | **12 个固件**（合计 653,224 B）随包分发，装上即可点选刷写，每个都过长度 / CRC32 / md5t 三重校验 |
+| **内置固件** | **11 个固件**（合计 598,820 B）随包分发，装上即可点选刷写，每个都过长度 / CRC32 / md5t 三重校验 |
 | **导入本地固件** | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
 | **诊断与日志** | 中文关键事件与原始收发分层显示，支持跟随暂停、复制与导出；「文件」App / Finder 可直接访问 App 本机目录 |
 
@@ -79,7 +79,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 <tr>
 <td width="25%" align="center"><img src="docs/assets/screenshots/01-连接.jpg" alt="连接"><br><sub><b>连接</b><br>扫描、自动连接、设备信息</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>七项功能位读写，写后回读</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>12 个内置 + 本机导入</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>11 个内置 + 本机导入</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="诊断"><br><sub><b>诊断</b><br>中文事件与原始收发分层</sub></td>
 </tr>
 </table>
@@ -113,7 +113,7 @@ flowchart LR
 │  ├─ App/XiaoteBoxApp.swift   @main
 │  ├─ Core/                    UUID·帧·CRC32·开关位·状态页·OTA 帧·BLE 队列·引擎
 │  ├─ UI/                      ContentView（四板块 + 底部 Dock）· 文件选择 · 日志分享
-│  └─ Resources/               Info.plist · Assets.xcassets · 12 个内置固件
+│  └─ Resources/               Info.plist · Assets.xcassets · 11 个内置固件
 ├─ tools/                      回归用例、固件校验、IPA 补丁与 UI 测试
 ├─ scripts/make-ipa.sh         本地未签名打包
 ├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
@@ -121,6 +121,7 @@ flowchart LR
 ├─ .gitattributes              固件 .bin 等按二进制处理，杜绝 eol 归一改坏字节
 ├─ docs/                       安装使用、文档索引、参考
 ├─ docs/build-log/             逐版设计与修复记录（归档，回溯用）
+├─ web/                        浏览器版：原厂协议库 + 11 固件 + 协议向量（不参与 Xcode 构建）
 └─ .github/workflows/          quick / full 出包流程 + 月度哨兵 + 秒级 preflight
 ```
 
@@ -184,7 +185,7 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ### 回归
 
 ```bash
-python3 tools/check_bundled_firmware.py     # 12 个内置固件的长度 / CRC32 / md5t
+python3 tools/check_bundled_firmware.py     # 11 个内置固件的长度 / CRC32 / md5t
 scripts/bump-version.sh --check             # 版本号三处是否一致（CI 用的是这条）
 python3 scripts/publish-release.py --dry-run  # 发版预演，只打计划不发请求
 ```
@@ -209,14 +210,14 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 触发线
 
-出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight。
+出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md` 或 `docs/**` 的提交不触发构建（仍跑 Preflight）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
 
 ### 最近一次验收
 
 v2.0.26.2 构建自 `42cfac7a`，2.0 (26)。此后到现在的提交都只改文档，不动代码、不产出 Release。
 
-- **完整 UI 验收** [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，`build` 任务 23 步全过、`release` 任务按预期跳过，22 分 13 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,299,264 B，即 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2)。
-- 产物 arm64 未签名，12 个内置固件共 653,224 字节与源码逐字节一致。
+- **完整 UI 验收** [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，`build` 任务 23 步全过，22 分 13 秒；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,299,264 字节，即 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2)。
+- 产物 arm64 未签名，11 个内置固件共 598,820 字节与源码逐字节一致。
 - **push 触发的 quick** [run 49515941401](https://github.com/yige5d/XTBox-refresh/actions/runs/49515941401)：`839b86a2`，23 步全过，`build` 任务 4 分 3 秒（排队约 5 分钟后起跑）；前一次 [run 49506795457](https://github.com/yige5d/XTBox-refresh/actions/runs/49506795457)（`2fbb6bba`，第 2 次尝试通过，3 分 33 秒；首次尝试排队 15 分钟后被 GitHub 侧取消，同一 run 重跑，不新增 run）。
 - 上两轮：`db849dea` [run 49473909075](https://github.com/yige5d/XTBox-refresh/actions/runs/49473909075)（23 步，14 分 47 秒）、`cde4a803` [run 48990736330](https://github.com/yige5d/XTBox-refresh/actions/runs/48990736330)（24 步，20 分 08 秒）。
 
@@ -235,13 +236,14 @@ v2.0.26.2 构建自 `42cfac7a`，2.0 (26)。此后到现在的提交都只改文
 | 范围 | 授权 |
 | --- | --- |
 | **App 源码**：`XiaoteBox/` 下的 Swift 与资源声明、`XiaoteBox.xcodeproj/`、`project.yml`、`scripts/`、`tools/` | **MIT**，可自由使用、修改、分发与商业使用 |
-| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 12 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
+| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 11 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
 
 完整条款见 [LICENSE](LICENSE)。本工程为独立开发，与设备厂商无隶属关系，不含厂商授权代码；仅在**自己拥有的盒子**上使用，固件文件与刷写过程由使用者自行负责。
 
 ## 文档
 
 - [文档索引](docs/README.md) —— 全部文档一览
+- [网页版刷写台](web/README.md) —— 浏览器版方案、原厂协议库来源与当前状态（在线地址 <https://yige5d.github.io/XTBox-refresh/>）
 - [安装与使用](docs/安装与使用.md) · [GitHub Actions](docs/GitHub-Actions-从零开始.md) · [没有 Mac 怎么编译](docs/没有Mac怎么编译.md)
 - [版本记录](docs/版本记录.md) —— 逐版改动、失败定位与耗时对照
 - [发版清单](docs/发版清单.md) —— 六步流程，发版前照这个走

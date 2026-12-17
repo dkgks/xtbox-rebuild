@@ -24,9 +24,18 @@ on:
     # 注意这里跑的是完整 quick（含出包），不只是核心回归——出包步骤顺带验证
     # lipo arm64 与包内固件，等于每次 push 都做一次端到端体检。
     branches: [main]
+    # 纯文档提交不触发构建：README / docs 下的 markdown 与截图不影响任何可执行产物。
+    # 不排除 .github/**、scripts/**、tools/**：改 CI 或回归脚本本身就该跑一次。
+    # 文档提交仍走 Preflight（那边没有 path 过滤，秒级）。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     # PR 也跑 quick：自己合并也走 PR 时，CI 记录留在 PR 上，比翻 Actions 列表清楚。
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
 
 concurrency:
   # 事件名并入 group：dispatch 与 schedule 分属不同组，月度哨兵与手动出包不再互相取消（哨兵跑在 refs/heads/main 上，若不区分事件名会被当成同一组的重复运行）。
@@ -38,15 +47,10 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 60
-    # 只读：构建过程不需要写权限。发版拆到独立的 release job（仅 tag 触发）才有 write，
-    # 这样 push / PR / 月度哨兵这些高频触发都拿不到写 token，缩小被利用面。
+    # 只读：构建过程不需要写权限。发版走本地 scripts/publish-release.py（人工核对 size / sha256
+    # 后才发），工作流里没有任何写权限——push / PR / 月度哨兵 / 手动 dispatch 都拿不到写 token。
     permissions:
       contents: read
-    outputs:
-      # 包名与版本只在这里解析一次（Info.plist 单一来源），release job 直接复用，
-      # 不再二次推导，避免两处逻辑漂移。
-      version_short: ${{ steps.version.outputs.short }}
-      ipa_name: ${{ steps.version.outputs.ipa }}
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -403,8 +407,8 @@ jobs:
           N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
           BYTES=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
           echo "包内固件：$N 个 / $BYTES 字节"
-          if [ "$N" != "12" ]; then echo "::error::固件数量应为 12，实际 $N"; exit 1; fi
-          if [ "$BYTES" != "653224" ]; then echo "::error::固件总字节应为 653224，实际 $BYTES"; exit 1; fi
+          if [ "$N" != "11" ]; then echo "::error::固件数量应为 11，实际 $N"; exit 1; fi
+          if [ "$BYTES" != "598820" ]; then echo "::error::固件总字节应为 598820，实际 $BYTES"; exit 1; fi
 
           # 数量与总字节只是必要条件，不是充分条件：换掉一个等长文件、或两个文件
           # 对调内容，两者都不变。所以逐个比 SHA-256，同时覆盖文件名、数量与内容。
@@ -417,7 +421,7 @@ jobs:
           fi
           echo "包内固件逐文件 SHA-256 与源码一致："
           cat /tmp/fw_pkg.txt
-          echo "✅ 12 个内置固件已随 App 打包，且逐文件校验一致"
+          echo "✅ 11 个内置固件已随 App 打包，且逐文件校验一致"
 
       - name: Verify app size
         if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}
@@ -445,31 +449,3 @@ jobs:
             build/ModuleCache.noindex
             build/SDKStatCaches.noindex
           key: ${{ runner.os }}-${{ runner.arch }}-xiaote-box-modules-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ github.run_id }}
-
-  release:
-    # 发版单独成一个 job：只有它是 tag 触发时才存在，也只有它拿 contents: write。
-    # build job 因此可以全程只读——push / PR / 月度哨兵这些高频路径都不持有写 token。
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
-        with:
-          name: xiaote-box-${{ needs.build.outputs.version_short }}-unsigned-ipa
-
-      - name: Verify downloaded asset
-        run: |
-          set -euo pipefail
-          ls -la
-          # 变被动为主动：真正的包名由 build 解析 Info.plist 得来，这里用同一来源断言，
-          # 避免 artifact 名与文件不一致时把错包发出去。
-          test -f "${{ needs.build.outputs.ipa_name }}"
-          echo "资产：${{ needs.build.outputs.ipa_name }} $(wc -c < "${{ needs.build.outputs.ipa_name }}") 字节"
-
-      - name: Release on tag
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
-        with:
-          files: ${{ needs.build.outputs.ipa_name }}

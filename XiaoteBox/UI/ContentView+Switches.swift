@@ -29,7 +29,7 @@ extension ContentView {
 
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
-                        Text("3. 辅助功能开关")
+                        Text("辅助功能开关")
                             .font(.title3.weight(.bold)).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)

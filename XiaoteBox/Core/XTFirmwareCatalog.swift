@@ -26,8 +26,18 @@ enum XTFirmwareCatalog {
     /// bundle 内的固件目录名（与工程里 Resources/Firmware 对应）
     static let bundleFolder = "Firmware"
 
-    /// 展示顺序：能直接用的在前，回滚备份在后
+    /// 展示顺序：测试版 V3 置顶并默认选中，能直接用的在前，回滚备份在后
     static let all: [XTFirmwareMeta] = [
+        XTFirmwareMeta(
+            id: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix",
+            file: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix.bin",
+            label: "测试版V3",
+            group: "测试版",
+            size: 54260,
+            crcHex: "EE4770A5",
+            md5t: "2ED8E7BAE4833F1D",
+            note: "测试版，谨慎刷写，有变砖和失去保修的风险"
+        ),
         XTFirmwareMeta(
             id: "mcu_1.1.49_dialcompat_unlocked",
             file: "mcu_1.1.49_dialcompat_unlocked.bin",
@@ -57,26 +67,6 @@ enum XTFirmwareCatalog {
             crcHex: "0BF2721F",
             md5t: "030788716432B472",
             note: "官方原版固件，完全未改动。任何问题都可以刷回这一版。"
-        ),
-        XTFirmwareMeta(
-            id: "mcu_1.1.49_dialcompat_1130_eap331_log_persist_gog_fix",
-            file: "mcu_1.1.49_dialcompat_1130_eap331_log_persist_gog_fix.bin",
-            label: "测试版V3+日志",
-            group: "测试版",
-            size: 54404,
-            crcHex: "93B2A32C",
-            md5t: "0CBD1A251F653F02",
-            note: "在测试版V3基础上加装调试日志通道；页面「设备调试日志」面板可看固件内部状态（flags/钩子命中/mux/层级）。其余补丁完全相同。谨慎刷写。"
-        ),
-        XTFirmwareMeta(
-            id: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix",
-            file: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix.bin",
-            label: "测试版V3",
-            group: "测试版",
-            size: 54260,
-            crcHex: "EE4770A5",
-            md5t: "2ED8E7BAE4833F1D",
-            note: "测试版，谨慎刷写，有变砖和失去保修的风险"
         ),
         XTFirmwareMeta(
             id: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist",

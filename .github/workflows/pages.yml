@@ -1,0 +1,84 @@
+# 把 web/ 这一份纯静态页面发布到 GitHub Pages（gh-pages 分支）。
+#
+# 为什么不用 actions/deploy-pages（官方 Pages 部署动作）：
+# 那套需要 pages: write + id-token: write，并且依赖仓库侧「Source: GitHub Actions」的配置；
+# 这里只要求 contents: write，用 GITHUB_TOKEN 把目录推到 gh-pages 分支，仓库设置里
+# Source 选 gh-pages 分支即可，权限面最小。
+#
+# 首次生效前必须在仓库设置里启用一次（工作流自己做不到这件事）：
+#   Settings → Pages → Build and deployment → Source = Deploy from a branch → 分支 gh-pages / 根目录
+#   或用 API：POST /repos/{owner}/{repo}/pages  body {"source":{"branch":"gh-pages","path":"/"}}
+# 页面地址形如 https://<owner>.github.io/<repo>/（web/index.html 即站点根页）。
+#
+# 只发布 web/ 这一层：仓库根下的 iOS 工程、scripts/ 等开发资产不进来。
+# （web/tests 与 web/tools 随 web/ 一起发布，都是公开的纯文本，没有敏感内容。）
+name: Pages
+run-name: Pages (${{ github.event_name }})
+
+on:
+  push:
+    branches: [main]
+    # 只有网页本体或本工作流自身变化才发布；改 Swift / 脚本 / 文档不触发，
+    # 避免每次 push 都白推一遍 gh-pages。
+    paths:
+      - 'web/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+# 只用 GITHUB_TOKEN 推分支，不需要 pages / id-token 等其它权限。
+permissions:
+  contents: write
+
+concurrency:
+  # 固定组名 pages：同一时刻只允许一次发布，新的 push 直接取消进行中的旧运行，
+  # 避免两个运行同时 force-push gh-pages 互相覆盖（后完成的可能是旧内容）。
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Stage web/ into public/
+        run: |
+          set -euo pipefail
+          # rsync 而非 cp：--delete 保证 public/ 与 web/ 完全一致，
+          # 上次删掉的文件不会残留在站点里（runner 每次都是干净的，这里是为语义明确）。
+          # ubuntu-latest 自带 rsync，无需额外安装步骤。
+          mkdir -p public
+          rsync -a --delete web/ public/
+          # Jekyll 默认忽略下划线开头的文件和目录，vendor 里就有这类资源被吃掉过；
+          # .nojekyll 关掉 Jekyll 处理，静态文件原样发布。
+          touch public/.nojekyll
+          echo "待发布文件： $(find public -type f | wc -l | tr -d ' ') 个"
+          echo "总字节： $(du -sh public | awk '{print $1}')"
+          # 根页必须在，否则推上去是个空站点，宁可在这里失败。
+          if [ ! -f public/index.html ]; then
+            echo "::error::web/index.html 不存在，无法作为 Pages 根页发布"
+            exit 1
+          fi
+
+      - name: Push to gh-pages
+        env:
+          # 显式传入：下面 git remote 的 URL 里引用它，不落盘、不进 shell 历史。
+          # Actions 对 secrets 有日志掩码，URL 里的 token 不会被打出来。
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd public
+          # 每次一个孤立提交：gh-pages 只承载当前一份静态产物，
+          # 不需要历史（历史只会让仓库随每次发布线性膨胀）。
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git add -A
+          # 内容完全没变时 git commit 会非零退出，用 --allow-empty 让「无变化」也算成功；
+          # 这样同一份页面的重复 dispatch 不会红叉。
+          git commit -q --allow-empty -m "Deploy web/ to GitHub Pages (${GITHUB_SHA:0:7})"
+          # 强制推送：本地提交与远端 gh-pages 无共同祖先（每次都是孤儿提交），不加 --force 会被拒。
+          git push --force origin gh-pages
+          echo "✅ 已发布到 gh-pages：$(git rev-parse --short HEAD)"
