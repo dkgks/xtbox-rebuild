@@ -243,7 +243,7 @@ v2.0.26.2 构建自 `42cfac7a`，2.0 (26)。此后到现在的提交都只改文
 ## 文档
 
 - [文档索引](docs/README.md) —— 全部文档一览
-- [网页版刷写台](web/README.md) —— 浏览器版方案、原厂协议库来源与 P0 状态
+- [网页版刷写台](web/README.md) —— 浏览器版方案、原厂协议库来源与当前状态（在线地址 <https://yige5d.github.io/XTBox-refresh/>）
 - [安装与使用](docs/安装与使用.md) · [GitHub Actions](docs/GitHub-Actions-从零开始.md) · [没有 Mac 怎么编译](docs/没有Mac怎么编译.md)
 - [版本记录](docs/版本记录.md) —— 逐版改动、失败定位与耗时对照
 - [发版清单](docs/发版清单.md) —— 六步流程，发版前照这个走

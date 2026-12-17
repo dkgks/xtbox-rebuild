@@ -2,7 +2,9 @@
 
 浏览器版「Xiaote Box 2.0」：连盒子、读状态、拨开关、刷固件。
 
-**当前阶段：P3（本地固件真实导入、刷后回读、断线自动重连）已完成；下一步是发布到 GitHub Pages（P4）。**
+**在线地址：<https://yige5d.github.io/XTBox-refresh/>**（GitHub Pages，`main` 上 `web/**` 有改动就自动发布）。
+
+**当前阶段：P4 完成——本地固件真实导入、刷后回读、断线自动重连（P3）已入库，页面已发布。**
 页面按浏览器能力选传输：支持 Web Bluetooth 就连真机，不支持则退回模拟（页头明示「模拟传输」）；
 加 `?mock=1` 可强制模拟。**真机尚未实测**——蓝牙链路按原厂库与 App 同代逻辑编排，等有盒子再收。
 本目录不参与 Xcode 构建（`project.yml` 只收 `XiaoteBox/`），也不进 App 包。
@@ -112,7 +114,16 @@ GOG 反向位（bit3 为 0 时开关显示为开）；刷写进度 42%；诊断�
 - **顺带修掉 P2 的一处遗留**：内置固件清单此前只在模拟传输里加载，真机模式下选择弹层会显示「固件清单未加载」。
   现在清单加载在 `createStore` 里做，与传输无关。
 
-## 尚未做（P4 起）
+## 发布（P4）
 
-- P4：GitHub Pages 发布——`.github/workflows/pages.yml` 已写好（把 `web/` 推到 `gh-pages` 分支），
-  但仓库里要先在 Settings → Pages 把 Source 设为 `gh-pages` 分支一次，页面才会出现（见该文件头部注释）。
+- `.github/workflows/pages.yml`：`main` 上 `web/**` 或该工作流自身有改动时，把 `web/` 用 rsync 摊到 `public/`
+  （附 `.nojekyll`），再以孤儿提交强推到 `gh-pages` 分支。只给 `contents: write`，不依赖 Pages 专用动作。
+- 仓库侧的 Pages Source 已设为 `gh-pages` 分支（一次性设置，之后工作流自己维护内容）。
+- 页面全部用相对路径（`./src/...`、`./fw/manifest.json` 经 `import.meta.url` 解析），所以 `/XTBox-refresh/` 子路径下可用。
+- 首次发布后已用无头浏览器在公网地址验过：页面渲染、三个原厂库加载、内置清单 12 条、预检跑通。
+  线上没有 Web Bluetooth 时自动退回模拟传输（页头会写「模拟传输」）。
+
+## 还没做的
+
+- 真机实测：蓝牙链路按原厂库与 App 同代逻辑编排，等有盒子再收紧。
+- 本地固件字节只在当前页面内存里，刷新即丢；如需跨刷新保留，要另做 IndexedDB 存储。
