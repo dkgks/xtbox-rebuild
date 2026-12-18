@@ -76,7 +76,7 @@ struct ContentView: View {
     }
 
     @Environment(\.dynamicTypeSize) var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @StateObject var ble = XiaoteBoxBLE()
     @StateObject var engine = XiaoteBoxEngine()
     @State var tab: DockTab
@@ -96,6 +96,8 @@ struct ContentView: View {
     @State var logExportErrorMessage = ""
     @State var showLogExportError = false
     @State var showV3FirmwareConfirmation = false
+    @State var showAllOffConfirmation = false
+    @State var showExtendedDiagnostics = false
     @State var logDetailPresented = false
     @State var openLogAfterTabChange = false
     @State var followLog = true
@@ -167,6 +169,7 @@ struct ContentView: View {
             sheet = nil
             pendingSheet = nil
             showV3FirmwareConfirmation = false
+            showAllOffConfirmation = false
         }
         .onChange(of: engine.selectedFirmware) { firmware in
             flashAgree = false
@@ -174,7 +177,25 @@ struct ContentView: View {
             if sheet == .selection { sheet = nil }
         }
         .onChange(of: ble.state) { state in
-            if state != .ready { showV3FirmwareConfirmation = false }
+            if state != .ready {
+                showV3FirmwareConfirmation = false
+                showAllOffConfirmation = false
+            }
+        }
+        .onChange(of: engine.otaMessage) { message in
+            guard engine.otaState == .idle else { return }
+            if engine.otaFailed {
+                AppHaptics.error()
+            } else if message.contains("固件更新完成") {
+                AppHaptics.success()
+            }
+        }
+        .onChange(of: engine.stateFeedback) { feedback in
+            switch feedback {
+            case .success: AppHaptics.success()
+            case .failure: AppHaptics.error()
+            default: break
+            }
         }
         .sheet(item: $sheet, onDismiss: sheetDidDismiss) { route in
             sheetContent(route)
@@ -257,8 +278,14 @@ struct ContentView: View {
                 Spacer(minLength: 8)
                 Text("Xiaote Box 2.0").font(.caption).foregroundStyle(Theme.dim)
             }
-            StatusLabel(text: ble.state.text, symbol: connectionSymbol, color: connectionColor)
-                .accessibilityIdentifier("connection.status")
+            ZStack(alignment: .leading) {
+                StatusLabel(text: ble.state.text, symbol: connectionSymbol, color: connectionColor)
+                    .id(ble.state.text)
+                    .transition(.opacity)
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: ble.state.text)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("connection.status")
         }
         .padding(.horizontal, AppLayout.pageInset)
         .padding(.top, 12).padding(.bottom, 12)

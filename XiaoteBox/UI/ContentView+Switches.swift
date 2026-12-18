@@ -54,7 +54,7 @@ extension ContentView {
                     } else {
                         HStack(spacing: 10) {
                             readSwitchesButton.layoutPriority(1)
-                            allOffButton.frame(width: 132)
+                            allOffButton
                         }
                     }
 
@@ -62,7 +62,8 @@ extension ContentView {
                         .font(.footnote).foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                     feedbackView(engine.stateFeedback, identifier: "switch-state-feedback")
-                    feedbackView(engine.bulkSwitchFeedback, identifier: "switch-all-off-feedback")
+                    feedbackView(engine.bulkSwitchFeedback, identifier: "switch-all-off-feedback",
+                                 haptics: true)
                 }
                 .padding(AppLayout.cardInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,6 +92,17 @@ extension ContentView {
             .padding(.horizontal, AppLayout.pageInset).padding(.bottom, 20)
         }
         .accessibilityIdentifier("switches.content")
+        .confirmationDialog("确认关闭全部功能开关？", isPresented: $showAllOffConfirmation,
+                            titleVisibility: .visible) {
+            Button("全部关闭", role: .destructive) {
+                guard !deviceOperationBusy, !otaBusy else { return }
+                Task { await engine.allOff() }
+            }
+            .accessibilityIdentifier("switch-all-off-confirm")
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。")
+        }
     }
 
     private var readSwitchesButton: some View {
@@ -110,10 +122,14 @@ extension ContentView {
 
     private var allOffButton: some View {
         Button {
-            Task { await engine.allOff() }
+            AppHaptics.warning()
+            showAllOffConfirmation = true
         } label: {
-            Text(engine.allOffBusy ? "正在关闭…" : "全部关闭")
-                .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
+            HStack(spacing: 8) {
+                if engine.allOffBusy { ProgressView().controlSize(.small).tint(Theme.err) }
+                Text(engine.allOffBusy ? "正在关闭…" : "全部关闭")
+            }
+            .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
         }
         .buttonStyle(DestructiveButtonStyle())
         .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
@@ -192,7 +208,8 @@ extension ContentView {
                 StatusLabel(text: "需确认当前固件", symbol: "info.circle", color: Theme.dim)
             }
             feedbackView(engine.switchFeedback[item.id] ?? .idle,
-                         identifier: "switch-feedback-\(item.id)")
+                         identifier: "switch-feedback-\(item.id)",
+                         haptics: true)
         }
         .accessibilityElement(children: .contain)
     }
@@ -212,16 +229,24 @@ extension ContentView {
 
     @ViewBuilder private func switchControl(_ item: SwitchItem) -> some View {
         if let value = engine.recognizedSwitchValue(item.id) {
-            Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
-                guard requested != value else { return }
-                Task { await engine.toggle(item.id) }
-            }))
-            .labelsHidden().tint(Theme.accent)
-            .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
-            .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
-            .accessibilityLabel(item.label)
-            .accessibilityHint("仅修改此项，结果以盒子回读为准")
-            .accessibilityIdentifier("feature-switch-\(item.id)")
+            HStack(spacing: 6) {
+                if engine.pendingSwitch == item.id {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
+                Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
+                    guard requested != value else { return }
+                    AppHaptics.selection()
+                    Task { await engine.toggle(item.id) }
+                }))
+                .labelsHidden().tint(Theme.accent)
+                .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+                .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
+                .accessibilityLabel(item.label)
+                .accessibilityHint("仅修改此项，结果以盒子回读为准")
+                .accessibilityIdentifier("feature-switch-\(item.id)")
+            }
         } else {
             Text("—").font(.body.weight(.medium)).foregroundStyle(Theme.dim)
                 .frame(width: 52, height: AppLayout.minimumHitSize)
@@ -231,22 +256,35 @@ extension ContentView {
         }
     }
 
-    @ViewBuilder func feedbackView(_ feedback: XiaoteBoxEngine.OperationFeedback,
-                                          identifier: String) -> some View {
-        if let message = feedback.message {
-            HStack(alignment: .top, spacing: 8) {
-                switch feedback {
-                case .working: ProgressView().controlSize(.small)
-                case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
-                case .failure: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.err)
-                case .idle: EmptyView()
+    func feedbackView(_ feedback: XiaoteBoxEngine.OperationFeedback,
+                      identifier: String,
+                      haptics: Bool = false) -> some View {
+        Group {
+            if let message = feedback.message {
+                HStack(alignment: .top, spacing: 8) {
+                    switch feedback {
+                    case .working: ProgressView().controlSize(.small)
+                    case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.ok)
+                    case .failure: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.err)
+                    case .idle: EmptyView()
+                    }
+                    Text(message).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(message).fixedSize(horizontal: false, vertical: true)
+                .font(.footnote)
+                .foregroundStyle(feedback.isFailure ? Theme.err : Theme.dim)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(identifier)
+                .transition(.opacity)
             }
-            .font(.footnote)
-            .foregroundStyle(feedback.isFailure ? Theme.err : Theme.dim)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(identifier)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: feedback)
+        .onChange(of: feedback) { newValue in
+            guard haptics else { return }
+            switch newValue {
+            case .success: AppHaptics.success()
+            case .failure: AppHaptics.error()
+            default: break
+            }
         }
     }
 }
