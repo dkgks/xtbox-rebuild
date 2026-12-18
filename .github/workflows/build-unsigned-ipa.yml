@@ -53,7 +53,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Resolve version from Info.plist
         id: version
@@ -141,7 +141,7 @@ jobs:
 
       - name: Upload core regression evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: xiaote-box-core-regression-evidence
           path: |
@@ -152,7 +152,7 @@ jobs:
 
       - name: Restore compiler module cache
         if: ${{ inputs.build_mode == 'full' }}
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -338,7 +338,7 @@ jobs:
 
       - name: Upload UI simulator regression evidence
         if: ${{ always() && inputs.build_mode == 'full' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: xiaote-box-firmware-ui-regression
           path: |
@@ -430,7 +430,7 @@ jobs:
           du -sh check/Payload/XiaoteBox.app
           du -sh "$IPA_NAME"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: ${{ !cancelled() && steps.verify_binary.outcome == 'success' && steps.verify_firmware.outcome == 'success' }}
         with:
           name: xiaote-box-${{ steps.version.outputs.short }}-unsigned-ipa
@@ -439,7 +439,7 @@ jobs:
 
       - name: Save compiled module cache
         if: ${{ !cancelled() && inputs.build_mode == 'full' && steps.compile_ui.outcome == 'success' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
         with:
