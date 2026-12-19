@@ -1,0 +1,104 @@
+/* 由 web/tools/gen_tokens.py 从 XiaoteBox/UI/ContentView+Components.swift 生成，勿手改。
+   Theme 的每个语义色有明/暗/明-高对比/暗-高对比四种取值，这里映射成 CSS 变量。 */
+
+:root {
+  --xt-bg: #F2F4F7;
+  --xt-card: #FFFFFF;
+  --xt-card2: #E9EEF5;
+  --xt-line: #D9E0E9;
+  --xt-text: #16202B;
+  --xt-text-body: #243447;
+  --xt-dim: #536173;
+  --xt-accent: #1D4ED8;
+  --xt-ok: #176A35;
+  --xt-ok-bg: #EAF7EE;
+  --xt-warn: #855000;
+  --xt-warn-bg: #FFF4D6;
+  --xt-err: #B42318;
+  --xt-err-bg: #FFF0EE;
+  --xt-button: #2563EB;
+  --xt-on-primary: #FFFFFF;
+  --xt-page-inset: 16px;
+  --xt-card-inset: 16px;
+  --xt-maximum-width: 720px;
+  --xt-minimum-hit-size: 44px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --xt-bg: #0B0F14;
+    --xt-card: #131A22;
+    --xt-card2: #1A2532;
+    --xt-line: #344359;
+    --xt-text: #E6EDF3;
+    --xt-text-body: #CAD6E3;
+    --xt-dim: #9EADBF;
+    --xt-accent: #60A5FA;
+    --xt-ok: #4ADE80;
+    --xt-ok-bg: #102B1D;
+    --xt-warn: #FBBF24;
+    --xt-warn-bg: #30230E;
+    --xt-err: #FF8A80;
+    --xt-err-bg: #341B1B;
+    --xt-button: #2563EB;
+    --xt-on-primary: #FFFFFF;
+    --xt-page-inset: 16px;
+    --xt-card-inset: 16px;
+    --xt-maximum-width: 720px;
+    --xt-minimum-hit-size: 44px;
+    color-scheme: dark;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --xt-bg: #F2F4F7;
+    --xt-card: #FFFFFF;
+    --xt-card2: #E9EEF5;
+    --xt-line: #7B8797;
+    --xt-text: #000000;
+    --xt-text-body: #000000;
+    --xt-dim: #344155;
+    --xt-accent: #123BB4;
+    --xt-ok: #176A35;
+    --xt-ok-bg: #EAF7EE;
+    --xt-warn: #855000;
+    --xt-warn-bg: #FFF4D6;
+    --xt-err: #B42318;
+    --xt-err-bg: #FFF0EE;
+    --xt-button: #2563EB;
+    --xt-on-primary: #FFFFFF;
+    --xt-page-inset: 16px;
+    --xt-card-inset: 16px;
+    --xt-maximum-width: 720px;
+    --xt-minimum-hit-size: 44px;
+    color-scheme: light;
+  }
+}
+
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root {
+    --xt-bg: #0B0F14;
+    --xt-card: #131A22;
+    --xt-card2: #1A2532;
+    --xt-line: #8092AA;
+    --xt-text: #FFFFFF;
+    --xt-text-body: #FFFFFF;
+    --xt-dim: #CBD5E1;
+    --xt-accent: #93C5FD;
+    --xt-ok: #4ADE80;
+    --xt-ok-bg: #102B1D;
+    --xt-warn: #FBBF24;
+    --xt-warn-bg: #30230E;
+    --xt-err: #FF8A80;
+    --xt-err-bg: #341B1B;
+    --xt-button: #2563EB;
+    --xt-on-primary: #FFFFFF;
+    --xt-page-inset: 16px;
+    --xt-card-inset: 16px;
+    --xt-maximum-width: 720px;
+    --xt-minimum-hit-size: 44px;
+    color-scheme: dark;
+  }
+}
