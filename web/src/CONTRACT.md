@@ -47,11 +47,11 @@ export function bind(root, ctx) {}
 state.connection = { status, deviceName, firmwareVersion, maxWriteLength, lastError, mock }
    status: idle | scanning | connecting | discovering | ready | failed
 state.switches   = { flags, intentFlags, channel, support, isVr4, isR3b, status, pendingSwitch,
-                     isReading, readStage, allOffBusy, r79Unlocked, feedback }
+                     isReading, readStage, allOffBusy, r79Unlocked, feedback, lastFeedback }
    channel: none | v5 | covert | legacy ; support: unknown | v3 | full
    status: null 或 { flags, flagsBits, diag, diagBits, diag2, diag2Bits, ckGood, can3fdBus,
                      inj293, inj3fdSet, inj3fdClear, txFail, cnt293Can1, cnt293Can2, cnt3fdCan1, epas }
-state.firmware   = { bundled[], bundledLoaded, bundledVerified, selected, preflight{}, local[], flashAgree, flashRetries, flashGapMs }
+state.firmware   = { bundled[], bundledLoaded, bundledVerified, selected, preflight{}, preflighting, local[], flashAgree, flashRetries, flashGapMs }
    bundled[i] = { id, file, label, group, size, crcHex, md5t, sha256, version, note, bundled:true }
    preflight[id] = { ok, items:[{label, expect, actual, ok}], notes:[string] }
    local[i] = { id:'local:<文件名>', name, file, label, group:'本地', local:true, size, crcHex, md5t, version, sha256, ok }
@@ -59,7 +59,7 @@ state.ota        = { state, progress, message, failed, resultCRC, resultPayloadL
                      dangerBlocked, checksumMismatch, writeBackpressure }
    state: idle | entering | flashing | verifying | rebooting | done | failed
 state.logs       = { mode: summary|detailed, follow, hasCopied, entries:[{time, level, text, frame}], detailOpen }
-state.ui         = { tab, sheet, v3Confirm }
+state.ui         = { tab, sheet, v3Confirm, allOffConfirm }
 ```
 
 ## 可调用的动作
@@ -67,7 +67,8 @@ state.ui         = { tab, sheet, v3Confirm }
 ```
 act.setTab(tab)            act.openSheet(route)      act.closeSheet()
 act.connect()              act.disconnect()
-act.refreshSwitches()      act.toggleSwitch(id, on)  act.allOff()   act.confirmV3(bool)
+act.refreshSwitches()      act.toggleSwitch(id, on)  act.requestAllOff()  act.cancelAllOff()  act.allOff()
+act.confirmV3(bool)        act.requestV3()           act.cancelV3()       act.clearV3()
 act.selectFirmware(id)     act.setFlashAgree(bool)   act.setRetries(n)  act.setGapMs(n)
 act.importLocal(file)      act.deleteLocal(name)     act.startFlash()
    // importLocal 收 File-like（name / size / arrayBuffer()），旧签名 (name, size) 仍兼容但条目不可刷
@@ -78,7 +79,7 @@ act.logDetail(bool)
 ## 硬性要求
 
 1. **只用 `ui.mjs` 的助手或下列既有 class 产 HTML**，不写 `<style>`、不加新 class、不改 `base.css`：
-   `panel card card__head card__title card__badge card__body btn btn--primary btn--secondary btn--danger btn--ghost btn-row status status--ok|warn|err|dim|accent kv kv__k kv__v field field__label field__row input check check__text switch-row switch-row__text switch-row__label switch-row__desc switch-row__toggle progress progress__track progress__bar progress__label list list__row list__time list__text note note--warn|err|ok sheet sheet__head sheet__title sheet__head .sheet__close sheet__body sheet__foot stack grid muted mono badge sr-only`
+   `panel card card__head card__title card__badge card__body btn btn--primary btn--secondary btn--danger btn--ghost btn-row status status--ok|warn|err|dim|accent kv kv__k kv__v field field__label field__row input check check__text switch-row switch-row__text switch-row__label switch-row__desc switch-row__toggle progress progress__track progress__bar progress__label list list__row list__time list__text note note--warn|err|ok sheet sheet__head sheet__title sheet__head .sheet__close sheet__body sheet__foot stack grid muted mono badge sr-only disclosure disclosure__summary disclosure__body log-head log-controls log-mode log-scroll`
 2. **所有用户可见文案用简体中文**，与 Swift 原文案一致（不要自己润色改写）；只有协议标识（UUID、`0x293`、CRC 十六进制、文件名）保留原文。
 3. **标识必须与 Swift 一致**（`data-testid`），按下表逐条落实，名字一个字符都不能变：
    - connection：`connection.search`、`connection.status`、`connection.content`

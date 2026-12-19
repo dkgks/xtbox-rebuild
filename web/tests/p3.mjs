@@ -187,6 +187,11 @@ const file0 = new File([Buffer.from(bytes0)], 'local_test.bin');
   const e = await store.actions.importLocal(file0);
   store.actions.selectFirmware(e.id);
   store.actions.setFlashAgree(true);
+  // 没预检时不能开始刷写
+  await store.actions.startFlash();
+  ok('未预检不能开始刷写', fake.calls.flashBytes === null);
+  ok('未预检时写中文日志', store.getState().logs.entries.some((l) => l.text.includes('预检未通过，不能开始刷写')));
+  await store.actions.preflightFirmware();
   const beforeVersions = fake.calls.readVersions;
   await store.actions.startFlash();
   const s = store.getState();
@@ -251,6 +256,24 @@ const file0 = new File([Buffer.from(bytes0)], 'local_test.bin');
   const { store } = newStore();
   const e = await store.actions.importLocal(new File([Buffer.from([1, 2, 3])], 'tiny.bin'));
   ok('太短的文件标为不可用', e.ok === false && e.size === 3);
+}
+
+// A9. 复制日志：真的写入剪贴板，而不是只改按钮文案
+{
+  const { store } = newStore();
+  let copied = null;
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText: async (text) => { copied = text; } } },
+    configurable: true,
+  });
+  store.log('复制测试日志', 'info', '55 aa');
+  const okCopy = await store.actions.copyLog();
+  ok('复制日志返回成功', okCopy === true);
+  ok('剪贴板收到日志文本', typeof copied === 'string' && copied.includes('复制测试日志') && copied.includes('55 aa'));
+  ok('复制后 hasCopied 为 true', store.getState().logs.hasCopied === true);
+  if (prevDesc) Object.defineProperty(globalThis, 'navigator', prevDesc);
+  else delete globalThis.navigator;
 }
 
 console.log(`P3 验收：通过 ${pass} / 失败 ${fails.length}`);

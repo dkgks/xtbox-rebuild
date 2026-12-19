@@ -20,13 +20,20 @@ const BUSY = new Set(['scanning', 'connecting', 'discovering', 'reconnecting']);
 const OTA_BUSY = new Set(['entering', 'flashing', 'verifying', 'rebooting']);
 
 // 各状态下的说明文案，取自 Swift 的 linkHint（失败态由 lastError 单独提示）
-function hintFor(status) {
+function hintFor(status, mock) {
+  if (mock) {
+    if (status === 'ready') {
+      return '模拟演示中：写入只改变演示状态，不会操作真实盒子。需要真机请用支持 Web Bluetooth 的 Chrome / Edge 或 iOS 的 Bluefy 打开。';
+    }
+    if (status === 'failed') return '';
+    return '当前为模拟演示模式：不会连接真实盒子。需要真机请用支持 Web Bluetooth 的 Chrome / Edge 或 iOS 的 Bluefy 打开。';
+  }
   switch (status) {
     case 'scanning':
       return '正在搜索附近的盒子，将自动连接第一个匹配设备。';
     case 'connecting':
     case 'discovering':
-      return '正在准备通信，请保持 App 在前台。';
+      return '正在准备通信，请保持页面在前台。';
     case 'reconnecting':
       return '连接意外断开，正在用同一台盒子重试；保持盒子通电并靠近手机。';
     case 'ready':
@@ -47,9 +54,20 @@ export function render(ctx) {
   const busy = BUSY.has(status);
   const isReady = status === 'ready';
   const otaBusy = OTA_BUSY.has(ota.state);
+  const mock = !!c.mock;
 
   // ── 连接卡片 ────────────────────────────────────────────────────────
   let body = h.status({ kind: badge.kind, text: badge.text, testid: 'connection.status' });
+
+  if (mock) {
+    body += h.note(
+      isReady
+        ? '模拟演示模式：以下设备与数据均为演示，不会连接真实盒子。'
+        : '当前为模拟演示模式：不会连接真实盒子。',
+      'warn',
+      'connection.mock-note',
+    );
+  }
 
   if (isReady) {
     body += h.kv('设备', c.deviceName || '—');
@@ -67,31 +85,61 @@ export function render(ctx) {
     body += h.note(c.lastError || '连接失败', 'err');
   }
 
-  const hint = hintFor(status);
+  const hint = hintFor(status, mock);
   if (hint) body += h.note(hint);
 
   if (isReady) {
-    body += h.btn({
+    body += `<div class="btn-row">${h.btn({
       label: '断开连接',
       kind: 'secondary',
       testid: 'connection.search',
       action: 'disconnect',
       disabled: otaBusy,
-    });
+    })}${h.btn({
+      label: '刷新状态',
+      kind: 'secondary',
+      testid: 'connection.refresh',
+      action: 'refresh',
+      disabled: otaBusy || !!state.switches.isReading,
+    })}</div>`;
+  } else if (busy) {
+    body += `<div class="btn-row">${h.btn({
+      label: badge.text + '…',
+      kind: 'primary',
+      testid: 'connection.search',
+      disabled: true,
+    })}${h.btn({
+      label: status === 'reconnecting' ? '停止重连' : '取消连接',
+      kind: 'secondary',
+      testid: 'connection.cancel',
+      action: 'disconnect',
+      disabled: otaBusy,
+    })}</div>`;
   } else {
     body += h.btn({
-      label: '选择盒子并连接',
+      label: mock ? '开始模拟演示' : '选择盒子并连接',
       kind: 'primary',
       testid: 'connection.search',
       action: 'connect',
-      disabled: busy || otaBusy,
+      disabled: otaBusy,
     });
   }
 
-  // ── 说明卡片 ────────────────────────────────────────────────────────
+  // ── 使用须知卡片 ────────────────────────────────────────────────────
+  const safety = `<details class="disclosure">
+    <summary>查看完整测试须知</summary>
+    <div class="stack disclosure__body">
+      <p class="muted">测试前必做：① 车辆停稳、挂 P 档、空载；② 选封闭场地或空旷路段，不要在公共道路或车流密集处测试；③ 车上不要坐人（尤其不要坐后排）；④ 先确认原厂功能与仪表显示一切正常，再逐项开启。</p>
+      <p class="muted">测试中：① 一次只开一个功能，确认表现正常再开下一个；② 行车中禁止操作手机、禁止刷写固件，需要操作请先停车；③ 任何一步出现异常，立即停止测试，关闭对应开关并回退固件。</p>
+      <p class="muted">红绿灯自动启停、绿灯续行等辅助驾驶实验功能，仅限在封闭场地内做功能验证。实际效果取决于固件与车辆条件。需要恢复官方原版时，使用官方 App 或官方小程序恢复原厂版本。</p>
+      <p class="muted">建议每次测试前后记录一次车辆状态，便于核对仪表、报警与续航变化。</p>
+    </div>
+  </details>`;
   const help = h.card({
-    title: '说明',
+    title: '使用须知',
     body:
+      safety +
+      h.note('操作前先停稳车辆、挂 P 档。刷写时保持页面在前台，等待盒子完成并重连。') +
       h.note('需在支持 Web Bluetooth 的浏览器中打开：安卓请使用 Chrome 或 Edge，iOS 请使用 Bluefy。') +
       h.note('页面必须通过 HTTPS 访问，或在 localhost 下打开；否则浏览器不会提供蓝牙连接能力。'),
   });
@@ -104,19 +152,17 @@ export function render(ctx) {
 
 export function bind(root, ctx) {
   if (!root) return;
-  const buttons = root.querySelectorAll('[data-testid="connection.search"]');
-  for (const button of buttons) {
+  const act = (ctx && ctx.act) || {};
+  for (const button of root.querySelectorAll('[data-action]')) {
     button.addEventListener('click', () => {
       if (button.disabled) return;
-      const act = (ctx && ctx.act) || {};
-      const current =
-        (ctx && ctx.state && ctx.state.connection && ctx.state.connection.status) || 'idle';
-      const action =
-        button.dataset.action || (current === 'ready' ? 'disconnect' : 'connect');
+      const action = button.dataset.action;
       if (action === 'disconnect') {
         if (typeof act.disconnect === 'function') act.disconnect();
       } else if (action === 'connect') {
         if (typeof act.connect === 'function') act.connect();
+      } else if (action === 'refresh') {
+        if (typeof act.refreshSwitches === 'function') act.refreshSwitches();
       }
     });
   }

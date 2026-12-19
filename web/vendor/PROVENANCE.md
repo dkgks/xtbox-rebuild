@@ -34,8 +34,8 @@
 | md5t | 读固件头 `0x25A..0x269` 的 16 个 ASCII（**不是**算 MD5） | 同 | 一致 |
 | OTA | `0x72/02` info → `0x72/03` 逐包（包长 256）→ `0x72/04` 取校验 | 同 | 一致 |
 
-12 个固件（`web/fw/*.bin`）与 `XiaoteBox/Resources/Firmware/` 逐字节相同
-（sha256 12/12 一致，总数 12 个 / 653224 字节）。
+11 个固件（`web/fw/*.bin`）与 `XiaoteBox/Resources/Firmware/` 逐字节相同
+（sha256 11/11 一致，总数 11 个 / 598820 字节）。
 
 ## 为什么不采用另一份镜像
 

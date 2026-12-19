@@ -66,23 +66,23 @@ function summaryCard(ctx, fw) {
     : empty('尚未选择固件，请先选择一个固件再开始刷写。');
 
   const list = fwState.bundled || [];
-  const verified =
-    fw && fw.bundled && list.length > 0 && fwState.bundledVerified === list.length
+  const loaded =
+    list.length > 0
       ? status({
-          kind: 'ok',
-          text: `内置固件已校验 ${fwState.bundledVerified}/${list.length}`,
+          kind: 'accent',
+          text: `内置固件清单已加载 ${list.length} 个`,
         })
       : '';
 
   const body = `<div class="stack">
     ${rows}
-    ${verified}
+    ${loaded}
     <div class="btn-row">
       ${btn({
         label: '选择固件',
         kind: 'secondary',
         testid: 'firmware.trigger.selection',
-        disabled: busy,
+        disabled: busy || !!fwState.preflighting,
       })}
     </div>
   </div>`;
@@ -124,10 +124,12 @@ function blockReason(state) {
   const fwState = state.firmware;
   if (isBusy(ota)) return '正在刷写，请等待完成。';
   if (state.connection.status !== 'ready') return '先连接盒子，再开始刷写。';
+  if (fwState.preflighting) return '正在预检，请等待完成。';
   const fw = fwState.selected;
   if (!fw) return '请先选择固件。';
   const pf = fwState.preflight[fw.id];
-  if (pf && pf.ok === false) return '预检未通过，请查看详情或更换固件。';
+  if (!pf) return '请先完成预检，再开始刷写。';
+  if (!pf.ok) return '预检未通过，请查看详情或更换固件。';
   if (!fwState.flashAgree) return '请先核对适配并确认刷写须知。';
   return null;
 }
@@ -156,9 +158,10 @@ function opsCard(ctx) {
   const body = `<div class="stack">
     <div class="btn-row">
       ${btn({
-        label: '预检与说明',
+        label: state.firmware.preflighting ? '正在预检…' : '预检与说明',
         kind: 'secondary',
         testid: 'firmware.trigger.preflight',
+        disabled: busy || !!state.firmware.preflighting,
       })}
       ${btn({
         label: '刷写参数',
@@ -190,7 +193,7 @@ function opsCard(ctx) {
     ${reason != null ? note(reason, '', 'firmware.block-reason') : ''}
     ${warn != null ? note(warn, 'warn', 'firmware.warning') : ''}
     ${note('刷写期间不支持中止 —— 中途断电或退出会写坏固件。请保持前台等它跑完。')}
-    ${note('刷写时保持前台。完成后盒子会重启并短暂断开，App 将自动重连并刷新状态。')}
+    ${note('刷写时保持前台。完成后盒子会重启并短暂断开，页面将自动重连并刷新状态。')}
   </div>`;
 
   return card({

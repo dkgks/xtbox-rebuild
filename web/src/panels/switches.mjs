@@ -24,9 +24,40 @@ const SUPPORT_LABELS = {
   full: '通用固件',
 };
 
+const OTA_BUSY_STATES = ['entering', 'flashing', 'verifying', 'rebooting'];
+
+function otaBusy(state) {
+  return !!(state && state.ota && OTA_BUSY_STATES.includes(state.ota.state));
+}
+
+function switchBusy(state) {
+  const sw = (state && state.switches) || {};
+  return otaBusy(state) || !!sw.isReading || !!sw.pendingSwitch || !!sw.allOffBusy;
+}
+
 /** 连接完成才允许读写 */
 function isReady(state) {
   return state.connection.status === 'ready';
+}
+
+/** 已识别的功能位：基础五项；EAP / 召唤必须由用户确认专属固件后才开放 */
+function recognizedMask(state, flag) {
+  const sw = state.switches || {};
+  if (!isReady(state) || !sw.status) return 0;
+  if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return 0;
+  const basic =
+    (flag.AP_293 || 0) |
+    (flag.TLSSC_3FD || 0) |
+    (flag.DND || 0) |
+    (flag.GOG || 0) |
+    (flag.GOG_GATE || 0);
+  const v3 = sw.support === 'v3' ? (flag.EAP || 0) | (flag.SUMMON || 0) : 0;
+  return basic | v3;
+}
+
+function isRecognized(state, id, flag) {
+  const bit = flag[id] || 0;
+  return !!bit && (recognizedMask(state, flag) & bit) === bit;
 }
 
 /** 反向位：GOG 的位为 0 表示「开」；其余位为 1 表示「开」 */
@@ -66,18 +97,33 @@ function stateBadge(h, state) {
 /** 单行开关（含实验性徽章、专属固件提示） */
 function switchRowHtml(ctx, item, ready) {
   const h = ctx.h;
-  const sw = ctx.state.switches;
+  const state = ctx.state;
+  const sw = state.switches;
   const checked = switchChecked(item.id, sw.intentFlags, ctx.flag);
-  const disabled = !ready || sw.pendingSwitch === item.id || gateClosed(item.id, sw.intentFlags, ctx.flag);
+  const recognized = isRecognized(state, item.id, ctx.flag);
+  const disabled =
+    !ready ||
+    switchBusy(state) ||
+    !recognized ||
+    sw.pendingSwitch === item.id ||
+    gateClosed(item.id, sw.intentFlags, ctx.flag);
   const badge = item.experimental
     ? `<div class="btn-row"><span class="badge">实验性</span></div>`
     : '';
   const row = h.switchRow({ item, checked, disabled, testid: `feature-switch-${item.id}` });
-  const fw = item.specialFirmware ? h.note('需专属固件', 'warn') : '';
+  let fw = '';
+  if (item.specialFirmware) {
+    fw = h.note(
+      sw.support === 'v3'
+        ? '需专属固件（已确认 V3 能力）'
+        : '需专属固件：请先确认专属固件',
+      'warn',
+    );
+  }
   return `${badge}${row}${fw}`;
 }
 
-/** 头卡里的轻提示（读取中 / 写入中 / 全部关闭中） */
+/** 头卡里的轻提示（读取中 / 写入中 / 全部关闭中 / 最近一次操作反馈） */
 function busyNotes(ctx) {
   const h = ctx.h;
   const sw = ctx.state.switches;
@@ -89,6 +135,10 @@ function busyNotes(ctx) {
     const item = all.find((x) => x.id === sw.pendingSwitch);
     out.push(h.note(`正在写入：${item ? item.label : sw.pendingSwitch}…`));
   }
+  if (sw.lastFeedback && sw.lastFeedback.text) {
+    const kind = sw.lastFeedback.kind === 'err' ? 'err' : sw.lastFeedback.kind === 'ok' ? 'ok' : '';
+    out.push(h.note(sw.lastFeedback.text, kind, 'switch-feedback'));
+  }
   return out.join('');
 }
 
@@ -96,6 +146,7 @@ function busyNotes(ctx) {
 function v3Controls(ctx, ready) {
   const h = ctx.h;
   const sw = ctx.state.switches;
+  const busy = switchBusy(ctx.state);
   const out = [];
 
   if (sw.support === 'v3') {
@@ -104,11 +155,10 @@ function v3Controls(ctx, ready) {
         label: '清除固件确认',
         testid: 'switch-v3-reset',
         action: 'v3-reset',
-        disabled: !ready || sw.allOffBusy,
+        disabled: !ready || busy,
       })}</div>`,
     );
     out.push(`<p class="muted">本次连接的专属固件类型已由你确认。</p>`);
-    out.push(`<div data-role="v3-note" hidden></div>`);
     return `<div class="stack">${out.join('')}</div>`;
   }
 
@@ -119,7 +169,7 @@ function v3Controls(ctx, ready) {
       label: '确认专属固件',
       testid: 'switch-v3-entry',
       action: 'v3-request',
-      disabled: !ready,
+      disabled: !ready || busy,
     })}</div>`,
   );
   out.push(
@@ -135,14 +185,17 @@ function v3Controls(ctx, ready) {
         kind: 'primary',
         testid: 'switch-v3-confirm',
         action: 'v3-confirm',
+        disabled: !ready || busy,
       })}${h.btn({
         label: '取消',
+        testid: 'switch-v3-cancel',
         action: 'v3-cancel',
-        extra: 'data-role="v3-cancel"',
       })}</div>`,
   });
   // hidden 只在无 class 的普通 div 上可靠（.card / .stack 的 display 会覆盖 UA 规则）
-  out.push(`<div data-role="v3-confirm-area"${ctx.state.ui.v3Confirm ? '' : ' hidden'}>${confirmCard}</div>`);
+  out.push(
+    `<div data-role="v3-confirm-area"${ctx.state.ui.v3Confirm ? '' : ' hidden'}>${confirmCard}</div>`,
+  );
 
   return `<div class="stack">${out.join('')}</div>`;
 }
@@ -150,14 +203,36 @@ function v3Controls(ctx, ready) {
 /** 头卡：标题 + 状态徽章 + 说明 + 读取 / 全部关闭 + V3 区 */
 function headerCard(ctx, ready) {
   const h = ctx.h;
-  const sw = ctx.state.switches;
-  const badge = stateBadge(h, ctx.state);
+  const state = ctx.state;
+  const sw = state.switches;
+  const badge = stateBadge(h, state);
+  const busy = switchBusy(state);
+  const canBulk = ready && recognizedMask(state, ctx.flag) !== 0 && !busy;
 
   const meta = ready
     ? `<div class="grid">${h.kv('通道', CHANNEL_LABELS[sw.channel] || '未知')}${h.kv(
         '固件能力',
         SUPPORT_LABELS[sw.support] || '未确认',
       )}</div>`
+    : '';
+
+  const allOffConfirm = state.ui.allOffConfirm
+    ? h.card({
+        title: '确认关闭全部功能开关？',
+        testid: 'switch-all-off-confirm-card',
+        body: `<p class="muted">将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。</p>
+          <div class="btn-row">${h.btn({
+            label: '全部关闭',
+            kind: 'danger',
+            testid: 'switch-all-off-confirm',
+            action: 'all-off-confirm',
+            disabled: !canBulk,
+          })}${h.btn({
+            label: '取消',
+            testid: 'switch-all-off-cancel',
+            action: 'all-off-cancel',
+          })}</div>`,
+      })
     : '';
 
   const body = [
@@ -169,16 +244,17 @@ function headerCard(ctx, ready) {
       kind: 'primary',
       testid: 'switch-state-refresh',
       action: 'refresh',
-      disabled: !ready || sw.isReading,
+      disabled: !ready || busy,
     })}${h.btn({
       label: sw.allOffBusy ? '正在关闭…' : '全部关闭',
       kind: 'danger',
       testid: 'switch-all-off',
-      action: 'all-off',
-      disabled: !ready || sw.allOffBusy,
+      action: 'all-off-request',
+      disabled: !canBulk,
     })}</div>`,
     `<p class="muted">读取状态后再调整开关；写入结果以小特盒子回读为准。</p>`,
     busyNotes(ctx),
+    allOffConfirm,
     v3Controls(ctx, ready),
   ].join('');
 
@@ -224,9 +300,14 @@ export function render(ctx) {
 
 export function bind(root, ctx) {
   const act = ctx.act || {};
-  const pick = (testid) => root.querySelector(`[data-testid="${testid}"]`);
-  const on = (el, fn) => {
-    if (el) el.addEventListener('click', fn);
+  const onAction = (action, fn) => {
+    if (!root || !root.querySelectorAll) return;
+    for (const el of root.querySelectorAll(`[data-action="${action}"]`)) {
+      el.addEventListener('click', () => {
+        if (el.disabled) return;
+        fn();
+      });
+    }
   };
 
   // 开关行：读 aria-checked 取反后交给 store
@@ -239,30 +320,12 @@ export function bind(root, ctx) {
     });
   }
 
-  on(pick('switch-state-refresh'), () => act.refreshSwitches && act.refreshSwitches());
-  on(pick('switch-all-off'), () => act.allOff && act.allOff());
-
-  // V3 入口：本地展开内联确认区（不写 store，store 里只有 confirmV3）
-  const area = root.querySelector('[data-role="v3-confirm-area"]');
-  const showArea = (v) => {
-    if (area) area.hidden = !v;
-  };
-  on(pick('switch-v3-entry'), () => showArea(true));
-  on(pick('switch-v3-confirm'), () => {
-    showArea(false);
-    if (act.confirmV3) act.confirmV3(true);
-  });
-  on(root.querySelector('[data-role="v3-cancel"]'), () => {
-    showArea(false);
-    if (act.confirmV3) act.confirmV3(false);
-  });
-
-  // V3 重置：无对应动作，写本地轻提示
-  on(pick('switch-v3-reset'), () => {
-    const out = root.querySelector('[data-role="v3-note"]');
-    if (!out) return;
-    out.textContent = '已清除本次连接的专属固件确认，可重新确认专属固件。';
-    out.className = 'note';
-    out.hidden = false;
-  });
+  onAction('refresh', () => act.refreshSwitches && act.refreshSwitches());
+  onAction('all-off-request', () => act.requestAllOff && act.requestAllOff());
+  onAction('all-off-confirm', () => act.allOff && act.allOff());
+  onAction('all-off-cancel', () => act.cancelAllOff && act.cancelAllOff());
+  onAction('v3-request', () => act.requestV3 && act.requestV3());
+  onAction('v3-confirm', () => act.confirmV3 && act.confirmV3(true));
+  onAction('v3-cancel', () => act.confirmV3 && act.confirmV3(false));
+  onAction('v3-reset', () => act.clearV3 && act.clearV3());
 }

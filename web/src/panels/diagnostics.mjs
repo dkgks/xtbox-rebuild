@@ -86,7 +86,32 @@ function diagnosticsCard(ctx) {
     rows.push(kv(label, st[key] == null ? '未读取' : String(st[key])));
   }
 
+  const ota = state.ota || {};
+  rows.push(kv('校验和策略', '观察（告警放行）'));
+  rows.push(kv('写缓冲区未排空', `${ota.writeBackpressure || 0} 次`));
+  rows.push(
+    kv(
+      '上次结果帧 CRC',
+      ota.resultCRC != null ? `${hex(ota.resultCRC, 8)}（仅记录）` : '未回报',
+      { mono: ota.resultCRC != null },
+    ),
+  );
+  rows.push(kv('危险帧拦截', `${ota.dangerBlocked || 0} 次`));
+
   return card({ title: '盒子回报', badge: '已同步', body: rows.join('') });
+}
+
+/** 扩展诊断：未接入字段默认折叠，避免干扰主诊断信息 */
+function extendedDiagnostics(ctx) {
+  const { h } = ctx;
+  return `<details class="card disclosure" data-testid="diagnostics.extended">
+    <summary class="disclosure__summary">扩展诊断</summary>
+    <div class="card__body disclosure__body">
+      <p class="muted">未接入的扩展字段</p>
+      ${h.kv('D1 固件调试帧', '未接入')}
+      ${h.kv('0x370 EPAS 数据', '未接入')}
+    </div>
+  </details>`;
 }
 
 /** 简洁模式行：仅 time + text；详细模式额外 level 与原始 frame（等宽） */
@@ -133,13 +158,13 @@ function logBody(ctx) {
         testid: 'log.detail.back',
       })}</div>` +
       `<div class="note" data-testid="log.preview.message">${esc(previewText)}</div>` +
-      logList(detailRows, entries.length === 0)
+      `<div class="log-scroll">${logList(detailRows, entries.length === 0)}</div>`
     );
   }
 
   return (
     btn({ label: '展开详情', kind: 'secondary', testid: 'log.disclosure' }) +
-    logList(logRows(entries, mode), entries.length === 0)
+    `<div class="log-scroll">${logList(logRows(entries, mode), entries.length === 0)}</div>`
   );
 }
 
@@ -167,9 +192,10 @@ function logPanel(ctx) {
   })}</div>`;
 
   const head =
-    `<div class="card__head" data-testid="log.panel.header">` +
+    `<div class="log-head" data-testid="log.panel.header">` +
     `<h2 class="card__title">运行日志</h2>` +
-    `<div class="btn-row" data-testid="log.mode">${modeBtn('summary', '简洁')}${modeBtn(
+    `<div class="log-controls">` +
+    `<div class="log-mode" data-testid="log.mode">${modeBtn('summary', '简洁')}${modeBtn(
       'detailed',
       '详细',
     )}</div>` +
@@ -179,7 +205,7 @@ function logPanel(ctx) {
       testid: 'log.follow',
       extra: `role="switch" aria-checked="${follow ? 'true' : 'false'}" aria-label="跟随"`,
     }) +
-    `</div>`;
+    `</div></div>`;
 
   return `<section class="card" data-testid="log.panel">${head}<div class="card__body">${logBody(
     ctx,
@@ -190,6 +216,7 @@ export function render(ctx) {
   return (
     `<div class="panel" data-testid="diagnostics.list">` +
     diagnosticsCard(ctx) +
+    extendedDiagnostics(ctx) +
     logPanel(ctx) +
     `<span class="sr-only" data-testid="uiTest.dynamicTypeSize"></span>` +
     `</div>`

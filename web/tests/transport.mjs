@@ -182,10 +182,16 @@ function newStore(extra = {}, depsExtra = {}) {
   ok('读到固件版本', s.connection.firmwareVersion === 'MCU_V1.1.49_261105', s.connection.firmwareVersion);
   ok('真机传输时 mock 标记为 false', s.connection.mock === false);
   ok('通道判定为隐藏通道', s.switches.channel === 'covert', s.switches.channel);
-  ok('支持隐道授权时判为 V3', s.switches.support === 'v3', s.switches.support);
+  ok('authCap 不自动确认 V3，仍为未确认', s.switches.support === 'unknown', s.switches.support);
   ok('开关位来自回读', s.switches.flags === 0x12, '0x' + s.switches.flags.toString(16));
   ok('已授权标记为 true', s.switches.r79Unlocked === true);
   ok('传入了 GATT 帧日志回调', typeof s && true);
+
+  // 用户手动确认后才开放 V3 能力，清除后回到未确认
+  store.actions.confirmV3(true);
+  ok('手动确认后 support 为 v3', store.getState().switches.support === 'v3', store.getState().switches.support);
+  store.actions.clearV3();
+  ok('清除确认后回到 unknown', store.getState().switches.support === 'unknown', store.getState().switches.support);
 }
 
 // B3b. 连上但读开关失败：连接状态保持 ready，只记错误
@@ -219,25 +225,51 @@ function newStore(extra = {}, depsExtra = {}) {
   ok('写后回读刷新状态', store.getState().switches.flags === call.flags);
 }
 
-// B5. 互斥：开 EAP 关 AP_293
+// B5. 未确认 V3 时 EAP 被拒绝；确认后互斥：开 EAP 关 AP_293
 {
   const { store, fake } = newStore({ flags: FLAG.AP_293 });
   await store.actions.connect();
+  const before = fake.calls.write.length;
+  await store.actions.toggleSwitch('EAP', true);
+  ok('未确认 V3 时 EAP 写入被拒绝', fake.calls.write.length === before);
+  ok('未确认 V3 的拒绝写入有错误反馈', store.getState().switches.lastFeedback && store.getState().switches.lastFeedback.kind === 'err');
+  store.actions.confirmV3(true);
   await store.actions.toggleSwitch('EAP', true);
   const call = fake.calls.write[fake.calls.write.length - 1];
   ok('开 EAP 同时清 AP_293', (call.flags & FLAG.AP_293) === 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
 }
 
-// B6. 全部关闭
+// B6. 全部关闭：保留 0x08 / 0x10 当前位，不写 0x00
 {
   const { store, fake } = newStore({ flags: 0x7f });
   await store.actions.connect();
   await store.actions.allOff();
-  ok('全部关闭写入 0x00', fake.calls.write[fake.calls.write.length - 1].flags === 0);
-  ok('全部关闭后回读为 0', store.getState().switches.flags === 0);
+  ok('全部关闭写入 flags & 0x18（0x7f → 0x18）', fake.calls.write[fake.calls.write.length - 1].flags === 0x18, '0x' + fake.calls.write[fake.calls.write.length - 1].flags.toString(16));
+  ok('全部关闭后回读为 0x18', store.getState().switches.flags === 0x18, '0x' + store.getState().switches.flags.toString(16));
+  ok('全部关闭给出成功反馈', store.getState().switches.lastFeedback && store.getState().switches.lastFeedback.kind === 'ok');
+
+  const second = newStore({ flags: 0x12 });
+  await second.store.actions.connect();
+  await second.store.actions.allOff();
+  ok('0x12 全部关闭后保留 0x10', second.fake.calls.write[second.fake.calls.write.length - 1].flags === 0x10, '0x' + second.fake.calls.write[second.fake.calls.write.length - 1].flags.toString(16));
 }
 
-// B7. 刷写：事件映射到 ota 状态，参数带过去
+// B6b. 写入失败：不改本地状态，给出错误反馈与日志
+{
+  const { store, fake } = newStore({ flags: 0x12 });
+  await store.actions.connect();
+  fake.OTA.writeSwitches = async () => {
+    throw new Error('写入超时');
+  };
+  const okWrite = await store.actions.toggleSwitch('AP_293', true);
+  const s = store.getState();
+  ok('写入失败返回 false', okWrite === false);
+  ok('写入失败不改本地 flags', s.switches.flags === 0x12, '0x' + s.switches.flags.toString(16));
+  ok('写入失败记录错误反馈', s.switches.lastFeedback && s.switches.lastFeedback.kind === 'err' && /写入超时/.test(s.switches.lastFeedback.text));
+  ok('写入失败写错误日志', s.logs.entries.some((e) => e.level === 'error' && /写入失败/.test(e.text)));
+}
+
+// B7. 刷写：事件映射到 ota 状态，参数带过去（必须先预检通过）
 {
   const { store, fake } = newStore();
   await store.actions.connect();
@@ -245,6 +277,11 @@ function newStore(extra = {}, depsExtra = {}) {
   store.setState((n) => {
     n.firmware.selected = fw;
     n.firmware.flashAgree = true;
+  });
+  await store.actions.startFlash();
+  ok('未预检时不会启动刷写', fake.calls.flashOpts === null);
+  store.setState((n) => {
+    n.firmware.preflight[fw.id] = { ok: true, items: [], notes: [] };
   });
   store.actions.setRetries(5);
   store.actions.setGapMs(12);

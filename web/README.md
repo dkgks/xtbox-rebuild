@@ -5,8 +5,9 @@
 **在线地址：<https://yige5d.github.io/XTBox-refresh/>**（GitHub Pages，`main` 上 `web/**` 有改动就自动发布）。
 
 **当前阶段：P4 完成——本地固件真实导入、刷后回读、断线自动重连（P3）已入库，页面已发布。**
-页面按浏览器能力选传输：支持 Web Bluetooth 就连真机，不支持则退回模拟（页头明示「模拟传输」）；
+页面按浏览器能力选传输：支持 Web Bluetooth 就连真机，不支持则退回模拟演示（页头与连接页明示「模拟演示（不连接真机）」）；
 加 `?mock=1` 可强制模拟。**真机尚未实测**——蓝牙链路按原厂库与 App 同代逻辑编排，等有盒子再收。
+P5 已按 App 现状补齐安全门禁与交互细节（全部关闭保留 0x18、预检门禁、V3 手动确认、写失败反馈、刷写离开保护、真实剪贴板复制、日志跟随、诊断扩展折叠、桌面悬浮 Dock 等），见下方「P5 做了什么」。
 本目录不参与 Xcode 构建（`project.yml` 只收 `XiaoteBox/`），也不进 App 包。
 
 ## 方案（已定）
@@ -61,8 +62,9 @@ web/
 │  └─ gen_tokens.py        从 Swift Theme/AppLayout 生成 tokens（支持 --check）
 └─ tests/
    ├─ vectors.mjs          协议向量（node，直接调 vendor 库）
-   ├─ ui_smoke.mjs         界面字符串级验收（node，72 条）
-   └─ transport.mjs        传输与预检验收（node，60 条；假 BLE/OTA + 11 个真实固件）
+   ├─ ui_smoke.mjs         界面字符串级验收（node，82 条）
+   ├─ transport.mjs        传输与预检验收（node，78 条；假 BLE/OTA + 11 个真实固件）
+   └─ p3.mjs               本地固件导入、刷后回读、复制日志验收（node，39 条）
 ```
 
 ## 自检
@@ -72,8 +74,9 @@ python3 web/tools/check_web_fw.py      # 固件三方核 + vendor 指纹（CI �
 python3 web/tools/gen_manifest.py --check
 python3 web/tools/gen_tokens.py --check  # 令牌与 Swift Theme 一致
 node web/tests/vectors.mjs             # 49 条协议向量
-node web/tests/ui_smoke.mjs            # 72 条界面验收
-node web/tests/transport.mjs           # 60 条传输与预检验收（无需真机）
+node web/tests/ui_smoke.mjs            # 82 条界面验收
+node web/tests/transport.mjs           # 78 条传输与预检验收（无需真机）
+node web/tests/p3.mjs                  # 39 条本地固件与刷后回读验收
 ```
 
 本地看页面（任选其一，须在 localhost 或 HTTPS 下）：
@@ -85,7 +88,8 @@ cd web && python3 -m http.server 8123 --bind 127.0.0.1
 
 界面验收覆盖：46 个 `data-testid` 全部出现；`base.css` 无字面色值（颜色只走令牌）；
 GOG 反向位（bit3 为 0 时开关显示为开）；刷写进度 42%；诊断原始帧在详细模式出现；
-未连接时开关/刷写按钮禁用；`block-reason` 在条件齐备后消失；无占位文案。
+未连接时开关/刷写按钮禁用；未预检时「开始刷写」被拦截；未确认 V3 时 EAP / 召唤开关禁用；
+全部关闭确认卡与扩展诊断折叠区正常渲染；无占位文案。
 
 ## P2 做了什么
 
@@ -125,7 +129,20 @@ GOG 反向位（bit3 为 0 时开关显示为开）；刷写进度 42%；诊断�
 - 已在公网地址用无头浏览器验过：页面渲染、三个原厂库加载、内置清单 11 条、预检跑通。
   线上没有 Web Bluetooth 时自动退回模拟传输（页头会写「模拟传输」）。
 
+## P5 做了什么
+
+- **安全与协议对齐**：全部关闭先读最新 flags，只写入 `flags & 0x18`（保留绿灯续行与高速自动暂停当前状态），带确认框与回读校验；
+  开始刷写强制要求预检通过；`authCap` 不再自动确认 V3，EAP / 召唤必须由用户手动确认专属固件后才可写；
+  开关操作统一串行锁，写前读取、写后回读一致才算成功，失败有中文反馈与日志；刷写期间关闭/刷新页面会触发离开确认。
+- **模拟模式显式化**：不支持 Web Bluetooth 或 `?mock=1` 时，页头与连接页明确写「模拟演示（不连接真机）」，主按钮改为「开始模拟演示」。
+- **交互与可访问性**：弹层支持 Escape 关闭、焦点陷阱与关闭后焦点归还，背景设为 inert；重绘保留输入焦点、输入选区与滚动位置；
+  日志「跟随」会真正自动滚到最新；复制日志真的写入剪贴板；按钮/开关补按压与 `:focus-visible` 反馈，开关热区扩到 44px；
+  弹层首次打开有进场动画并尊重 `prefers-reduced-motion`；桌面端 Dock 收成限宽悬浮条。
+- **界面补齐**：连接页新增「刷新状态」、重连/连接中「取消连接」与完整测试须知；诊断页新增校验和策略、写缓冲区未排空、
+  上次结果帧 CRC、危险帧拦截与「扩展诊断」折叠；本地固件导入支持 `.bin` / `.fw` / `.img`；进度条改用 `transform` 动画。
+
 ## 还没做的
 
 - 真机实测：蓝牙链路按原厂库与 App 同代逻辑编排，等有盒子再收紧。
 - 本地固件字节只在当前页面内存里，刷新即丢；如需跨刷新保留，要另做 IndexedDB 存储。
+- 真机重连/刷写中途关闭页面的保护只做了浏览器 `beforeunload` 提示，不能阻止系统强杀标签页。

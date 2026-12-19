@@ -64,7 +64,7 @@ export function switchRow({ item, checked, disabled, testid }) {
 export function progress({ value, label, testid }) {
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
   return `<div class="progress"${testid ? ` data-testid="${esc(testid)}"` : ''}>
-    <div class="progress__track"><div class="progress__bar" style="width:${pct}%"></div></div>
+    <div class="progress__track"><div class="progress__bar" style="--progress:${pct / 100}"></div></div>
     <div class="progress__label"><span>${esc(label || '')}</span><span>${pct}%</span></div>
   </div>`;
 }
@@ -116,4 +116,16 @@ export function check({ label, name, checked, testid, disabled }) {
 /** 空态 */
 export function empty(text) {
   return `<div class="muted">${esc(text)}</div>`;
+}
+
+/** 导出 / 复制日志用的纯文本：时间、文案、原始帧以制表符分隔 */
+export function formatLogText(entries) {
+  return (entries || [])
+    .map((e) => {
+      const time = e && e.time ? e.time : '';
+      const text = e && e.text ? e.text : '';
+      const frame = e && e.frame ? `\t${e.frame}` : '';
+      return `${time}\t${text}${frame}`;
+    })
+    .join('\n');
 }

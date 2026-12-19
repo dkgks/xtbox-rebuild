@@ -129,6 +129,9 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       n.connection.status = 'ready';
       n.connection.firmwareVersion = (ver && ver.ok && ver.text) || '';
       n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
+      // 专属固件确认只来自用户手动确认，不能由设备回报的 authCap 自动推断
+      n.switches.support = 'unknown';
+      n.ui.v3Confirm = false;
     });
     log(
       `已连接 ${(device && device.name) || '未命名盒子'}${
@@ -174,6 +177,9 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
             n.connection.firmwareVersion =
               (ver && ver.ok && ver.text) || n.connection.firmwareVersion || '';
             n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
+            // 断线后本次连接的专属固件确认失效，重新由用户确认
+            n.switches.support = 'unknown';
+            n.ui.v3Confirm = false;
           });
           log(`已重新连上盒子${ver && ver.ok && ver.text ? `，当前固件 ${ver.text}` : ''}`);
           try {
@@ -225,7 +231,6 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
         n.switches.intentFlags = flags;
         n.switches.status = r.status || null;
         n.switches.channel = link === 'covert' ? 'covert' : 'legacy';
-        n.switches.support = r.authCap ? 'v3' : 'full';
         n.switches.r79Unlocked = !!r.licensed;
       });
       log(
@@ -243,34 +248,51 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
   async function writeSwitch(id, on) {
     const sess = requireSession();
     if (FLAG[id] == null) throw new Error(`未知开关 ${id}`);
-    await readSettingsOnce();
-    const cur = getState().switches.flags & 0xff;
+    // 写前先读取设备最新状态，不拿本地缓存当目标基准
+    const before = await readSwitches();
+    const cur = before.flags & 0xff;
     const next = nextFlags(cur, id, on);
+    await readSettingsOnce();
     await OTA.writeSwitches(sess, next, link, settings);
-    setState((n) => {
-      n.switches.flags = next;
-      n.switches.intentFlags = next;
-      n.switches.feedback[id] = 'ok';
-    });
     log(`写入开关 ${id} → ${on ? '开' : '关'}（flags 0x${next.toString(16).padStart(2, '0')}）`);
-    // 写完回读：App 同策略，盒子会反算位，显示以回读为准
-    try {
-      await readSwitches();
-    } catch (e) {
-      log(`回读失败：${(e && e.message) || e}`, 'error');
+    // 写完回读：只有回读与目标一致才算成功，本地不先改状态
+    const after = await readSwitches();
+    const actual = after.flags & 0xff;
+    if (actual !== next) {
+      throw new Error(
+        `回读不一致：期望 0x${next.toString(16).padStart(2, '0').toUpperCase()}，实际 0x${actual
+          .toString(16)
+          .padStart(2, '0')
+          .toUpperCase()}`,
+      );
     }
+    return after;
   }
 
   async function allOff() {
     const sess = requireSession();
+    // 先读最新 flags，只清已识别功能位；绿灯续行(0x08)与高速自动暂停(0x10)保持原状态
+    const before = await readSwitches();
+    const cur = before.flags & 0xff;
+    const target = cur & 0x18;
     await readSettingsOnce();
-    await OTA.writeSwitches(sess, 0, link, settings);
-    log('已写入全部关闭（flags 0x00）');
-    try {
-      await readSwitches();
-    } catch (e) {
-      log(`回读失败：${(e && e.message) || e}`, 'error');
+    await OTA.writeSwitches(sess, target, link, settings);
+    log(
+      `已写入全部关闭（保留绿灯续行与高速自动暂停，flags 0x${target
+        .toString(16)
+        .padStart(2, '0')}）`,
+    );
+    const after = await readSwitches();
+    const actual = after.flags & 0xff;
+    if (actual !== target) {
+      throw new Error(
+        `全部关闭回读不一致：期望 0x${target.toString(16).padStart(2, '0').toUpperCase()}，实际 0x${actual
+          .toString(16)
+          .padStart(2, '0')
+          .toUpperCase()}`,
+      );
     }
+    return after;
   }
 
   async function preflight(fw) {
@@ -301,11 +323,17 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       if (i < 2 && pause > 0) await new Promise((r) => setTimeout(r, pause));
     }
     if (ver && ver.ok) {
+      const prevVersion = getState().connection.firmwareVersion;
+      const nextVersion = ver.text || '';
       setState((n) => {
-        n.connection.firmwareVersion = ver.text || '';
+        n.connection.firmwareVersion = nextVersion;
         n.switches.isVr4 = !!ver.isVr4;
+        if (prevVersion && nextVersion && prevVersion !== nextVersion) {
+          n.switches.support = 'unknown';
+          n.ui.v3Confirm = false;
+        }
       });
-      log(`回读版本：${ver.text || '（空）'}`);
+      log(`回读版本：${nextVersion || '（空）'}`);
     } else {
       log('刷后回读版本失败：盒子可能还在重启', 'warn');
     }
@@ -329,6 +357,8 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
   async function flash(fw) {
     const sess = requireSession();
     if (busy) throw new Error('已有刷写任务在进行');
+    const pf = getState().firmware && getState().firmware.preflight && getState().firmware.preflight[fw.id];
+    if (!pf || !pf.ok) throw new Error('预检未通过，不能开始刷写');
     busy = true;
     const st = getState().firmware;
     const total = Math.max(1, Math.ceil((fw.size || 1) / 256));

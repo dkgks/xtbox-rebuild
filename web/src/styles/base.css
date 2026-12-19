@@ -23,7 +23,7 @@ body {
 
 body {
   min-height: 100vh;
-  padding-bottom: calc(var(--xt-minimum-hit-size) * 2);
+  padding-bottom: calc(var(--xt-minimum-hit-size) * 2 + env(safe-area-inset-bottom, 0px));
 }
 
 /* ── 骨架 ───────────────────────────────────────────────────────────── */
@@ -72,6 +72,7 @@ body {
   justify-content: center;
   background: color-mix(in srgb, var(--xt-card) 92%, transparent);
   border-top: 1px solid var(--xt-line);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   padding-bottom: env(safe-area-inset-bottom, 0);
 }
@@ -98,11 +99,25 @@ body {
   gap: 2px;
   cursor: pointer;
   border-radius: 12px;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.dock__tab:not(:disabled):active {
+  transform: scale(0.97);
 }
 
 .dock__tab[aria-selected="true"] {
   color: var(--xt-accent);
   font-weight: 600;
+}
+
+.dock__tab:focus-visible,
+.btn:focus-visible,
+.switch-row__toggle:focus-visible,
+.input:focus-visible,
+.disclosure__summary:focus-visible {
+  outline: 2px solid var(--xt-accent);
+  outline-offset: 2px;
 }
 
 .dock__icon {
@@ -158,6 +173,16 @@ body {
   background: var(--xt-card2);
   color: var(--xt-text);
   font-weight: 600;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
+}
+
+.btn:not(:disabled):hover {
+  filter: brightness(1.04);
+}
+
+.btn:not(:disabled):active {
+  transform: scale(0.97);
 }
 
 .btn:disabled {
@@ -356,6 +381,14 @@ body {
   cursor: pointer;
   min-height: 32px;
   padding: 0;
+  touch-action: manipulation;
+}
+
+/* 视觉上仍是 52×32，但点击热区扩展到 44px 高 */
+.switch-row__toggle::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
 .switch-row__toggle::after {
@@ -400,9 +433,12 @@ body {
 
 .progress__bar {
   height: 100%;
+  width: 100%;
   background: var(--xt-button);
   border-radius: 999px;
-  transition: width 0.2s ease;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  transition: transform 0.2s ease;
 }
 
 .progress__label {
@@ -488,14 +524,16 @@ body {
   display: flex;
   flex-direction: column;
   padding: var(--xt-card-inset);
+  padding-bottom: calc(var(--xt-card-inset) + env(safe-area-inset-bottom, 0px));
   gap: 14px;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .sheet__head {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 0 0 auto;
 }
 
 .sheet__title {
@@ -513,16 +551,127 @@ body {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .sheet__foot {
   display: flex;
   gap: 12px;
   padding-top: 4px;
+  flex: 0 0 auto;
 }
 
 .sheet__foot > .btn {
   flex: 1;
+}
+
+.sheet-backdrop.is-entering {
+  animation: xt-backdrop-in 0.2s ease-out;
+}
+
+.sheet-backdrop.is-entering .sheet {
+  animation: xt-sheet-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes xt-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes xt-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* ── 日志与折叠区 ─────────────────────────────────────────────────── */
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.log-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.log-mode {
+  display: flex;
+  gap: 8px;
+}
+
+.log-mode .btn {
+  flex: 0 0 auto;
+}
+
+.log-scroll {
+  max-height: 340px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+}
+
+.disclosure {
+  padding: 0;
+  border-radius: 12px;
+  background: var(--xt-card2);
+}
+
+.disclosure__summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  min-height: var(--xt-minimum-hit-size);
+  padding: 0 var(--xt-card-inset);
+  font-weight: 650;
+  color: var(--xt-text);
+  touch-action: manipulation;
+}
+
+.disclosure__summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure__summary::marker {
+  content: "";
+  display: none;
+}
+
+.disclosure__summary::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--xt-accent);
+  font-size: 18px;
+  transition: transform 0.16s ease;
+}
+
+.disclosure[open] .disclosure__summary::after {
+  transform: rotate(90deg);
+}
+
+.disclosure__body {
+  padding: 0 var(--xt-card-inset) var(--xt-card-inset);
+}
+
+.disclosure__body p {
+  margin: 0;
 }
 
 /* ── 杂项 ───────────────────────────────────────────────────────────── */
@@ -569,10 +718,45 @@ body {
   border: 0;
 }
 
+/* 桌面端：底部 Dock 收成限宽悬浮条，不再横贯整个视口 */
+@media (min-width: 800px) {
+  body {
+    padding-bottom: 120px;
+  }
+  .dock {
+    left: 50%;
+    right: auto;
+    bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    width: min(var(--xt-maximum-width), calc(100% - 32px));
+    transform: translateX(-50%);
+    border: 1px solid var(--xt-line);
+    border-radius: 22px;
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--xt-text) 16%, transparent);
+    padding-bottom: 0;
+    overflow: hidden;
+  }
+}
+
 /* 大字号（对应 SwiftUI 的 AX 字号档）：卡片头改为竖排 */
 @media (min-width: 1px) and (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  .sheet-backdrop.is-entering .sheet {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dock {
+    background: var(--xt-card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
