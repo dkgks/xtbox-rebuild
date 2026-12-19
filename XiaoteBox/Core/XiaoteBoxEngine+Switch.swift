@@ -12,17 +12,18 @@ extension XiaoteBoxEngine {
 
     // MARK: 写开关
 
-    private func sendFlags(_ f: UInt8) async throws {
+    private func sendFlags(_ f: UInt8, extFlags: UInt8? = nil) async throws {
         guard let ble else { throw XTBLEError.notReady }
         let frame: [UInt8]
         if channel == .v5 {
-            frame = XTSwitch.buildSet(flags: [f])
+            frame = XTSwitch.buildSet(flags: [f], extFlags: extFlags)
         } else {
             guard channel == .covert, let settings = switchSettings else {
                 throw XTBLEError.unexpected("未读到盒子基础设置，请刷新后重试；本次未写入开关")
             }
             frame = XTSwitch.buildCovertSave(apTime: [settings.apTime], apNumber: [settings.apNumber],
-                                             driversSeat: [settings.driversSeat], flags: [f])
+                                             driversSeat: [settings.driversSeat], flags: [f],
+                                             extFlags: extFlags)
         }
         do {
             _ = try await ble.request(frame: frame, expect: [(0x82, 0x01), (0x90, 0x00)])
@@ -97,7 +98,117 @@ extension XiaoteBoxEngine {
 
     /// 全部关闭精确保留 0x08 / 0x10；EAP、召唤及其它位全部清除。
     static func allOffTarget(_ flags: UInt8) -> UInt8 {
-        flags & (XTO.flag3FDB38 | XTO.flagHWY)
+        allOffTarget(flags, profile: .standard)
+    }
+
+    static func allOffTarget(_ flags: UInt8, profile: SwitchProfile) -> UInt8 {
+        switch profile {
+        case .standard:
+            return flags & (XTO.flag3FDB38 | XTO.flagHWY)
+        case .localClone:
+            // 本地克隆保留绿灯续行 0x08、高速自动暂停 0x10 与转向灯拨杆类型 0x80，并清空扩展字节。
+            return flags & 0x98
+        }
+    }
+
+    // MARK: 本地克隆（高级）开关映射
+
+    static func localCloneFlagMask(_ key: String) -> UInt8? {
+        switch key {
+        case "AP_293": return 0x01
+        case "TLSSC_3FD": return 0x02
+        case "DND": return 0x04
+        case "GOG": return 0x08
+        case "GOG_GATE": return 0x10
+        case "TLSSC_331": return 0x20
+        case "TLSSC_331_NR": return 0x40
+        case "AB_STALKLESS": return 0x80
+        default: return nil
+        }
+    }
+
+    /// 扩展字节（flags2）的两个已知位。
+    static func localCloneExtMask(_ key: String) -> UInt8? {
+        switch key {
+        case "AUTO_BLINKER": return 0x01
+        case "SUMMON_R79": return 0x02
+        default: return nil
+        }
+    }
+
+    /// 本地克隆高级能力：reserved 位报告 `(reserved & 0xA0) == 0x80` 时开放红绿灯防封相关开关。
+    static func localCloneSupports331(_ st: XTSwitch.Status) -> Bool {
+        st.reserved & 0xA0 == 0x80
+    }
+
+    /// 本地克隆高级扩展能力：reserved 位报告 `(reserved & 0xA8) == 0x88` 时开放自动打灯/召唤距离/拨杆类型。
+    static func localCloneSupportsExt(_ st: XTSwitch.Status) -> Bool {
+        st.reserved & 0xA8 == 0x88
+    }
+
+    static func localCloneRecognizedFlagMask(_ st: XTSwitch.Status) -> UInt8 {
+        var mask: UInt8 = 0x1F
+        if localCloneSupports331(st) { mask |= 0x60 }
+        if localCloneSupportsExt(st) { mask |= 0x80 }
+        return mask
+    }
+
+    static func localCloneRequirement(_ key: String) -> String? {
+        key == "TLSSC_331_NR" ? "TLSSC_331" : nil
+    }
+
+    static func localCloneRequirementTitle(_ key: String) -> String {
+        switch key {
+        case "TLSSC_331": return "红绿灯防封恢复"
+        default: return "主功能开关"
+        }
+    }
+
+    static func localCloneConfirmation(_ key: String) -> String? {
+        switch key {
+        case "TLSSC_331":
+            return "开启红绿灯防封恢复后，在车辆网关接受配置时可能触发车机黑屏重启。\n请务必确认当前车辆处于【P 档静止】且在封闭场地！\n\n确认开启吗？"
+        case "AUTO_BLINKER":
+            return "开启自动打灯确认变道后，请全程手扶方向盘并随时准备触碰拨杆取消或接管。\n限封闭场地使用，确认开启吗？"
+        case "SUMMON_R79":
+            return "开启不限距离召唤后，仍需车辆本身具备召唤功能并全程保持目视监督。\n限封闭场地使用，确认开启吗？"
+        default:
+            return nil
+        }
+    }
+
+    static func localCloneIsOn(flags: UInt8, extFlags: UInt8, key: String) -> Bool {
+        if let extMask = localCloneExtMask(key) {
+            return extFlags & extMask != 0
+        }
+        guard let mask = localCloneFlagMask(key) else { return false }
+        if key == "GOG" { return flags & mask == 0 }
+        return flags & mask != 0
+    }
+
+    /// 本地克隆的纯目标计算：独立设置对应位，关闭红绿灯防封恢复时连带清除依赖的上电免重启补发。
+    static func localCloneTarget(flags: UInt8, extFlags: UInt8, key: String,
+                                 on desiredOn: Bool) -> (flags: UInt8, extFlags: UInt8)? {
+        if let extMask = localCloneExtMask(key) {
+            var ext = extFlags & ~extMask
+            if desiredOn { ext |= extMask }
+            return (flags, ext)
+        }
+        guard let mask = localCloneFlagMask(key) else { return nil }
+        if desiredOn, let parent = localCloneRequirement(key),
+           let parentMask = localCloneFlagMask(parent), flags & parentMask == 0 {
+            return nil
+        }
+        var targetFlags = flags & ~mask
+        if key == "GOG" {
+            if !desiredOn { targetFlags |= mask }
+        } else if desiredOn {
+            targetFlags |= mask
+        }
+        if !desiredOn, key == "TLSSC_331", let childMask = localCloneFlagMask("TLSSC_331_NR") {
+            targetFlags &= ~childMask
+        }
+        return (targetFlags, extFlags)
     }
 
     private func reportAPConflict() {
@@ -111,9 +222,15 @@ extension XiaoteBoxEngine {
     /// 且 0x20 同时用于 EAP 与泊车。待刷文件、版本名或位值均不自动确认 V3 功能。
     var recognizedSwitchMask: UInt8 {
         guard ble?.state == .ready, status != nil, channel == .v5 || channel == .covert else { return 0 }
-        let basic = XTO.flag293 | XTO.flag3FD | XTO.flagDND | XTO.flag3FDB38 | XTO.flagHWY
-        let v3 = XTO.flagUSRegions | XTO.flagR79
-        return v3FirmwareConfirmed ? basic | v3 : basic
+        switch switchProfile {
+        case .standard:
+            let basic = XTO.flag293 | XTO.flag3FD | XTO.flagDND | XTO.flag3FDB38 | XTO.flagHWY
+            let v3 = XTO.flagUSRegions | XTO.flagR79
+            return v3FirmwareConfirmed ? basic | v3 : basic
+        case .localClone:
+            guard let st = status else { return 0 }
+            return Self.localCloneRecognizedFlagMask(st)
+        }
     }
 
     /// 只声明当前已安装支持 EAP/召唤的专属固件；不发设置、授权或刷写指令。
@@ -135,8 +252,55 @@ extension XiaoteBoxEngine {
 
     /// nil 沿用未连接时的未知占位；false 是已识别且确认为关闭，两者不能混用。
     func recognizedSwitchValue(_ key: String) -> Bool? {
-        guard let mask = Self.flagMask(key), recognizedSwitchMask & mask == mask else { return nil }
-        return Self.isSwitchOn(flags, key)
+        switch switchProfile {
+        case .standard:
+            guard let mask = Self.flagMask(key), recognizedSwitchMask & mask == mask else { return nil }
+            return Self.isSwitchOn(flags, key)
+        case .localClone:
+            guard localCloneCapability(key) == .supported else { return nil }
+            return Self.localCloneIsOn(flags: flags, extFlags: extFlags, key: key)
+        }
+    }
+
+    /// 本地克隆高级开关依赖状态 reserved 能力位；未读取为 unknown，已读取但未声明为 unsupported。
+    func localCloneCapability(_ key: String) -> SwitchCapability {
+        guard switchProfile == .localClone else { return .unknown }
+        guard ble?.state == .ready, let st = status, channel == .v5 || channel == .covert else {
+            return .unknown
+        }
+        if Self.localCloneExtMask(key) != nil {
+            return Self.localCloneSupportsExt(st) ? .supported : .unsupported
+        }
+        guard let mask = Self.localCloneFlagMask(key) else { return .unknown }
+        if mask & 0x1F != 0 { return .supported }
+        return Self.localCloneRecognizedFlagMask(st) & mask == mask ? .supported : .unsupported
+    }
+
+    var canChangeSwitchProfile: Bool {
+        !isReading && writeRequestID == nil && pendingSwitch == nil && !allOffBusy
+            && flashRequestID == nil && !isFinishingFlash
+            && otaState != .enteringOTA && otaState != .flashing
+            && otaState != .verifying && otaState != .rebooting
+    }
+
+    /// 切换开关方案时清掉专属确认、反馈与在途状态，避免两套位定义混用。
+    @discardableResult
+    func setSwitchProfile(_ profile: SwitchProfile) -> Bool {
+        guard canChangeSwitchProfile else { return false }
+        guard profile != switchProfile else { return true }
+        switchProfile = profile
+        confirmedV3FirmwareVersion = nil
+        switchFeedback = [:]
+        bulkSwitchFeedback = .idle
+        if let st = status {
+            extFlags = profile == .localClone && Self.localCloneSupportsExt(st)
+                ? st.localCloneExtFlags : 0
+        } else {
+            extFlags = 0
+        }
+        intentExtFlags = extFlags
+        ble?.log("开关方案切换为：\(profile.title)；本次专属固件确认已清除")
+        return true
     }
 
     var canEditRecognizedSwitches: Bool {
@@ -157,27 +321,31 @@ extension XiaoteBoxEngine {
 
     /// 用户写入串行执行；成功与否只看随后的设备回读，不把本地意图当作设备状态。
     @discardableResult
-    private func applySwitches(_ target: UInt8) async -> SwitchApplyResult {
+    private func applySwitches(_ target: UInt8, targetExtFlags: UInt8? = nil) async -> SwitchApplyResult {
         guard let ble, ble.state == .ready, status != nil, !swBusy else {
             return .failure("状态未同步或已有开关操作进行中")
         }
-        guard !Self.hasAPConflict(target) else {
-            reportAPConflict()
-            return .failure("AP 与 EAP 不能同时开启；请一次仅开启一项")
+        if switchProfile == .standard {
+            guard !Self.hasAPConflict(target) else {
+                reportAPConflict()
+                return .failure("AP 与 EAP 不能同时开启；请一次仅开启一项")
+            }
         }
         let previousFlags = flags
         let id = UUID()
         let session = connectionID
         writeRequestID = id
         intentFlags = target
+        intentExtFlags = targetExtFlags ?? extFlags
         defer {
             if writeRequestID == id {
                 writeRequestID = nil
                 intentFlags = flags
+                intentExtFlags = extFlags
             }
         }
         do {
-            try await sendFlags(target)
+            try await sendFlags(target, extFlags: targetExtFlags)
             try await Task.sleep(nanoseconds: 400_000_000)
             guard session == connectionID, writeRequestID == id, ble.state == .ready else { return .stale }
             guard await refreshState(switchSession: session) else {
@@ -189,19 +357,35 @@ extension XiaoteBoxEngine {
                 return .stale
             }
             guard session == connectionID, writeRequestID == id else { return .stale }
-            if flags == target {
-                let closureNote = Self.automaticallyClosedAPOrEAP(from: previousFlags, to: target)
-                    .map { "已自动关闭 \($0)；" } ?? ""
-                let message = "\(closureNote)" + String(format: "回读一致，开关状态已确认（flags=0x%02X）", flags)
+            let extMatched = targetExtFlags.map { extFlags == $0 } ?? true
+            if flags == target && extMatched {
+                let closureNote = switchProfile == .standard
+                    ? Self.automaticallyClosedAPOrEAP(from: previousFlags, to: target)
+                        .map { "已自动关闭 \($0)；" } ?? ""
+                    : ""
+                let message: String
+                if let targetExtFlags {
+                    message = closureNote + String(format: "回读一致，开关状态已确认（flags=0x%02X，ext=0x%02X）",
+                                                   flags, targetExtFlags)
+                } else {
+                    message = closureNote + String(format: "回读一致，开关状态已确认（flags=0x%02X）", flags)
+                }
                 ble.log(message)
                 return .success(message)
             }
-            let message = String(format: "回读不一致：设备为 0x%02X，期望 0x%02X", flags, target)
+            let message: String
+            if let targetExtFlags {
+                message = String(format: "回读不一致：设备为 flags=0x%02X ext=0x%02X，期望 flags=0x%02X ext=0x%02X",
+                                 flags, extFlags, target, targetExtFlags)
+            } else {
+                message = String(format: "回读不一致：设备为 0x%02X，期望 0x%02X", flags, target)
+            }
             ble.log(message)
             return .failure(message)
         } catch {
             guard session == connectionID else { return .stale }
             intentFlags = flags
+            intentExtFlags = extFlags
             readStage = "写开关失败：\(error.localizedDescription)"
             ble.log(readStage)
             return .failure(readStage)
@@ -218,16 +402,27 @@ extension XiaoteBoxEngine {
         bulkSwitchFeedback = feedback
     }
 
-    func toggle(_ id: String) async {
+    func toggle(_ id: String, confirmed: Bool = false) async {
         let session = connectionID
         guard canEditRecognizedSwitches, recognizedSwitchValue(id) != nil else {
-            if Self.flagMask(id) != nil {
+            if Self.flagMask(id) != nil || Self.localCloneFlagMask(id) != nil
+                || Self.localCloneExtMask(id) != nil {
                 setFeedback(.failure("状态未同步，暂时无法操作"), for: id, session: session)
             }
             return
         }
+        let desiredOn: Bool
+        if switchProfile == .localClone {
+            guard let current = recognizedSwitchValue(id) else { return }
+            desiredOn = !current
+            if desiredOn, Self.localCloneConfirmation(id) != nil, !confirmed {
+                setFeedback(.failure("开启前需确认风险提示，未写入开关"), for: id, session: session)
+                return
+            }
+        } else {
+            desiredOn = !Self.isSwitchOn(flags, id)
+        }
         setFeedback(.working("正在读取并写入开关…"), for: id, session: session)
-        let desiredOn = !Self.isSwitchOn(flags, id)
         pendingSwitch = id
         defer {
             if session == connectionID { pendingSwitch = nil }
@@ -239,6 +434,27 @@ extension XiaoteBoxEngine {
         }
         guard recognizedSwitchValue(id) != nil else {
             setFeedback(.failure("该开关状态未知，未写入"), for: id, session: session)
+            return
+        }
+        if switchProfile == .localClone {
+            if desiredOn, let parent = Self.localCloneRequirement(id),
+               recognizedSwitchValue(parent) != true {
+                let title = Self.localCloneRequirementTitle(parent)
+                setFeedback(.failure("请先开启上方的「\(title)」"), for: id, session: session)
+                return
+            }
+            guard let target = Self.localCloneTarget(flags: flags, extFlags: extFlags,
+                                                     key: id, on: desiredOn) else {
+                setFeedback(.failure("该开关当前不可写入"), for: id, session: session)
+                return
+            }
+            let supportsExt = status.map { Self.localCloneSupportsExt($0) } ?? false
+            let targetExt: UInt8? = supportsExt ? target.extFlags : nil
+            switch await applySwitches(target.flags, targetExtFlags: targetExt) {
+            case let .success(message): setFeedback(.success(message), for: id, session: session)
+            case let .failure(message): setFeedback(.failure(message), for: id, session: session)
+            case .stale: break
+            }
             return
         }
         guard let target = Self.switchTarget(flags, id, on: desiredOn) else {
@@ -268,9 +484,17 @@ extension XiaoteBoxEngine {
             setBulkFeedback(.failure("读取状态失败，未执行批量关闭"), session: session)
             return
         }
-        switch await applySwitches(Self.allOffTarget(flags)) {
+        let target = Self.allOffTarget(flags, profile: switchProfile)
+        let supportsExt = switchProfile == .localClone
+            && (status.map { Self.localCloneSupportsExt($0) } ?? false)
+        let targetExt: UInt8? = supportsExt ? 0 : nil
+        switch await applySwitches(target, targetExtFlags: targetExt) {
         case let .success(message):
-            ble?.log("全部关闭完成（仅保留绿灯续行和高速自动暂停状态）")
+            if switchProfile == .localClone {
+                ble?.log("全部关闭完成（仅保留绿灯续行、高速自动暂停与转向灯拨杆类型）")
+            } else {
+                ble?.log("全部关闭完成（仅保留绿灯续行和高速自动暂停状态）")
+            }
             setBulkFeedback(.success(message), session: session)
         case let .failure(message): setBulkFeedback(.failure(message), session: session)
         case .stale: break

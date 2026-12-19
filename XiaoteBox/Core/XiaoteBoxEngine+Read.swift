@@ -35,6 +35,8 @@ extension XiaoteBoxEngine {
         confirmedV3FirmwareVersion = nil
         flags = 0
         intentFlags = 0
+        extFlags = 0
+        intentExtFlags = 0
         support = .unknown
         channel = .none
         switchSettings = nil
@@ -109,6 +111,8 @@ extension XiaoteBoxEngine {
         isReading = true
         status = nil
         r79Unlocked = false
+        extFlags = 0
+        intentExtFlags = 0
         switchSettings = nil
         defer {
             if readRequestID == id {
@@ -215,6 +219,9 @@ extension XiaoteBoxEngine {
     private func apply(_ st: XTSwitch.Status, channel ch: Channel) {
         flags = st.flags
         intentFlags = st.flags
+        extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
+            ? st.localCloneExtFlags : 0
+        intentExtFlags = extFlags
         channel = ch
         support = ch == .v5 ? .v5 : .covert
         r79Unlocked = st.diagPatched

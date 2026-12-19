@@ -271,6 +271,41 @@ final class FirmwarePopupUITests: XCTestCase {
         XCTAssertFalse(app.images.matching(identifier: "lightbulb.fill").firstMatch.exists,
                        "The feature notice no longer displays a lightbulb icon")
         capture("switch-added-eap-summon")
+
+        let profilePicker = app.segmentedControls["switch-profile-picker"]
+        try reveal(profilePicker, in: content)
+        try require("Switch profile picker is reachable") {
+            profilePicker.exists && profilePicker.isHittable
+        }
+        let localOption = profilePicker.buttons["本地克隆"]
+        try require("Local clone switch profile option exists") { localOption.exists }
+        localOption.tap()
+        let local331 = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-TLSSC_331").firstMatch
+        let localBlinker = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-AUTO_BLINKER").firstMatch
+        let localSummon = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-SUMMON_R79").firstMatch
+        try reveal(local331, in: content)
+        try reveal(localBlinker, in: content)
+        try reveal(localSummon, in: content)
+        try require("Local clone advanced switch cards appear") {
+            local331.exists && localBlinker.exists && localSummon.exists
+        }
+        try require("Local clone profile replaces EAP and Summon cards") {
+            !eap.exists && !summon.exists
+        }
+        capture("switch-local-clone-set")
+
+        try reveal(profilePicker, in: content)
+        let standardOption = profilePicker.buttons["标准"]
+        try require("Standard switch profile option exists") { standardOption.exists }
+        standardOption.tap()
+        try reveal(eap, in: content)
+        try require("Selecting standard restores EAP and Summon cards") {
+            eap.exists && summon.exists
+        }
+        capture("switch-standard-restored")
     }
     private func waitForFirmwareContent() throws {
         let content = firmwareContent()

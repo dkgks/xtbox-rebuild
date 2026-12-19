@@ -341,6 +341,8 @@ enum XTSwitch {
         let flags: UInt8
         let diag: UInt8
         let diag2: UInt8
+        /// 状态镜像第 8 字节：本地克隆高级开关用它报告能力位与扩展字节（flags2）状态。
+        let reserved: UInt8
         let ckGood: UInt16
         let can3fdBus: UInt16
         let inj293: UInt32
@@ -355,6 +357,14 @@ enum XTSwitch {
         let cnt331Raw: UInt8?
         let cnt331: Int?
         let diagPatched: Bool
+
+        /// 本地克隆扩展字节：bit0 自动打灯确认变道（reserved 0x10），bit1 解锁不限距离召唤（reserved 0x04）。
+        var localCloneExtFlags: UInt8 {
+            var out: UInt8 = 0
+            if reserved & 0x10 != 0 { out |= 0x01 }
+            if reserved & 0x04 != 0 { out |= 0x02 }
+            return out
+        }
     }
 
     struct XDVer {
@@ -379,8 +389,10 @@ enum XTSwitch {
 
     // MARK: 帧构造
 
-    static func buildSet(flags: [UInt8]) -> [UInt8] {
-        XTFrame.build(0x82, 0x01, [flags.first ?? 0])
+    static func buildSet(flags: [UInt8], extFlags: UInt8? = nil) -> [UInt8] {
+        var payload: [UInt8] = [flags.first ?? 0]
+        if let extFlags { payload.append(extFlags & 0x0F) }
+        return XTFrame.build(0x82, 0x01, payload)
     }
 
     static func buildQuery(page: [UInt8]) -> [UInt8] {
@@ -391,16 +403,19 @@ enum XTSwitch {
         XTFrame.build(0x82, 0x00, [0x58, 0x54, 0x01, flags.first ?? 0])
     }
 
-    /// 144/0 隐道保存：最后一字节 = (seat << 6) | 0x20 | (flags & 0x0F)
+    /// 144/0 隐道保存：最后一字节 = (seat << 6) | 0x20 | (flags & 0x0F)。
+    /// 本地克隆带扩展字节时第二字节为 `0xB0 | (extFlags & 0x0F)`，否则保持发送 0xFF。
     static func buildCovertSave(apTime: [UInt8], apNumber: [UInt8],
-                                driversSeat: [UInt8], flags: [UInt8]) -> [UInt8] {
+                                driversSeat: [UInt8], flags: [UInt8],
+                                extFlags: UInt8? = nil) -> [UInt8] {
         let fl = flags.first ?? 0
         let seat = driversSeat.first ?? 0
         let t = apTime.first ?? 1
         let n = apNumber.first ?? 1
         let gate = UInt8((Int(seat & 0x03) << 6) | 0x20 | Int(fl & 0x0F))
+        let extByte: UInt8 = extFlags.map { 0xB0 | ($0 & 0x0F) } ?? 0xFF
         return XTFrame.build(XTO.Cmd.box.rawValue, 0x00,
-                             [0xFF, 0xFF, t, n, UInt8(0xA0) | ((fl >> 4) & 0x0F), gate])
+                             [0xFF, extByte, t, n, UInt8(0xA0) | ((fl >> 4) & 0x0F), gate])
     }
 
     static func buildCovertQuery(apTime: [UInt8], apNumber: [UInt8],
@@ -508,6 +523,7 @@ enum XTSwitch {
         return Status(flags: img[4],
                       diag: img[5],
                       diag2: img[6],
+                      reserved: img[7],
                       ckGood: u16(8),
                       can3fdBus: u16(10),
                       inj293: u32(20),

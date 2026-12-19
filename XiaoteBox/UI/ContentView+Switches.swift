@@ -46,6 +46,8 @@ extension ContentView {
                         .font(.callout.weight(.medium)).foregroundStyle(Theme.textBody)
                         .fixedSize(horizontal: false, vertical: true)
 
+                    switchProfilePicker
+
                     if typeSize.isAccessibilitySize {
                         VStack(spacing: 8) {
                             readSwitchesButton
@@ -74,16 +76,10 @@ extension ContentView {
                 ForEach(Self.standardSwitchGroups) { group in
                     switchCard(group)
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("新增功能").font(.headline).foregroundStyle(Theme.text)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.horizontal, 4)
-                    ForEach(Self.additionalSwitches) { item in
-                        switchCard(SwitchGroup(main: item))
-                    }
-                    if ble.state == .ready { v3FirmwareControls }
-                }
-                Text("功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。")
+                additionalSwitchSection
+                Text(engine.switchProfile == .localClone
+                     ? "本地克隆高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
+                     : "功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。")
                     .font(.footnote).foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,7 +97,70 @@ extension ContentView {
             .accessibilityIdentifier("switch-all-off-confirm")
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。")
+            Text(allOffConfirmationMessage)
+        }
+        .alert(localRiskTitle, isPresented: $showLocalRiskConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("确认开启", role: .destructive) {
+                let id = localRiskItemID
+                guard !id.isEmpty else { return }
+                AppHaptics.warning()
+                Task { await engine.toggle(id, confirmed: true) }
+            }
+        } message: {
+            Text(localRiskMessage)
+        }
+    }
+
+    private var allOffConfirmationMessage: String {
+        engine.switchProfile == .localClone
+            ? "将写入已识别的功能开关并逐项回读确认；绿灯续行、高速自动暂停与转向灯拨杆类型保持原状态。结果以盒子回读为准。"
+            : "将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。"
+    }
+
+    @ViewBuilder
+    private var switchProfilePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("开关方案", selection: Binding(
+                get: { engine.switchProfile },
+                set: { profile in _ = engine.setSwitchProfile(profile) }
+            )) {
+                ForEach(XiaoteBoxEngine.SwitchProfile.allCases) { profile in
+                    Text(profile.title).tag(profile)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!engine.canChangeSwitchProfile || deviceOperationBusy || otaBusy)
+            .accessibilityIdentifier("switch-profile-picker")
+            Text(engine.switchProfile == .localClone
+                 ? "当前：本地克隆高级开关。0x20 / 0x40 / 0x80 及扩展位与标准方案不同；高级项按盒子固件报告的能力开放。"
+                 : "当前：标准开关。EAP 与召唤解锁需先手动确认专属固件。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var additionalSwitchSection: some View {
+        if engine.switchProfile == .localClone {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("本地克隆高级功能").font(.headline).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 4)
+                ForEach(Self.localCloneSwitchGroups) { group in
+                    switchCard(group)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("新增功能").font(.headline).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 4)
+                ForEach(Self.additionalSwitches) { item in
+                    switchCard(SwitchGroup(main: item))
+                }
+                if ble.state == .ready { v3FirmwareControls }
+            }
         }
     }
 
@@ -202,9 +261,18 @@ extension ContentView {
                     switchControl(item)
                 }
             }
-            Text(item.description).font(.footnote).foregroundStyle(Theme.dim)
+            Text(engine.switchProfile == .localClone
+                 ? (item.localCloneDescription ?? item.description) : item.description)
+                .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            if item.specialFirmware && !engine.v3FirmwareConfirmed {
+            if let tip = item.inlineTip {
+                Text(tip).font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if engine.switchProfile == .localClone
+                && engine.localCloneCapability(item.id) == .unsupported {
+                StatusLabel(text: "需内测固件", symbol: "info.circle", color: Theme.dim)
+            } else if item.specialFirmware && !engine.v3FirmwareConfirmed {
                 StatusLabel(text: "需确认当前固件", symbol: "info.circle", color: Theme.dim)
             }
             feedbackView(engine.switchFeedback[item.id] ?? .idle,
@@ -235,8 +303,22 @@ extension ContentView {
                         .controlSize(.small)
                         .accessibilityHidden(true)
                 }
+                if let offLabel = item.offLabel, let onLabel = item.onLabel {
+                    Text(value ? onLabel : offLabel)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.textBody)
+                        .frame(minWidth: 48, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
                 Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
                     guard requested != value else { return }
+                    if requested, let message = item.confirmMessage {
+                        localRiskItemID = item.id
+                        localRiskTitle = "确认开启「\(item.label)」？"
+                        localRiskMessage = message
+                        showLocalRiskConfirmation = true
+                        return
+                    }
                     AppHaptics.selection()
                     Task { await engine.toggle(item.id) }
                 }))
@@ -245,6 +327,7 @@ extension ContentView {
                 .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
                 .accessibilityLabel(item.label)
                 .accessibilityHint("仅修改此项，结果以盒子回读为准")
+                .accessibilityValue(switchAccessibilityValue(item, value: value))
                 .accessibilityIdentifier("feature-switch-\(item.id)")
             }
         } else {
@@ -254,6 +337,13 @@ extension ContentView {
                 .accessibilityLabel("\(item.label)，状态未知")
                 .accessibilityIdentifier("feature-switch-\(item.id)")
         }
+    }
+
+    private func switchAccessibilityValue(_ item: SwitchItem, value: Bool) -> String {
+        if let offLabel = item.offLabel, let onLabel = item.onLabel {
+            return value ? onLabel : offLabel
+        }
+        return value ? "已开启" : "已关闭"
     }
 
     func feedbackView(_ feedback: XiaoteBoxEngine.OperationFeedback,

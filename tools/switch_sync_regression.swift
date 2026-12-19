@@ -71,6 +71,8 @@ final class XiaoteBoxBLE: ObservableObject {
     var failVersion = false
     var covertConfirmed = false
     var deviceFlags: UInt8 = 0x77
+    var deviceExt: UInt8 = 0
+    var reserved: UInt8 = 0
     var diagPatched = true
     var rsv: UInt8 = 0
     var pageCount = 4
@@ -105,6 +107,7 @@ final class XiaoteBoxBLE: ObservableObject {
     var heldSaveReply: (CheckedContinuation<[UInt8], Never>, [UInt8])?
     var requests: [[UInt8]] = []
     var writes: [UInt8] = []
+    var extWrites: [UInt8] = []
     var logs: [String] = []
     let apTime: UInt8 = 5
     let apNumber: UInt8 = 9
@@ -129,6 +132,7 @@ final class XiaoteBoxBLE: ObservableObject {
         image[4] = deviceFlags
         image[5] = diagPatched ? 0x08 : 0
         image[6] = 0x02
+        image[7] = reserved
         var payload: [UInt8] = [0x58,0x54,UInt8(index),UInt8(pageCount),0x03,rsv]
         payload += image[(index * 12)..<((index + 1) * 12)]
         if corruptPage == index { payload[2] = UInt8((index + 1) % pageCount) }
@@ -236,7 +240,22 @@ final class XiaoteBoxBLE: ObservableObject {
                 }
             }
             let flags: UInt8 = covertSave ? ((payload[4] & 0x0F) << 4) | (payload[5] & 0x0F) : payload[0]
+            let extValue: UInt8?
+            if covertSave {
+                extValue = (payload[1] & 0xF0) == 0xB0 ? payload[1] & 0x0F : nil
+            } else {
+                extValue = payload.count >= 2 ? payload[1] & 0x0F : nil
+            }
             writes.append(flags)
+            if let extValue {
+                extWrites.append(extValue)
+                if !ignoreWrites {
+                    deviceExt = extValue
+                    reserved = (reserved & ~0x14)
+                        | (extValue & 0x01 != 0 ? 0x10 : 0)
+                        | (extValue & 0x02 != 0 ? 0x04 : 0)
+                }
+            }
             if !ignoreWrites { deviceFlags = flags }
             if loseWriteAck { throw XTBLEError.timeout }
             let reply: [UInt8] = [0x00, flags]
@@ -1358,6 +1377,134 @@ struct SwitchSyncRegression {
         print("V3_FIRMWARE_REGRESSION_OK cases=\(cases.count) assertions=\(assertions - assertionStart) scenarios=\(cases.joined(separator: ","))")
     }
 
+    static func localCloneProfileRegression() async throws {
+        var cases: [String] = []
+        let startAssertions = assertions
+        let caps: UInt8 = 0x88
+        do {
+            let parentOff = XiaoteBoxEngine.localCloneTarget(flags: 0x1F, extFlags: 0x01,
+                                                              key: "TLSSC_331_NR", on: true)
+            try check(parentOff == nil, "local clone child enabled without parent")
+            let parentOn = XiaoteBoxEngine.localCloneTarget(flags: 0x3F, extFlags: 0x01,
+                                                             key: "TLSSC_331_NR", on: true)
+            try check(parentOn?.flags == 0x7F && parentOn?.extFlags == 0x01,
+                      "local clone child enable did not preserve ext flags")
+            let parentOffCascade = XiaoteBoxEngine.localCloneTarget(flags: 0x7F, extFlags: 0x01,
+                                                                    key: "TLSSC_331", on: false)
+            try check(parentOffCascade?.flags == 0x1F && parentOffCascade?.extFlags == 0x01,
+                      "local clone parent disable did not clear dependent child")
+            let gogOn = XiaoteBoxEngine.localCloneTarget(flags: 0x7F, extFlags: 0x00,
+                                                         key: "GOG", on: true)
+            try check(gogOn?.flags == 0x77 && gogOn?.extFlags == 0,
+                      "local clone GOG inverse bit changed wrong way")
+            let extOn = XiaoteBoxEngine.localCloneTarget(flags: 0x7F, extFlags: 0x00,
+                                                         key: "SUMMON_R79", on: true)
+            try check(extOn?.flags == 0x7F && extOn?.extFlags == 0x02,
+                      "local clone ext target changed flags")
+            cases.append("pure_targets")
+        }
+        do {
+            let (ble, engine) = try await connected {
+                $0.deviceFlags = 0x7F
+                $0.reserved = caps
+                $0.deviceExt = 0
+            }
+            try check(engine.switchProfile == .standard, "default switch profile is not standard")
+            try check(engine.confirmCurrentV3Firmware(), "standard V3 confirmation failed")
+            try check(engine.recognizedSwitchValue("EAP") == true, "standard EAP recognition changed")
+            try check(engine.setSwitchProfile(.localClone), "profile switch rejected")
+            try check(engine.switchProfile == .localClone && !engine.v3FirmwareConfirmed,
+                      "profile switch kept V3 confirmation")
+            try check(engine.recognizedSwitchMask == 0xFF, "local clone capability mask wrong")
+            try check(engine.recognizedSwitchValue("EAP") == nil, "local profile exposed standard EAP key")
+            try check(engine.recognizedSwitchValue("TLSSC_331") == true
+                      && engine.recognizedSwitchValue("TLSSC_331_NR") == true
+                      && engine.recognizedSwitchValue("AB_STALKLESS") == false,
+                      "local clone flag switches not decoded from flags")
+            try check(engine.recognizedSwitchValue("AUTO_BLINKER") == false
+                      && engine.recognizedSwitchValue("SUMMON_R79") == false,
+                      "local clone ext state unexpectedly on")
+            try check(engine.localCloneCapability("AUTO_BLINKER") == .supported
+                      && engine.localCloneCapability("AB_STALKLESS") == .supported,
+                      "local clone reported caps not recognized")
+            try check(engine.setSwitchProfile(.standard), "switch back to standard failed")
+            try check(engine.recognizedSwitchValue("EAP") == nil, "standard profile lost EAP gating")
+            try check(ble.writes.isEmpty, "profile switch initiated a device write")
+            cases.append("profile_switch_and_capability")
+        }
+        do {
+            let (ble, engine) = try await connected {
+                $0.deviceFlags = 0x00
+                $0.reserved = caps
+            }
+            try check(engine.setSwitchProfile(.localClone), "profile switch failed")
+            await engine.toggle("TLSSC_331")
+            try check(ble.writes.isEmpty, "risk switch wrote without confirmation")
+            guard case let .failure(message)? = engine.switchFeedback["TLSSC_331"] else {
+                throw XTBLEError.unexpected("unconfirmed local risk switch did not publish failure")
+            }
+            try check(message.contains("确认"), "unconfirmed risk failure omitted its reason")
+            await engine.toggle("TLSSC_331", confirmed: true)
+            try check(ble.writes == [0x20] && engine.flags == 0x20,
+                      "confirmed local parent switch did not write 0x20")
+            await engine.toggle("TLSSC_331_NR")
+            try check(ble.writes == [0x20, 0x60] && engine.flags == 0x60,
+                      "local dependent switch did not write 0x60")
+            await engine.toggle("TLSSC_331")
+            try check(ble.writes.last == 0x00 && engine.flags == 0x00,
+                      "disabling local parent kept dependent child")
+            await engine.toggle("AUTO_BLINKER")
+            try check(ble.writes.count == 3, "auto blinker wrote without confirmation")
+            await engine.toggle("AUTO_BLINKER", confirmed: true)
+            try check(engine.extFlags == 0x01 && ble.extWrites.last == 0x01
+                      && ble.writes.last == 0x00,
+                      "auto blinker did not write ext bit 0x01")
+            await engine.toggle("AB_STALKLESS")
+            try check(ble.writes.last == 0x80 && engine.flags == 0x80
+                      && engine.extFlags == 0x01,
+                      "stalkless slide did not write flags 0x80 while preserving ext")
+            await engine.toggle("SUMMON_R79", confirmed: true)
+            try check(engine.extFlags == 0x03 && ble.writes.last == 0x80,
+                      "summon range did not write ext bit 0x02 while preserving flags")
+            await engine.allOff()
+            try check(ble.writes.last == 0x80 && engine.flags == 0x80
+                      && engine.extFlags == 0 && ble.extWrites.last == 0x00,
+                      "local allOff did not preserve 0x80 or clear ext")
+            cases.append("local_toggle_and_alloff")
+        }
+        do {
+            let (ble, engine) = try await connected {
+                $0.deviceFlags = 0x7F
+                $0.reserved = 0
+            }
+            try check(engine.setSwitchProfile(.localClone), "profile switch failed")
+            try check(engine.recognizedSwitchMask == 0x1F, "unsupported caps changed base mask")
+            try check(engine.localCloneCapability("TLSSC_331") == .unsupported
+                      && engine.localCloneCapability("AUTO_BLINKER") == .unsupported,
+                      "missing caps were not reported unsupported")
+            try check(engine.recognizedSwitchValue("TLSSC_331") == nil
+                      && engine.recognizedSwitchValue("AUTO_BLINKER") == nil,
+                      "unsupported local switches appeared recognized")
+            await engine.toggle("TLSSC_331", confirmed: true)
+            try check(ble.writes.isEmpty, "unsupported advanced switch wrote")
+            cases.append("capability_gate")
+        }
+        do {
+            let (ble, engine) = try await connected {
+                $0.deviceFlags = 0xFF
+                $0.reserved = 0x9C
+            }
+            try check(engine.setSwitchProfile(.localClone), "profile switch failed")
+            try check(engine.extFlags == 0x03, "local ext state not decoded")
+            await engine.allOff()
+            try check(ble.writes == [0x98] && engine.flags == 0x98
+                      && ble.extWrites == [0] && engine.extFlags == 0,
+                      "local allOff did not preserve exactly 0x98 and clear ext")
+            cases.append("alloff_0x98")
+        }
+        print("LOCAL_CLONE_PROFILE_REGRESSION_OK cases=\(cases.count) assertions=\(assertions - startAssertions) scenarios=\(cases.joined(separator: ","))")
+    }
+
     static func main() async throws {
         let keys = ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE","EAP","SUMMON"]
         let masks: [UInt8] = [1,2,4,8,16,32,64]
@@ -1587,6 +1734,7 @@ struct SwitchSyncRegression {
         print("SWITCH_SYNC_REGRESSION_OK snapshots=\(snapshots) assertions=\(assertions) bit_patterns=256")
         try await v3FirmwareRecognition()
         try await switchRulesRegression()
+        try await localCloneProfileRegression()
         try await operationFeedbackRegression()
         try await automaticFlashCleanup()
     }
