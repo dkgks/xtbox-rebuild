@@ -78,7 +78,7 @@ extension ContentView {
                 }
                 additionalSwitchSection
                 Text(engine.switchProfile == .localClone
-                     ? "本地克隆高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
+                     ? "标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
                      : "功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。")
                     .font(.footnote).foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -133,8 +133,8 @@ extension ContentView {
             .disabled(!engine.canChangeSwitchProfile || deviceOperationBusy || otaBusy)
             .accessibilityIdentifier("switch-profile-picker")
             Text(engine.switchProfile == .localClone
-                 ? "当前：本地克隆高级开关。0x20 / 0x40 / 0x80 及扩展位与标准方案不同；高级项按盒子固件报告的能力开放。"
-                 : "当前：标准开关。EAP 与召唤解锁需先手动确认专属固件。")
+                 ? "当前：标准固件开关。0x20 / 0x40 / 0x80 及扩展位与 V3固件方案不同；高级项按盒子固件报告的能力开放。"
+                 : "当前：V3固件开关。EAP 与召唤解锁需先手动确认专属固件。")
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -144,7 +144,7 @@ extension ContentView {
     private var additionalSwitchSection: some View {
         if engine.switchProfile == .localClone {
             VStack(alignment: .leading, spacing: 12) {
-                Text("本地克隆高级功能").font(.headline).foregroundStyle(Theme.text)
+                Text("标准固件高级功能").font(.headline).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 4)
                 ForEach(Self.localCloneSwitchGroups) { group in

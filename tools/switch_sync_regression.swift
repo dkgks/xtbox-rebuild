@@ -293,6 +293,7 @@ struct SwitchSyncRegression {
         let ble = XiaoteBoxBLE()
         configure(ble)
         let engine = XiaoteBoxEngine(ble: ble)
+        _ = engine.setSwitchProfile(.standard)
         engine.flashSleep = { try await ble.flashClock.sleep($0) }
         ble.state = .ready
         try await settle { engine.status != nil && !engine.isReading }
@@ -1446,6 +1447,12 @@ struct SwitchSyncRegression {
         var cases: [String] = []
         let startAssertions = assertions
         let caps: UInt8 = 0x88
+        try check(XiaoteBoxEngine().switchProfile == .localClone,
+                  "default switch profile is not standard firmware")
+        try check(XiaoteBoxEngine.SwitchProfile.standard.title == "V3固件"
+                  && XiaoteBoxEngine.SwitchProfile.localClone.title == "标准固件",
+                  "switch profile titles differ")
+        cases.append("default_profile_and_titles")
         do {
             let parentOff = XiaoteBoxEngine.localCloneTarget(flags: 0x1F, extFlags: 0x01,
                                                               key: "TLSSC_331_NR", on: true)
@@ -1474,7 +1481,7 @@ struct SwitchSyncRegression {
                 $0.reserved = caps
                 $0.deviceExt = 0
             }
-            try check(engine.switchProfile == .standard, "default switch profile is not standard")
+            try check(engine.switchProfile == .standard, "V3 switch profile fixture is not standard")
             try check(engine.confirmCurrentV3Firmware(), "standard V3 confirmation failed")
             try check(engine.recognizedSwitchValue("EAP") == true, "standard EAP recognition changed")
             try check(engine.setSwitchProfile(.localClone), "profile switch rejected")
