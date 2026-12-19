@@ -2,7 +2,7 @@
 //  XTFirmwareCatalog.swift
 //  小特盒子2.0
 //
-//  内置固件目录：12 个 .bin 随 App 一起打包（Resources/Firmware/，folder reference 复制进 bundle）。
+//  内置固件目录：11 个 .bin 随 App 一起打包（Resources/Firmware/，folder reference 复制进 bundle）。
 //  元数据与 XT盒子刷写台工作台 web/fw/manifest.json 的 saved[] 逐项一致，
 //  CRC32 口径见 XTCrc32（从偏移 256 起算），md5t 取固件头 0x25A..0x269 的 16 个 ASCII 字符。
 //  自检：App 启动读入后会比对 size / crcHex / md5t，不一致会在日志里报警。
