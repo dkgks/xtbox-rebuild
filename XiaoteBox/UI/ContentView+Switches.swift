@@ -53,7 +53,7 @@ extension ContentView {
                         }
                     } else {
                         HStack(spacing: 10) {
-                            readSwitchesButton.layoutPriority(1)
+                            readSwitchesButton
                             allOffButton
                         }
                     }

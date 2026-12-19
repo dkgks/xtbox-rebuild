@@ -243,6 +243,8 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         XCTAssertEqual(read.label, "读取当前开关")
         XCTAssertEqual(allOff.label, "全部关闭")
+        XCTAssertGreaterThanOrEqual(allOff.frame.width, 88,
+                                    "All-off button keeps enough width for its label")
         XCTAssertEqual(badge.label, "未连接")
         XCTAssertFalse(allOff.isEnabled, "Bulk writes stay disabled while the box is disconnected")
         capture("switch-header-and-actions")
