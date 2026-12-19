@@ -99,7 +99,7 @@ extension XiaoteBoxEngine {
         return complete
     }
 
-    func queryState(finishing owner: UUID?) async -> Bool {
+    func queryState(finishing owner: UUID?, versionRetries: Int = 1) async -> Bool {
         guard let ble, ble.state == .ready, !isReading, flashRequestID == nil,
               !isFinishingFlash || (owner != nil && finishingRequestID == owner),
               otaState != .enteringOTA, otaState != .flashing,
@@ -122,19 +122,43 @@ extension XiaoteBoxEngine {
         }
 
         readStage = "正在校验固件版本"
-        if let payload = try? await ble.request(frame: XTOTA.versionFrame(type: [0]),
-                                                expect: [(0x72, 0x01), (0x72, 0x00)],
-                                                timeoutMs: 1500) {
+        let versionAttempts = max(1, versionRetries)
+        var versionText: String?
+        for attempt in 1...versionAttempts {
             guard readIsCurrent(id, on: ble) else { return false }
-            let text = String(bytes: payload.filter { (0x20...0x7E).contains($0) }, encoding: .ascii)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !text.isEmpty {
-                if let confirmed = confirmedV3FirmwareVersion, confirmed != text {
-                    confirmedV3FirmwareVersion = nil
-                    ble.log("设备版本已变化，专属固件确认已清除")
+            do {
+                let payload = try await ble.request(frame: XTOTA.versionFrame(type: [0]),
+                                                    expect: [(0x72, 0x01), (0x72, 0x00)],
+                                                    timeoutMs: 1500)
+                guard readIsCurrent(id, on: ble) else { return false }
+                let text = String(bytes: payload.filter { (0x20...0x7E).contains($0) }, encoding: .ascii)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !text.isEmpty {
+                    versionText = text
+                    break
                 }
-                ble.updateFirmwareVersion(text)
+            } catch {
+                guard readIsCurrent(id, on: ble) else { return false }
+                if versionAttempts > 1 {
+                    if attempt < versionAttempts {
+                        ble.log("固件版本查询第 \(attempt) 次失败：\(error.localizedDescription)")
+                    } else {
+                        ble.log("固件版本查询失败：\(error.localizedDescription)")
+                    }
+                }
             }
+            if attempt < versionAttempts {
+                do { try await flashSleep(400_000_000) } catch { return false }
+                guard readIsCurrent(id, on: ble) else { return false }
+            }
+        }
+        if let versionText {
+            guard readIsCurrent(id, on: ble) else { return false }
+            if let confirmed = confirmedV3FirmwareVersion, confirmed != versionText {
+                confirmedV3FirmwareVersion = nil
+                ble.log("设备版本已变化，专属固件确认已清除")
+            }
+            ble.updateFirmwareVersion(versionText)
         }
         guard readIsCurrent(id, on: ble) else { return false }
         firmwareVersionCheck(ble.firmwareVersion)

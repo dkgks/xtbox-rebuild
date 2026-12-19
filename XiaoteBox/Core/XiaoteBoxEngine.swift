@@ -178,6 +178,7 @@ final class XiaoteBoxEngine: ObservableObject {
         let transport: XiaoteBoxBLE
         let deviceID: UUID?
         let userDisconnectGeneration: UUID
+        let expectedVersion: String?
     }
     var rebootWait: RebootWait?
     var rebootWaitTransportGeneration: UUID?

@@ -316,7 +316,7 @@ extension XiaoteBoxEngine {
         ble?.state == .ready && status != nil && !isReading && !swBusy
             && pendingSwitch == nil && !allOffBusy && !isFinishingFlash && flashRequestID == nil
             && otaState != .enteringOTA && otaState != .flashing
-            && otaState != .verifying && otaState != .rebooting
+            && otaState != .verifying && otaState != .rebooting && otaState != .recovering
     }
 
     /// 用户写入串行执行；成功与否只看随后的设备回读，不把本地意图当作设备状态。

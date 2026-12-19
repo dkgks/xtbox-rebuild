@@ -101,6 +101,15 @@ extension ContentView {
                     runtimeLogShortcut("查看运行日志", identifier: "firmware.view-logs")
                 }
             }
+            if engine.otaState == .recovering {
+                Button { Task { await engine.recoverAfterOTA() } } label: {
+                    Label("重新确认盒子状态", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(ble.state != .ready || deviceOperationBusy || otaBusy)
+                .accessibilityIdentifier("firmware.recover")
+            }
             if otaBusy {
                 ProgressView(value: engine.otaProgress).tint(Theme.accent)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: engine.otaProgress)
@@ -171,6 +180,7 @@ extension ContentView {
     }
 
     private var fwBlockReason: String? {
+        if engine.otaState == .recovering { return "上次刷写状态未确认，请先点「重新确认盒子状态」。" }
         if otaBusy { return "正在刷写，请等待完成。" }
         if engine.isFinishingFlash { return "正在刷新设备状态…" }
         if ble.state != .ready { return "先连接盒子，再开始刷写。" }
@@ -188,7 +198,7 @@ extension ContentView {
         case .flashing: return "刷写中 \(Int(engine.otaProgress * 100))%"
         case .verifying: return "正在校验"
         case .rebooting: return "等待重启"
-        case .recovering: return "请查看结果"
+        case .recovering: return "请确认状态"
         }
     }
 

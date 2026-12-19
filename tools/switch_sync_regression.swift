@@ -69,6 +69,7 @@ final class XiaoteBoxBLE: ObservableObject {
     var firmwareVersion = ""
     var reportedVersion = "MCU_V0.1.R4_test"
     var failVersion = false
+    var versionFailuresRemaining = 0
     var covertConfirmed = false
     var deviceFlags: UInt8 = 0x77
     var deviceExt: UInt8 = 0
@@ -157,6 +158,10 @@ final class XiaoteBoxBLE: ObservableObject {
                 throw XTBLEError.unexpected("OTA entrance must not wait for a version frame")
             }
             if failVersion { throw XTBLEError.timeout }
+            if versionFailuresRemaining > 0 {
+                versionFailuresRemaining -= 1
+                throw XTBLEError.timeout
+            }
             return [0x01] + Array(reportedVersion.utf8)
         }
         if info.cmd == 0x72, info.sub == 0x02 {
@@ -734,6 +739,65 @@ struct SwitchSyncRegression {
             await finishTimers(ble, engine)
             cleanupCases.append("real_disconnect_after_ack_offline_reconnect")
         }
+        do {
+            let (ble, engine) = try await flashPeer { $0.reportedVersion = "MCU_V1.1.49_TEST" }
+            engine.selectedFirmware = XiaoteBoxEngine.Firmware(
+                id: "version_fixture", label: "version fixture", note: "", group: "Tests",
+                url: nil, data: {
+                    var bytes = minimumFirmware().data
+                    bytes.replaceSubrange(0x100..<0x110, with: Array("MCU_V1.1.49_TEST".utf8))
+                    return bytes
+                }()
+            )
+            await engine.flash(); try await timersStarted(ble)
+            ble.versionFailuresRemaining = 1
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { refreshedCount(ble) == 1 && !engine.isFinishingFlash }
+            try cleanupCheck(engine.status != nil && engine.otaState == .idle && !engine.otaFailed
+                             && ble.logs.contains { $0.contains("刷写后版本确认：MCU_V1.1.49_TEST（与所选固件一致）") },
+                             "post-flash version retry or matching log failed")
+            await finishTimers(ble, engine)
+            cleanupCases.append("post_flash_version_retry_match")
+        }
+        do {
+            let (ble, engine) = try await flashPeer { $0.reportedVersion = "MCU_V9.9.9_TEST" }
+            engine.selectedFirmware = XiaoteBoxEngine.Firmware(
+                id: "version_mismatch_fixture", label: "version mismatch", note: "", group: "Tests",
+                url: nil, data: {
+                    var bytes = minimumFirmware().data
+                    bytes.replaceSubrange(0x100..<0x110, with: Array("MCU_V1.1.49_TEST".utf8))
+                    return bytes
+                }()
+            )
+            await engine.flash(); try await timersStarted(ble)
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { refreshedCount(ble) == 1 && !engine.isFinishingFlash }
+            try cleanupCheck(engine.status != nil && engine.otaState == .idle && !engine.otaFailed
+                             && ble.logs.contains { $0.contains("与所选固件头 MCU_V1.1.49_TEST 不一致") },
+                             "post-flash version mismatch did not log a non-fatal warning")
+            await finishTimers(ble, engine)
+            cleanupCases.append("post_flash_version_mismatch_warning")
+        }
+        do {
+            let (ble, engine) = try await flashPeer()
+            await engine.flash(); try await timersStarted(ble)
+            ble.failReads = true
+            ble.flashClock.advance(3_500_000_000)
+            try await settle { engine.otaState == .recovering && !engine.isFinishingFlash }
+            let before = ble.requests.count
+            await engine.flash()
+            await engine.toggle("AP_293")
+            try cleanupCheck(ble.requests.count == before && ble.writes.isEmpty
+                             && !engine.canEditRecognizedSwitches,
+                             "recovering state did not block flash or switch writes")
+            ble.failReads = false
+            let recovered = await engine.recoverAfterOTA()
+            try cleanupCheck(recovered && engine.otaState == .idle && engine.status != nil
+                             && !engine.otaFailed && engine.canEditRecognizedSwitches,
+                             "manual post-flash state confirmation did not recover")
+            await finishTimers(ble, engine)
+            cleanupCases.append("recovering_manual_confirmation")
+        }
         let otaCases = Array(cleanupCases.dropFirst(otaCaseStart))
         print("OTA_REGRESSION_OK cases=\(otaCases.count) scenarios=\(otaCases.joined(separator: ","))")
 
@@ -744,7 +808,8 @@ struct SwitchSyncRegression {
             ble.state = .idle; ble.state = .ready
             try await settle { !engine.isReading && engine.otaMessage.contains("状态未同步") }
             try cleanupCheck(engine.status == nil && engine.support == .unknown && !engine.r79Unlocked
-                             && refreshedCount(ble) == 0 && engine.otaState == .idle && !engine.isFinishingFlash,
+                             && refreshedCount(ble) == 0 && engine.otaState == .recovering
+                             && !engine.isFinishingFlash,
                              "ready auto-read failure falsely reported refreshed success or kept stale state")
             ble.flashClock.advance(180_000_000_000)
             try await settle { engine.otaFailed && engine.otaMessage == "重连超时，请重新连接" }
