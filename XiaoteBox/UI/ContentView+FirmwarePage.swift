@@ -103,6 +103,7 @@ extension ContentView {
             }
             if otaBusy {
                 ProgressView(value: engine.otaProgress).tint(Theme.accent)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: engine.otaProgress)
                     .accessibilityLabel("固件刷写进度")
             }
             Toggle(isOn: $flashAgree) {
@@ -116,6 +117,9 @@ extension ContentView {
                 HStack(spacing: 8) {
                     if otaBusy { ProgressView().tint(.white) }
                     Text(otaBusy ? otaStatusText : "开始刷写")
+                        .monospacedDigit()
+                        .modifier(NumericTextTransition())
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: engine.otaProgress)
                 }
             }
             .buttonStyle(PrimaryButtonStyle())

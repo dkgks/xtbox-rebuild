@@ -18,7 +18,7 @@
 
 ```bash
 scripts/bump-version.sh --check          # Info.plist / pbxproj / project.yml 三处版本一致
-python3 tools/check_bundled_firmware.py  # 12 个固件的长度 / CRC32 / md5t 与 catalog 一致
+python3 tools/check_bundled_firmware.py  # 11 个固件的长度 / CRC32 / md5t 与 catalog 一致
 ```
 
 CI 里的 `Preflight` 工作流会在每次 push 和 PR 上自动跑这两项，加上内部目录与凭据扫描。

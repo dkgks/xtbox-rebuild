@@ -146,7 +146,7 @@ extension ContentView {
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(IconButtonStyle())
                             .disabled(otaBusy)
                             .accessibilityLabel("删除本机文件")
                             .accessibilityValue(url.lastPathComponent)

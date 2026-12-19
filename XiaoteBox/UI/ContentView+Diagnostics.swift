@@ -36,10 +36,19 @@ extension ContentView {
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
                 Card(title: "扩展诊断") {
-                    detailRow("D1 固件调试帧", value: "未读取")
-                    detailRow("0x370 EPAS 数据", value: "未读取")
-                    Text("当前版本尚未接入这些扩展字段；未读取的数据不会以 0 代替。")
-                        .font(.footnote).foregroundStyle(Theme.dim)
+                    DisclosureGroup(isExpanded: $showExtendedDiagnostics) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            detailRow("D1 固件调试帧", value: "未读取")
+                            detailRow("0x370 EPAS 数据", value: "未读取")
+                            Text("当前版本尚未接入这些扩展字段；未读取的数据不会以 0 代替。")
+                                .font(.footnote).foregroundStyle(Theme.dim)
+                        }
+                        .padding(.top, 10)
+                    } label: {
+                        Text("未接入的扩展字段").font(.callout).foregroundStyle(Theme.dim)
+                    }
+                    .tint(Theme.accent)
+                    .accessibilityIdentifier("diagnostics.extended")
                 }
                 Card(title: "通信通道") {
                     detailRow("144/0 隐道分页", value: engine.channel == .covert ? "当前通道" : "未使用")

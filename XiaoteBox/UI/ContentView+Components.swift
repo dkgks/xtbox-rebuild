@@ -88,13 +88,58 @@ struct Card<Content: View>: View {
     @ViewBuilder private var badgeView: some View {
         if let badge {
             Text(badge).font(.footnote).foregroundStyle(Theme.dim)
+                .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - Haptics
+// 触觉生成器按需创建，调用点都位于主线程的视图/反馈回调。
+
+/// 与视觉结果同一帧触发的触觉反馈；克制使用，只用于操作结果与破坏性确认。
+@MainActor
+enum AppHaptics {
+    static func success() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.success)
+    }
+
+    static func warning() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.warning)
+    }
+
+    static func error() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.error)
+    }
+
+    static func selection() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.prepare()
+        generator.selectionChanged()
+    }
+}
+
+/// iOS 16 起为进度百分比提供数字滚动过渡；旧系统保持纯文本更新。
+struct NumericTextTransition: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.contentTransition(.numericText())
+        } else {
+            content
         }
     }
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
@@ -104,14 +149,17 @@ struct PrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 14).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(enabled ? Theme.button : Theme.card2))
-            .opacity(configuration.isPressed ? 0.76 : 1)
+                .fill(enabled ? Theme.button.opacity(configuration.isPressed ? 0.86 : 1) : Theme.card2))
+            .opacity(configuration.isPressed ? 0.94 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .contentShape(Rectangle())
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.medium))
@@ -120,14 +168,18 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Theme.accent : Theme.dim)
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card2))
-            .opacity(configuration.isPressed ? 0.66 : 1)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(configuration.isPressed && enabled ? Theme.line.opacity(0.7) : Theme.card2))
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .contentShape(Rectangle())
     }
 }
 
 struct DestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
@@ -137,19 +189,41 @@ struct DestructiveButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 12).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(enabled ? Theme.errBg : Theme.card2))
+                .fill(enabled ? (configuration.isPressed ? Theme.err.opacity(0.16) : Theme.errBg) : Theme.card2))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(enabled ? Theme.err.opacity(0.42) : Theme.line, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .contentShape(Rectangle())
     }
 }
 
 struct RowButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(configuration.isPressed ? Theme.card2.opacity(0.75) : Color.clear))
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.55 : 1)
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.99 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// 仅图标按钮（如删除）：保留 44pt 热区，同时给出按压底色与轻微缩放。
+struct IconButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(!enabled ? 0.4 : (configuration.isPressed ? 0.62 : 1))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.9 : 1)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(configuration.isPressed ? Theme.errBg : Color.clear))
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
