@@ -315,14 +315,18 @@ final class FirmwarePopupUITests: XCTestCase {
         let selectionPopup = popup("selection")
         let choicePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "firmware.choice.")
         let choices = selectionPopup.buttons.matching(choicePredicate)
+        // 测试版 V3 置顶后默认项说明很短；这里显式选择带完整长说明的解锁版，
+        // 才能覆盖预检说明全文与滚动可达性。
+        let targetFirmwareID = "mcu_1.1.49_dialcompat_unlocked"
+        let firstChoice = selectionPopup.buttons["firmware.choice.\(targetFirmwareID)"]
         try require("Bundled firmware choices are present in the real selection sheet") {
-            choices.count > 0
+            choices.count > 0 && firstChoice.exists
         }
-        let firstChoice = choices.firstMatch
         try reveal(firstChoice, in: selectionPopup.scrollViews.firstMatch)
         let choiceID = firstChoice.identifier
         XCTAssertFalse(choiceID.isEmpty)
         let firmwareID = choiceID.replacingOccurrences(of: "firmware.choice.", with: "")
+        XCTAssertEqual(firmwareID, targetFirmwareID)
         firstChoice.tap()
         try require("Selecting a bundled firmware dismisses its system sheet") {
             !self.popup("selection").exists
