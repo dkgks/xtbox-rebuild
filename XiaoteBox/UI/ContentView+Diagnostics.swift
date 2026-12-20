@@ -28,6 +28,7 @@ extension ContentView {
                 }
                 Card(title: "App 本地记录") {
                     detailRow("保存指令被 App 拦截", value: "\(engine.dangerBlocked) 次")
+                    detailRow("最近拦截详情", value: ble.lastDangerBlockedDetail.isEmpty ? "无" : ble.lastDangerBlockedDetail)
                     detailRow("接收帧校验和不符", value: "\(engine.checksumMismatch) 次")
                     detailRow("校验和策略", value: XTFrame.isChecksumVerified ? "硬失败（丢帧）" : "观察（告警放行）")
                     detailRow("写缓冲区未排空", value: "\(engine.writeBackpressure) 次")

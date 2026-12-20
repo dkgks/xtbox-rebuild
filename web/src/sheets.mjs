@@ -114,9 +114,14 @@ function preflightBody(ctx, h) {
     preHtml = `<div class="stack" data-testid="firmware.preflight.notes">${h.empty('尚未预检')}</div>`;
   }
   const body = `<div class="stack">${kvRows}</div>${noteHtml}${preHtml}`;
-  const foot =
-    h.btn({ label: '开始预检', kind: 'primary', testid: 'firmware.preflight.run', action: 'run-preflight' }) +
-    h.btn({ label: '关闭', kind: 'secondary', action: 'close' });
+  const running = !!ctx.state.firmware.preflighting;
+  const foot = h.btn({
+    label: running ? '预检中…' : p ? '重新预检' : '开始预检',
+    kind: 'primary',
+    testid: 'firmware.preflight.run',
+    action: 'run-preflight',
+    disabled: running,
+  });
   return { body, foot };
 }
 
@@ -136,8 +141,8 @@ function fileBody(ctx, h) {
   const f = ctx.state.firmware || {};
   const local = f.local || [];
   const input = `<label class="field">
-    <span class="field__label">选择本地固件文件（.bin）</span>
-    <input class="input" type="file" accept=".bin" data-testid="firmware.import.file">
+    <span class="field__label">选择本地固件文件（.bin / .fw / .img）</span>
+    <input class="input" type="file" accept=".bin,.fw,.img" data-testid="firmware.import.file">
   </label>`;
   let listHtml;
   if (!local.length) {
@@ -179,9 +184,11 @@ function fileBody(ctx, h) {
 // ── 5. 导出日志 ────────────────────────────────────────────────────────
 function shareBody(ctx, h) {
   const desc = h.note('日志只在本机生成，导出会下载一个 .txt 文件');
+  const copied = !!(ctx.state.logs && ctx.state.logs.hasCopied);
   const foot =
     h.btn({ label: '下载日志', kind: 'primary', testid: 'firmware.popup.share.download',
-      action: 'download-log' }) + h.btn({ label: '复制到剪贴板', kind: 'secondary', action: 'copy-log' });
+      action: 'download-log' }) + h.btn({ label: copied ? '已复制' : '复制到剪贴板', kind: 'secondary',
+      testid: 'firmware.popup.share.copy', action: 'copy-log' });
   return { body: desc, foot };
 }
 
@@ -216,13 +223,6 @@ export function render(ctx) {
 }
 
 // ── 日志导出辅助 ──────────────────────────────────────────────────────
-function formatEntry(e) {
-  const time = e && e.time ? e.time : '';
-  const text = e && e.text ? e.text : '';
-  const frame = e && e.frame ? `\t${e.frame}` : '';
-  return `${time}\t${text}${frame}`;
-}
-
 function logFilename(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `xtbox-log-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(
@@ -388,7 +388,10 @@ export function bind(root, ctx) {
   if (downloadBtn) {
     downloadBtn.onclick = () => {
       const entries = (ctx.state && ctx.state.logs && ctx.state.logs.entries) || [];
-      downloadLog(entries.map(formatEntry).join('\n'), logFilename());
+      const text = ctx.h && typeof ctx.h.formatLogText === 'function'
+        ? ctx.h.formatLogText(entries)
+        : entries.map((e) => `${e.time || ''}\t${e.text || ''}${e.frame ? `\t${e.frame}` : ''}`).join('\n');
+      downloadLog(text, logFilename());
     };
   }
   const copyBtn = root.querySelector('[data-action="copy-log"]');

@@ -3,8 +3,9 @@
 // 默认按浏览器能力选：支持蓝牙走真机，否则退回模拟（页头会写明「模拟传输」）；
 // 加 ?mock=1 可强制模拟。面板与外壳不区分两者。
 
-import { FLAG, nextFlags, FW_MANIFEST_URL } from './data.mjs';
+import { FLAG, nextFlags, FW_MANIFEST_URL, allSwitches } from './data.mjs';
 import { createBleTransport, bleSupported } from './transport.mjs';
+import { formatLogText } from './ui.mjs';
 import {
   loadFirmwareBytes,
   verifyFirmware,
@@ -14,6 +15,79 @@ import {
 } from './fwbytes.mjs';
 
 const BLE_LINK = '3fc5b87c-bcc1-11ee-a506-0242ac120002';
+const OTA_BUSY_STATES = ['entering', 'flashing', 'verifying', 'rebooting'];
+const BASIC_SWITCH_MASK =
+  FLAG.AP_293 | FLAG.TLSSC_3FD | FLAG.DND | FLAG.GOG | FLAG.GOG_GATE;
+const V3_SWITCH_MASK = FLAG.EAP | FLAG.SUMMON;
+
+export function isOtaBusy(state) {
+  return !!state && !!state.ota && OTA_BUSY_STATES.includes(state.ota.state);
+}
+
+export function isSwitchBusy(state) {
+  const sw = (state && state.switches) || {};
+  return (
+    isOtaBusy(state) ||
+    !!sw.isReading ||
+    !!sw.pendingSwitch ||
+    !!sw.allOffBusy
+  );
+}
+
+/** 已识别的功能位：基础五项；EAP / 召唤必须由用户确认专属固件后才开放 */
+export function recognizedSwitchMask(state) {
+  const sw = (state && state.switches) || {};
+  const conn = (state && state.connection) || {};
+  if (conn.status !== 'ready' || !sw.status) return 0;
+  if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return 0;
+  return BASIC_SWITCH_MASK | (sw.support === 'v3' ? V3_SWITCH_MASK : 0);
+}
+
+export function isSwitchRecognized(state, id) {
+  const bit = FLAG[id];
+  return !!bit && (recognizedSwitchMask(state) & bit) === bit;
+}
+
+function switchLabel(id) {
+  const item = allSwitches().find((x) => x.id === id);
+  return item ? item.label : id;
+}
+
+function errorMessage(e) {
+  return String(e && e.message ? e.message : e);
+}
+
+async function writeClipboard(text) {
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* 没有剪贴板权限时回落到旧接口 */
+  }
+  if (typeof document !== 'undefined' && document.body) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /** 初始状态：与 Swift 引擎的 @Published 字段一一对应（字段名保持英文，值是界面用的中文） */
 export function initialState() {
@@ -41,6 +115,7 @@ export function initialState() {
       allOffBusy: false,
       r79Unlocked: false,
       feedback: {}, // id -> idle | busy | ok | mismatch | failed
+      lastFeedback: null, // { kind: 'ok' | 'err' | 'info', text }
     },
     firmware: {
       bundled: [],
@@ -48,6 +123,7 @@ export function initialState() {
       bundledVerified: 0,
       selected: null,
       preflight: {}, // id -> { ok, items:[{label, expect, actual, ok}], notes:[...] }
+      preflighting: false,
       local: [], // { name, size, ok }
       flashAgree: false,
       flashRetries: 8,
@@ -75,6 +151,7 @@ export function initialState() {
       tab: 'connection',
       sheet: null, // selection | preflight | options | file | share | null
       v3Confirm: false,
+      allOffConfirm: false,
     },
   };
 }
@@ -165,6 +242,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
     setTab(tab) {
       setState((n) => {
         n.ui.tab = tab;
+        n.ui.allOffConfirm = false;
       });
     },
     openSheet(route) {
@@ -188,6 +266,10 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.connection.status = 'scanning';
         n.connection.lastError = '';
+        n.switches.support = 'unknown';
+        n.switches.lastFeedback = null;
+        n.ui.v3Confirm = false;
+        n.ui.allOffConfirm = false;
       });
       log('开始选择盒子…');
       try {
@@ -204,9 +286,9 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         }
         setState((n) => {
           n.connection.status = 'failed';
-          n.connection.lastError = String(e && e.message ? e.message : e);
+          n.connection.lastError = errorMessage(e);
         });
-        log(`连接失败：${e && e.message ? e.message : e}`, 'error');
+        log(`连接失败：${errorMessage(e)}`, 'error');
       }
     },
     disconnect() {
@@ -220,19 +302,39 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.switches.intentFlags = 0;
         n.switches.channel = 'none';
         n.switches.support = 'unknown';
+        n.switches.isReading = false;
+        n.switches.readStage = '';
+        n.switches.pendingSwitch = null;
+        n.switches.allOffBusy = false;
+        n.switches.feedback = {};
+        n.switches.lastFeedback = null;
+        n.ui.v3Confirm = false;
+        n.ui.allOffConfirm = false;
       });
       log('已断开连接');
     },
 
     // ── 开关 ──────────────────────────────────────────────────────────
     async refreshSwitches() {
-      if (s.connection.status !== 'ready') return;
+      if (s.connection.status !== 'ready') return false;
+      if (isSwitchBusy(s)) return false;
       setState((n) => {
         n.switches.isReading = true;
         n.switches.readStage = '读取开关状态';
       });
       try {
         await tx.readSwitches();
+        setState((n) => {
+          n.switches.lastFeedback = { kind: 'ok', text: '已读取当前开关状态' };
+        });
+        return true;
+      } catch (e) {
+        const msg = errorMessage(e);
+        setState((n) => {
+          n.switches.lastFeedback = { kind: 'err', text: `读取失败：${msg}` };
+        });
+        log(`读取开关失败：${msg}`, 'error');
+        return false;
       } finally {
         setState((n) => {
           n.switches.isReading = false;
@@ -241,55 +343,146 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       }
     },
     async toggleSwitch(id, on) {
+      if (s.connection.status !== 'ready') return false;
+      if (isSwitchBusy(s)) return false;
+      if (!isSwitchRecognized(s, id)) {
+        const text = `${switchLabel(id)} 当前未确认可用，不能写入`;
+        setState((n) => {
+          n.switches.lastFeedback = { kind: 'err', text };
+        });
+        log(text, 'warn');
+        return false;
+      }
       setState((n) => {
         n.switches.pendingSwitch = id;
         n.switches.feedback[id] = 'busy';
+        n.switches.lastFeedback = null;
       });
       try {
         await tx.writeSwitch(id, on);
+        const text = `已写入并回读确认：${switchLabel(id)}`;
+        setState((n) => {
+          n.switches.feedback[id] = 'ok';
+          n.switches.lastFeedback = { kind: 'ok', text };
+        });
+        return true;
+      } catch (e) {
+        const msg = errorMessage(e);
+        const text = `写入失败：${switchLabel(id)}（${msg}）`;
+        setState((n) => {
+          n.switches.feedback[id] = 'failed';
+          n.switches.lastFeedback = { kind: 'err', text };
+        });
+        log(text, 'error');
+        return false;
       } finally {
         setState((n) => {
           n.switches.pendingSwitch = null;
         });
       }
     },
-    async allOff() {
+    requestAllOff() {
+      if (s.connection.status !== 'ready' || isSwitchBusy(s)) return;
+      if (recognizedSwitchMask(s) === 0) return;
       setState((n) => {
+        n.ui.allOffConfirm = true;
+      });
+    },
+    cancelAllOff() {
+      setState((n) => {
+        n.ui.allOffConfirm = false;
+      });
+    },
+    async allOff() {
+      if (s.connection.status !== 'ready') return false;
+      if (isSwitchBusy(s)) return false;
+      if (recognizedSwitchMask(s) === 0) {
+        log('状态未同步，暂时无法执行批量关闭', 'error');
+        return false;
+      }
+      setState((n) => {
+        n.ui.allOffConfirm = false;
         n.switches.allOffBusy = true;
+        n.switches.lastFeedback = null;
       });
       try {
         await tx.allOff();
+        const text = '全部关闭完成（仅保留绿灯续行和高速自动暂停状态）';
+        setState((n) => {
+          n.switches.lastFeedback = { kind: 'ok', text };
+        });
+        log(text);
+        return true;
+      } catch (e) {
+        const msg = errorMessage(e);
+        const text = `全部关闭失败：${msg}`;
+        setState((n) => {
+          n.switches.lastFeedback = { kind: 'err', text };
+        });
+        log(text, 'error');
+        return false;
       } finally {
         setState((n) => {
           n.switches.allOffBusy = false;
         });
       }
     },
+    requestV3() {
+      if (s.connection.status !== 'ready' || isSwitchBusy(s)) return;
+      setState((n) => {
+        n.ui.v3Confirm = true;
+      });
+    },
+    cancelV3() {
+      setState((n) => {
+        n.ui.v3Confirm = false;
+      });
+    },
     confirmV3(ok) {
       setState((n) => {
         n.ui.v3Confirm = false;
-        if (ok) {
-          n.switches.support = 'v3';
-          n.switches.channel = 'v5';
-        }
+        if (ok) n.switches.support = 'v3';
       });
       if (ok) log('已确认该固件支持 V3 能力，按位点亮 EAP / 召唤');
+    },
+    clearV3() {
+      if (s.connection.status !== 'ready' || isSwitchBusy(s)) return false;
+      setState((n) => {
+        n.switches.support = 'unknown';
+        n.ui.v3Confirm = false;
+      });
+      log('已清除本次连接的专属固件确认');
+      return true;
     },
 
     // ── 固件与刷写 ────────────────────────────────────────────────────
     /** 取字节并逐项核对清单：大小 / 头部长度 / 完整性值 / CRC32 / SHA-256 */
     async preflightFirmware() {
       const fw = s.firmware.selected;
-      if (!fw) return;
+      if (!fw) return null;
+      setState((n) => {
+        n.firmware.preflighting = true;
+      });
       try {
         if (typeof tx.preflight !== 'function') throw new Error('当前传输不支持预检');
-        await tx.preflight(fw);
+        const res = await tx.preflight(fw);
+        if (res && res.ok) log(`预检通过：${fw.file}`);
+        else if (res) {
+          const bad = (res.items || []).filter((i) => !i.ok).map((i) => i.label).join('、');
+          log(`预检未通过：${fw.file}${bad ? `（${bad}）` : ''}`, 'error');
+        }
+        return res;
       } catch (e) {
-        const msg = String(e && e.message ? e.message : e);
+        const msg = errorMessage(e);
         setState((n) => {
           n.firmware.preflight[fw.id] = { ok: false, items: [], notes: [`预检失败：${msg}`] };
         });
         log(`预检失败：${msg}`, 'error');
+        return null;
+      } finally {
+        setState((n) => {
+          n.firmware.preflighting = false;
+        });
       }
     },
     selectFirmware(id) {
@@ -333,7 +526,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         try {
           bytes = new Uint8Array(await file.arrayBuffer());
         } catch (e) {
-          log(`读取本地固件失败：${name}（${(e && e.message) || e}）`, 'error');
+          log(`读取本地固件失败：${name}（${errorMessage(e)}）`, 'error');
         }
       }
       let entry;
@@ -393,18 +586,47 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
     },
     async startFlash() {
       const fw = s.firmware.selected;
-      if (!fw || !s.firmware.flashAgree) return;
+      if (!fw || !s.firmware.flashAgree) return false;
+      if (isOtaBusy(s)) {
+        log('已有刷写任务在进行', 'warn');
+        return false;
+      }
       if (fw.local && fw.ok === false) {
         log('这个本地固件的文件头没通过自检，不能刷写', 'error');
-        return;
+        return false;
+      }
+      if (s.connection.status !== 'ready') {
+        log('请先连接盒子，再开始刷写', 'error');
+        return false;
+      }
+      const pf = s.firmware.preflight[fw.id];
+      if (!pf || !pf.ok) {
+        log('预检未通过，不能开始刷写', 'error');
+        return false;
       }
       setState((n) => {
         n.ota.state = 'entering';
         n.ota.progress = 0;
         n.ota.failed = false;
         n.ota.message = '正在进入升级模式';
+        n.switches.support = 'unknown';
+        n.ui.v3Confirm = false;
       });
-      await tx.flash(fw);
+      try {
+        await tx.flash(fw);
+        return true;
+      } catch (e) {
+        // 传输层已经写入失败态并记日志；这里兜底避免未处理 rejection
+        setState((n) => {
+          if (n.ota.state !== 'failed') {
+            n.ota.state = 'failed';
+            n.ota.failed = true;
+            n.ota.message = errorMessage(e);
+          }
+        });
+        log(`刷写失败：${errorMessage(e)}`, 'error');
+        return false;
+      }
     },
 
     // ── 日志 ──────────────────────────────────────────────────────────
@@ -418,11 +640,13 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.logs.follow = !!v;
       });
     },
-    copyLog() {
+    async copyLog() {
+      const ok = await writeClipboard(formatLogText(s.logs.entries || []));
       setState((n) => {
-        n.logs.hasCopied = true;
+        n.logs.hasCopied = ok;
       });
-      log('日志已复制到剪贴板');
+      log(ok ? '日志已复制到剪贴板' : '复制日志失败，请使用导出', ok ? 'info' : 'error');
+      return ok;
     },
     openShare() {
       setState((n) => {
@@ -461,7 +685,7 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
         n.connection.firmwareVersion = 'MCU_V1.1.49_261105';
         n.connection.maxWriteLength = 20;
         n.switches.channel = 'v5';
-        n.switches.support = 'full';
+        n.switches.support = 'unknown';
         n.switches.isVr4 = false;
         n.switches.flags = 0x02 | 0x10;
         n.switches.intentFlags = n.switches.flags;
@@ -474,30 +698,40 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
     },
     async readSwitches() {
       await wait(180);
+      let out = null;
       setState((n) => {
         n.switches.status = sampleStatus(n.switches.flags);
         n.switches.intentFlags = n.switches.flags;
+        out = { ok: true, flags: n.switches.flags, status: n.switches.status };
       });
+      return out;
     },
     async writeSwitch(id, on) {
       await wait(160);
       if (FLAG[id] == null) throw new Error(`未知开关 ${id}`);
+      let result = null;
       setState((n) => {
         // 反向位与互斥规则只写在 data.mjs 的 nextFlags 里，真机与模拟共用
         const next = nextFlags(n.switches.flags, id, on);
         n.switches.flags = next;
         n.switches.intentFlags = next;
         n.switches.status = sampleStatus(next);
-        n.switches.feedback[id] = 'ok';
+        result = { ok: true, flags: next };
       });
+      return result;
     },
     async allOff() {
       await wait(220);
+      let result = null;
       setState((n) => {
-        n.switches.flags = 0;
-        n.switches.intentFlags = 0;
-        n.switches.status = sampleStatus(0);
+        // 与 App 一致：只清已识别功能位，绿灯续行(0x08)与高速自动暂停(0x10)保持原状态
+        const target = n.switches.flags & 0x18;
+        n.switches.flags = target;
+        n.switches.intentFlags = target;
+        n.switches.status = sampleStatus(target);
+        result = { ok: true, flags: target };
       });
+      return result;
     },
     /** 预检不连盒子：字节来自 fw/，校验口径与真机传输完全一样 */
     async preflight(fw) {

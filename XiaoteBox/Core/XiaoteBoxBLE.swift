@@ -144,6 +144,8 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
     var logLines: [String] { logStore.diagnosticLines }
     @Published private(set) var dangerSeenCount: Int = 0
     @Published private(set) var dangerBlockedCount: Int = 0
+    /// 最近一次被危险帧守卫拦下的帧摘要，供诊断页定位原因。
+    @Published private(set) var lastDangerBlockedDetail: String = ""
     /// 校验和不符的接收帧数。观察期靠它判断盒子实际口径是否与本地一致；
     /// 切到硬失败后，这里统计的是被丢弃的帧数。详见 `XTFrame.ChecksumEnforcement`。
     @Published private(set) var checksumMismatchCount: Int = 0
@@ -501,7 +503,11 @@ final class XiaoteBoxBLE: NSObject, ObservableObject {
         if XTFrame.isDangerousSaveBox(frame) {
             dangerSeenCount += 1
             dangerBlockedCount += 1
-            log("危险帧守卫拦下 TX 144/0")
+            let gate: UInt8 = inspected.gateBytes.count > 5 ? inspected.gateBytes[5] : 0
+            let detail = String(format: "cmd=0x%02X sub=0x%02X len=%d gate=0x%02X",
+                                inspected.cmd, inspected.sub, inspected.len, gate)
+            lastDangerBlockedDetail = detail
+            log("危险帧守卫拦下 TX 144/0（\(detail)）")
             throw XTBLEError.unexpected("保存指令已被门禁拦截")
         }
         let route: XTWriteRoute = inspected.cmd == XTO.Cmd.ota.rawValue ? .ota : .data

@@ -106,17 +106,63 @@ extension XiaoteBoxEngine {
                 isFinishingFlash = false
             }
         }
-        let complete = await queryState(finishing: id)
+        let complete = await queryState(finishing: id, versionRetries: 3)
         guard waitIsCurrent(wait), finishingRequestID == id,
               connectionID == session, transport.connectionGeneration == generation,
               transport.state == .ready else { return }
         if complete, status != nil {
+            logPostFlashVersion(wait)
             confirmRebootRefresh(wait)
         } else {
             clearSwitchSnapshot()
             readStage = "状态未知：自动读取未完成，请重新连接或刷新"
-            setOtaState(.idle, "固件更新完成，状态未同步，请重新连接或刷新")
+            setOtaState(.recovering, "固件更新完成，状态未同步；请确认盒子正常后重新读取")
+            transport.log("⚠️ 固件更新完成，但状态未同步，等待确认后重新读取")
         }
+    }
+
+    private func logPostFlashVersion(_ wait: RebootWait) {
+        let reported = wait.transport.firmwareVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expected = wait.expectedVersion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if reported.isEmpty {
+            wait.transport.log("⚠️ 刷写后未能读取盒子版本；状态已刷新")
+            return
+        }
+        if expected.isEmpty || expected == "—" {
+            wait.transport.log("刷写后盒子版本：\(reported)")
+        } else if reported == expected {
+            wait.transport.log("刷写后版本确认：\(reported)（与所选固件一致）")
+        } else {
+            wait.transport.log("⚠️ 刷写后版本为 \(reported)，与所选固件头 \(expected) 不一致（仅提示，不判失败）")
+        }
+    }
+
+    /// 仅在刷后状态未同步或重连超时后进入 recovering，允许用户确认盒子正常后重新读取。
+    @discardableResult
+    func recoverAfterOTA() async -> Bool {
+        guard otaState == .recovering, !isFinishingFlash, !isReading, !swBusy,
+              pendingSwitch == nil, !allOffBusy, let ble else { return false }
+        guard ble.state == .ready else {
+            otaMessage = "盒子尚未连接，请重新连接后再确认状态"
+            return false
+        }
+        let session = connectionID
+        let generation = ble.connectionGeneration
+        let complete = await queryState(finishing: nil, versionRetries: 3)
+        guard ble === self.ble, session == connectionID,
+              generation == ble.connectionGeneration, ble.state == .ready,
+              !Task.isCancelled else { return false }
+        if complete, status != nil {
+            cancelRebootWait()
+            otaFailed = false
+            setOtaState(.idle, "盒子状态已重新确认")
+            ble.log("✅ 刷写后状态已重新确认")
+            return true
+        }
+        otaFailed = true
+        setOtaState(.recovering, "状态仍未同步，请检查盒子后重新连接")
+        ble.log("⚠️ 重新确认状态失败，请检查盒子后重新连接")
+        return false
     }
 
     func confirmRebootRefresh(_ wait: RebootWait) {
@@ -135,12 +181,14 @@ extension XiaoteBoxEngine {
         flashUserDisconnectGeneration = nil
         expectedRebootGeneration = nil
         lastPacketConfirmed = false
+        let expectedVersion = selectedFirmware?.version
         resetSwitchState()
         otaFailed = false
         setOtaState(.idle, "固件更新完成，盒子将自动重启")
         transport.log("✅ 固件更新完成，盒子将自动重启")
         let wait = RebootWait(id: id, transport: transport, deviceID: deviceID,
-                              userDisconnectGeneration: userGeneration)
+                              userDisconnectGeneration: userGeneration,
+                              expectedVersion: expectedVersion)
         rebootWait = wait
         rebootWaitTransportGeneration = transport.connectionGeneration
         scheduleRebootRefresh(wait)
@@ -152,7 +200,7 @@ extension XiaoteBoxEngine {
             // Invalidate only this wait's held read, never unrelated switch work.
             if self.finishingRequestID == wait.id { self.resetSwitchState() }
             self.otaFailed = true
-            self.setOtaState(.idle, "重连超时，请重新连接")
+            self.setOtaState(.recovering, "重连超时，请重新连接")
             transport.log("⚠️ 重连超时，请重新连接；本次刷写已结束，本地占用已释放。")
         }
     }
@@ -180,6 +228,7 @@ extension XiaoteBoxEngine {
         guard flashRequestID == nil, !isFinishingFlash, !isReading, !swBusy,
               pendingSwitch == nil, !allOffBusy,
               otaState != .enteringOTA, otaState != .flashing, otaState != .verifying,
+              otaState != .recovering,
               let ble, let fw = selectedFirmware else { return }
         cancelRebootWait()
         // 观察值按「这次刷写」清零，避免上一轮的结果帧读数被当成本轮的。

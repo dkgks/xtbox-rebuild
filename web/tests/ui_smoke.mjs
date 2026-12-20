@@ -148,6 +148,7 @@ st.ota.state = 'flashing';
 st.ota.progress = 0.42;
 st.ota.message = '写入第 80 / 190 包';
 st.ui.v3Confirm = true;
+st.ui.allOffConfirm = true;
 
 const out = renderAll(st);
 const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets].join('\n');
@@ -212,6 +213,31 @@ for (const f of st.firmware.local) {
 st.switches.support = 'unknown';
 const out2 = renderAll(st);
 must('switch-v3-entry', [out2.switches].join('\n'), '未连接且支持状态未知时应出现');
+
+// 未确认专属固件时，EAP / 召唤开关必须禁用
+for (const id of ['EAP', 'SUMMON']) {
+  const row = out2.switches.match(new RegExp(`<button[^>]*data-testid="feature-switch-${id}"[^>]*>`));
+  if (row && /\sdisabled(?:\s|>)/.test(row[0])) pass += 1;
+  else fails.push(`未确认 V3 时 feature-switch-${id} 应禁用`);
+}
+
+// 全部关闭确认卡与扩展诊断折叠区
+if (out.switches.includes('switch-all-off-confirm-card') && out.switches.includes('switch-all-off-confirm')) pass += 1;
+else fails.push('全部关闭确认卡未渲染');
+if (out.diagnostics.includes('data-testid="diagnostics.extended"')) pass += 1;
+else fails.push('扩展诊断折叠区未渲染');
+
+// 未预检时不允许开始刷写
+{
+  const gate = initialState();
+  gate.connection.status = 'ready';
+  gate.firmware.bundledLoaded = true;
+  gate.firmware.selected = { id: 'fw1', file: 'fw1.bin', label: '测试固件', group: '测试', size: 1000 };
+  gate.firmware.flashAgree = true;
+  const g = renderAll(gate);
+  if (g.firmware.includes('请先完成预检') && /data-testid="firmware.start"[^>]*disabled/.test(g.firmware)) pass += 1;
+  else fails.push('未预检时开始刷写没有被拦截');
+}
 
 // ── 2. base.css 不得出现字面色值 ──────────────────────────────────────
 const css = readFileSync(path.join(WEB, 'src/styles/base.css'), 'utf8');

@@ -26,6 +26,26 @@ final class XiaoteBoxEngine: ObservableObject {
         case covert
     }
 
+    /// 两套开关方案。位定义互相冲突，必须由用户明确选择，不能按待刷固件或版本自动推断。
+    enum SwitchProfile: String, CaseIterable, Identifiable {
+        case standard
+        case localClone
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .standard: return "V3固件"
+            case .localClone: return "标准固件"
+            }
+        }
+    }
+
+    enum SwitchCapability: Equatable {
+        case unknown
+        case supported
+        case unsupported
+    }
+
     // MARK: 操作反馈
 
     /// UI-facing outcome for reads and switch operations. The associated message is
@@ -96,6 +116,10 @@ final class XiaoteBoxEngine: ObservableObject {
 
     @Published var flags: UInt8 = 0
     @Published var intentFlags: UInt8 = 0
+    /// 本地克隆方案的扩展状态字节（flags2）；标准方案保持 0。
+    @Published var extFlags: UInt8 = 0
+    @Published var intentExtFlags: UInt8 = 0
+    @Published var switchProfile: SwitchProfile = .localClone
     @Published var status: XTSwitch.Status?
     // 用户对当前连接中已安装支持 EAP/召唤的专属固件的声明；与待刷文件选择分离。
     @Published var confirmedV3FirmwareVersion: String?
@@ -154,6 +178,7 @@ final class XiaoteBoxEngine: ObservableObject {
         let transport: XiaoteBoxBLE
         let deviceID: UUID?
         let userDisconnectGeneration: UUID
+        let expectedVersion: String?
     }
     var rebootWait: RebootWait?
     var rebootWaitTransportGeneration: UUID?
