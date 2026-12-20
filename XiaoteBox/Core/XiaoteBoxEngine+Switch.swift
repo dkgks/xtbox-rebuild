@@ -217,37 +217,18 @@ extension XiaoteBoxEngine {
 
     // MARK: 逐项识别（界面与用户操作入口共用）
 
-    /// 完整 XT40 状态同步后开放五个基础位；EAP/召唤共用用户确认的专属固件入口。
-    /// 按待刷文件 ID 是否含 _eap 筛选并不可靠：普通/EAP/泊车版会共用设备版本串，
-    /// 且 0x20 同时用于 EAP 与泊车。待刷文件、版本名或位值均不自动确认 V3 功能。
+    /// 完整 XT40 状态同步后：V3 固件方案开放基础五项与 EAP/召唤；标准固件方案按固件能力位开放。
     var recognizedSwitchMask: UInt8 {
         guard ble?.state == .ready, status != nil, channel == .v5 || channel == .covert else { return 0 }
         switch switchProfile {
         case .standard:
             let basic = XTO.flag293 | XTO.flag3FD | XTO.flagDND | XTO.flag3FDB38 | XTO.flagHWY
             let v3 = XTO.flagUSRegions | XTO.flagR79
-            return v3FirmwareConfirmed ? basic | v3 : basic
+            return basic | v3
         case .localClone:
             guard let st = status else { return 0 }
             return Self.localCloneRecognizedFlagMask(st)
         }
-    }
-
-    /// 只声明当前已安装支持 EAP/召唤的专属固件；不发设置、授权或刷写指令。
-    @discardableResult
-    func confirmCurrentV3Firmware() -> Bool {
-        guard canEditRecognizedSwitches, let ble else { return false }
-        confirmedV3FirmwareVersion = ble.firmwareVersion
-        ble.log("专属固件类型由用户确认（仅本次连接）；EAP 与召唤值仍以盒子回读为准")
-        return true
-    }
-
-    @discardableResult
-    func clearCurrentV3FirmwareConfirmation() -> Bool {
-        guard canEditRecognizedSwitches else { return false }
-        confirmedV3FirmwareVersion = nil
-        ble?.log("已清除本次连接的专属固件确认")
-        return true
     }
 
     /// nil 沿用未连接时的未知占位；false 是已识别且确认为关闭，两者不能混用。
@@ -283,13 +264,12 @@ extension XiaoteBoxEngine {
             && otaState != .verifying && otaState != .rebooting
     }
 
-    /// 切换开关方案时清掉专属确认、反馈与在途状态，避免两套位定义混用。
+    /// 切换开关方案时清掉反馈与瞬态状态，避免两套位定义混用。
     @discardableResult
     func setSwitchProfile(_ profile: SwitchProfile) -> Bool {
         guard canChangeSwitchProfile else { return false }
         guard profile != switchProfile else { return true }
         switchProfile = profile
-        confirmedV3FirmwareVersion = nil
         switchFeedback = [:]
         bulkSwitchFeedback = .idle
         if let st = status {
@@ -299,7 +279,7 @@ extension XiaoteBoxEngine {
             extFlags = 0
         }
         intentExtFlags = extFlags
-        ble?.log("开关方案切换为：\(profile.title)；本次专属固件确认已清除")
+        ble?.log("开关方案切换为：\(profile.title)")
         return true
     }
 

@@ -116,19 +116,11 @@ final class XiaoteBoxEngine: ObservableObject {
 
     @Published var flags: UInt8 = 0
     @Published var intentFlags: UInt8 = 0
-    /// 本地克隆方案的扩展状态字节（flags2）；标准方案保持 0。
+    /// 标准固件方案（本地克隆）的扩展状态字节（flags2）；V3 固件方案保持 0。
     @Published var extFlags: UInt8 = 0
     @Published var intentExtFlags: UInt8 = 0
     @Published var switchProfile: SwitchProfile = .localClone
     @Published var status: XTSwitch.Status?
-    // 用户对当前连接中已安装支持 EAP/召唤的专属固件的声明；与待刷文件选择分离。
-    @Published var confirmedV3FirmwareVersion: String?
-
-    var v3FirmwareConfirmed: Bool {
-        guard let version = confirmedV3FirmwareVersion, let ble, ble.state == .ready else { return false }
-        return version == ble.firmwareVersion
-    }
-
     @Published var pendingSwitch: String?
     @Published var allOffBusy = false
     @Published var isReading = false

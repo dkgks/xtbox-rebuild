@@ -13,7 +13,6 @@ extension XiaoteBoxEngine {
     // MARK: OTA
 
     private func setOtaState(_ s: XTO.OtaState, _ msg: String) {
-        if s == .enteringOTA { confirmedV3FirmwareVersion = nil }
         otaState = s
         if !msg.isEmpty { otaMessage = msg }
         if s == .idle { otaProgress = 0 }

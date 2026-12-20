@@ -65,7 +65,6 @@ struct ContentView: View {
         let id: String
         let label: String
         let description: String
-        var specialFirmware = false
         var experimental = false
         var localCloneDescription: String? = nil
         var inlineTip: String? = nil
@@ -100,7 +99,6 @@ struct ContentView: View {
     @State var showImportError = false
     @State var logExportErrorMessage = ""
     @State var showLogExportError = false
-    @State var showV3FirmwareConfirmation = false
     @State var showAllOffConfirmation = false
     @State var showLocalRiskConfirmation = false
     @State var localRiskItemID = ""
@@ -142,11 +140,11 @@ struct ContentView: View {
 
     static let additionalSwitches: [SwitchItem] = [
         .init(id: "EAP", label: "EAP 界面层级注入",
-              description: "需已安装支持此功能的专属固件。启用界面层级注入与自动泊车；开启时会自动关闭 AP 自动变道。",
-              specialFirmware: true),
+              description: "启用界面层级注入与自动泊车；开启时会自动关闭 AP 自动变道。",
+              experimental: true),
         .init(id: "SUMMON", label: "召唤解锁",
-              description: "需已安装支持此功能的专属固件。单独控制召唤解锁，实际效果取决于当前固件与车辆条件。",
-              specialFirmware: true)
+              description: "单独控制召唤解锁，实际效果取决于当前固件与车辆条件。",
+              experimental: true)
     ]
 
     /// 标准固件方案（本地克隆网页版）的高级开关集（字段与 `data/adv_ui.json` 对齐）。
@@ -207,12 +205,10 @@ struct ContentView: View {
             }
             sheet = nil
             pendingSheet = nil
-            showV3FirmwareConfirmation = false
             showAllOffConfirmation = false
             showLocalRiskConfirmation = false
         }
         .onChange(of: engine.switchProfile) { _ in
-            showV3FirmwareConfirmation = false
             showAllOffConfirmation = false
             showLocalRiskConfirmation = false
         }
@@ -223,8 +219,7 @@ struct ContentView: View {
         }
         .onChange(of: ble.state) { state in
             if state != .ready {
-                showV3FirmwareConfirmation = false
-                showAllOffConfirmation = false
+                    showAllOffConfirmation = false
                 showLocalRiskConfirmation = false
             }
         }
@@ -252,17 +247,6 @@ struct ContentView: View {
         .alert("日志导出失败", isPresented: $showLogExportError) {
             Button("知道了", role: .cancel) {}
         } message: { Text(logExportErrorMessage) }
-        .confirmationDialog("确认当前盒子的专属固件", isPresented: $showV3FirmwareConfirmation,
-                            titleVisibility: .visible) {
-            Button("已安装专属固件") {
-                guard !deviceOperationBusy, !otaBusy else { return }
-                _ = engine.confirmCurrentV3Firmware()
-            }
-            .accessibilityIdentifier("switch-v3-confirm")
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("仅在确定盒子实际已安装支持 EAP 与召唤解锁的专属固件时确认。这只声明当前固件类型，不刷写固件，也不修改开关。本次连接有效，断线后需重新确认。")
-        }
     }
 
     @ViewBuilder

@@ -1,7 +1,7 @@
 //
 //  ContentView+Switches.swift
 //  小特盒子2.0 · build26
-//  分区：辅助功能开关（读取 / 保存 / 全部关闭 / 专属固件确认）。
+//  分区：辅助功能开关（读取 / 保存 / 全部关闭 / 方案切换）。
 //
 
 import SwiftUI
@@ -125,7 +125,7 @@ extension ContentView {
                 get: { engine.switchProfile },
                 set: { profile in _ = engine.setSwitchProfile(profile) }
             )) {
-                ForEach(XiaoteBoxEngine.SwitchProfile.allCases) { profile in
+                ForEach([XiaoteBoxEngine.SwitchProfile.localClone, .standard]) { profile in
                     Text(profile.title).tag(profile)
                 }
             }
@@ -134,7 +134,7 @@ extension ContentView {
             .accessibilityIdentifier("switch-profile-picker")
             Text(engine.switchProfile == .localClone
                  ? "当前：标准固件开关。0x20 / 0x40 / 0x80 及扩展位与 V3固件方案不同；高级项按盒子固件报告的能力开放。"
-                 : "当前：V3固件开关。EAP 与召唤解锁需先手动确认专属固件。")
+                 : "当前：V3固件开关。EAP 与召唤解锁为实验性功能，按盒子实际回读显示。")
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -153,13 +153,12 @@ extension ContentView {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text("新增功能").font(.headline).foregroundStyle(Theme.text)
+                Text("V3固件高级功能").font(.headline).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 4)
                 ForEach(Self.additionalSwitches) { item in
                     switchCard(SwitchGroup(main: item))
                 }
-                if ble.state == .ready { v3FirmwareControls }
             }
         }
     }
@@ -193,25 +192,6 @@ extension ContentView {
         .buttonStyle(DestructiveButtonStyle())
         .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
         .accessibilityIdentifier("switch-all-off")
-    }
-
-    private var v3FirmwareControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            adaptiveActions {
-                if engine.v3FirmwareConfirmed {
-                    Button("清除固件确认") { _ = engine.clearCurrentV3FirmwareConfirmation() }
-                        .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
-                        .accessibilityIdentifier("switch-v3-reset")
-                } else {
-                    Button("确认专属固件") { showV3FirmwareConfirmation = true }
-                        .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
-                        .accessibilityIdentifier("switch-v3-entry")
-                }
-            }
-            Text(engine.v3FirmwareConfirmed ? "本次连接的专属固件类型已由你确认。"
-                 : "EAP 与召唤需先确认盒子实际安装了专属固件；选择待刷文件不会确认设备能力。")
-                .font(.footnote).foregroundStyle(Theme.dim)
-        }
     }
 
     private func switchCard(_ group: SwitchGroup) -> some View {
@@ -272,8 +252,6 @@ extension ContentView {
             if engine.switchProfile == .localClone
                 && engine.localCloneCapability(item.id) == .unsupported {
                 StatusLabel(text: "需内测固件", symbol: "info.circle", color: Theme.dim)
-            } else if item.specialFirmware && !engine.v3FirmwareConfirmed {
-                StatusLabel(text: "需确认当前固件", symbol: "info.circle", color: Theme.dim)
             }
             feedbackView(engine.switchFeedback[item.id] ?? .idle,
                          identifier: "switch-feedback-\(item.id)",
