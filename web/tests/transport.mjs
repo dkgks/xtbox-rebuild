@@ -19,7 +19,7 @@ const X = require(path.join(WEB, 'vendor/xtbox-protocol.js'));
 globalThis.XTProto = X;
 
 const { createBleTransport, bleSupported } = await import('../src/transport.mjs');
-const { createStore } = await import('../src/state.mjs');
+const { createStore, isSwitchRecognized } = await import('../src/state.mjs');
 const { verifyFirmware } = await import('../src/fwbytes.mjs');
 const { nextFlags, FLAG } = await import('../src/data.mjs');
 
@@ -182,16 +182,15 @@ function newStore(extra = {}, depsExtra = {}) {
   ok('读到固件版本', s.connection.firmwareVersion === 'MCU_V1.1.49_261105', s.connection.firmwareVersion);
   ok('真机传输时 mock 标记为 false', s.connection.mock === false);
   ok('通道判定为隐藏通道', s.switches.channel === 'covert', s.switches.channel);
-  ok('authCap 不自动确认 V3，仍为未确认', s.switches.support === 'unknown', s.switches.support);
+  ok('默认方案为标准固件', s.switches.profile === 'localClone', s.switches.profile);
   ok('开关位来自回读', s.switches.flags === 0x12, '0x' + s.switches.flags.toString(16));
   ok('已授权标记为 true', s.switches.r79Unlocked === true);
   ok('传入了 GATT 帧日志回调', typeof s && true);
 
-  // 用户手动确认后才开放 V3 能力，清除后回到未确认
-  store.actions.confirmV3(true);
-  ok('手动确认后 support 为 v3', store.getState().switches.support === 'v3', store.getState().switches.support);
-  store.actions.clearV3();
-  ok('清除确认后回到 unknown', store.getState().switches.support === 'unknown', store.getState().switches.support);
+  // 切换到 V3 固件方案后 EAP / 召唤按回读值开放
+  ok('切换 V3 固件方案成功', store.actions.setSwitchProfile('standard') === true);
+  ok('V3 方案下 EAP/召唤已识别', store.getState().switches.profile === 'standard'
+    && isSwitchRecognized(store.getState(), 'EAP') && isSwitchRecognized(store.getState(), 'SUMMON'));
 }
 
 // B3b. 连上但读开关失败：连接状态保持 ready，只记错误
@@ -225,18 +224,18 @@ function newStore(extra = {}, depsExtra = {}) {
   ok('写后回读刷新状态', store.getState().switches.flags === call.flags);
 }
 
-// B5. 未确认 V3 时 EAP 被拒绝；确认后互斥：开 EAP 关 AP_293
+// B5. V3 固件方案：开 EAP 与 AP_293 互斥；标准固件方案不暴露 EAP
 {
   const { store, fake } = newStore({ flags: FLAG.AP_293 });
   await store.actions.connect();
   const before = fake.calls.write.length;
   await store.actions.toggleSwitch('EAP', true);
-  ok('未确认 V3 时 EAP 写入被拒绝', fake.calls.write.length === before);
-  ok('未确认 V3 的拒绝写入有错误反馈', store.getState().switches.lastFeedback && store.getState().switches.lastFeedback.kind === 'err');
-  store.actions.confirmV3(true);
+  ok('标准固件方案拒绝 EAP 写入', fake.calls.write.length === before);
+  ok('标准固件方案拒绝写入有错误反馈', store.getState().switches.lastFeedback && store.getState().switches.lastFeedback.kind === 'err');
+  store.actions.setSwitchProfile('standard');
   await store.actions.toggleSwitch('EAP', true);
   const call = fake.calls.write[fake.calls.write.length - 1];
-  ok('开 EAP 同时清 AP_293', (call.flags & FLAG.AP_293) === 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
+  ok('V3 固件方案开 EAP 同时清 AP_293', (call.flags & FLAG.AP_293) === 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
 }
 
 // B6. 全部关闭：保留 0x08 / 0x10 当前位，不写 0x00
@@ -325,6 +324,148 @@ function newStore(extra = {}, depsExtra = {}) {
   msess.__opts.onDisconnect();
   await new Promise((r) => setTimeout(r, 30));
   ok('主动断开后不自动重连', man.fake.calls.connects === 1 && man.store.getState().connection.status === 'idle', `${man.fake.calls.connects}/${man.store.getState().connection.status}`);
+}
+
+// ── 协议级假盒子：覆盖标准固件高级开关 / 扩展字节 / reserved 能力位 ─────
+function makeProtocolFake({ flags = 0x00, reserved = 0x88, extFlags = 0 } = {}) {
+  let devFlags = flags & 0xff;
+  let devReserved = reserved & 0xff;
+  let devExt = extFlags & 0x03;
+  const writes = [];
+  const makeImage = () => {
+    const img = new Array(48).fill(0);
+    img[0] = 0x30; img[1] = 0x34; img[2] = 0x54; img[3] = 0x58;
+    img[4] = devFlags; img[5] = 0x41; img[6] = 0x10; img[7] = devReserved;
+    return img;
+  };
+  const pagePayload = (page) => {
+    const img = makeImage();
+    return [0x58, 0x54, page & 3, 4, 0x03, 0x00, ...img.slice((page & 3) * 12, (page & 3) * 12 + 12)];
+  };
+  const applyWrite = (nextFlags, nextExt) => {
+    devFlags = nextFlags & 0xff;
+    if (nextExt != null) {
+      devExt = nextExt & 0x03;
+      devReserved = ((devReserved & ~0x14) | (devExt & 1 ? 0x10 : 0) | (devExt & 2 ? 0x04 : 0)) & 0xff;
+    }
+    writes.push({ flags: devFlags, ext: devExt });
+  };
+  const session = {
+    __opts: null,
+    disconnect() {},
+    async request(cmd, sub, frame) {
+      const f = X.parseFrame(frame);
+      if (!f) throw new Error('bad frame');
+      const p = f.payload;
+      if (cmd === 0x90 && sub === 0x00 && p.length === 6) {
+        const gate = p[5];
+        if ((gate & 0x30) === 0x30) return pagePayload(gate & 3);
+        if ((gate & 0x30) === 0x20) {
+          const nextFlags = ((p[4] & 0x0f) << 4) | (p[5] & 0x0f);
+          const ext = (p[1] & 0xf0) === 0xb0 ? p[1] & 0x0f : null;
+          applyWrite(nextFlags, ext);
+          return [0, nextFlags];
+        }
+      }
+      if (cmd === 0x82 && sub === 0x02 && p.length === 1) return pagePayload(p[0] & 3);
+      throw new Error('unexpected request');
+    },
+    async write(frame) {
+      const f = X.parseFrame(frame);
+      if (!f || f.cmd !== 0x82 || f.sub !== 0x01) throw new Error('unexpected write');
+      const p = f.payload;
+      applyWrite(p[0], p.length >= 2 ? p[1] & 0x0f : null);
+    },
+  };
+  const BLE = {
+    supported: () => true,
+    async requestDevice() { return { name: 'XiaoteBox-Proto', gatt: {} }; },
+    async connect() { return session; },
+  };
+  const OTA = {
+    async readVersion() { return { ok: true, text: 'MCU_V1.1.49_261105', isVr4: false, isXd: false }; },
+    async readSettings() { return { apTime: 1, apNumber: 1, driversSeat: 0 }; },
+    async readSwitches() { throw new Error('protocol fake should use session request'); },
+    async writeSwitches() { throw new Error('protocol fake should use session write'); },
+    async flash() { return { ok: true }; },
+  };
+  return { BLE, OTA, session, writes, getFlags: () => devFlags, getExt: () => devExt, getReserved: () => devReserved };
+}
+
+function newProtocolStore(opts = {}) {
+  const fake = makeProtocolFake(opts);
+  const holder = {};
+  const tx = createBleTransport(
+    () => holder.store.getState(),
+    (mut) => holder.store.setState(mut),
+    (text, level, frame) => holder.store.log(text, level, frame),
+    { X, OTA: fake.OTA, BLE: fake.BLE },
+  );
+  holder.store = createStore({ transport: tx });
+  return { store: holder.store, fake, tx };
+}
+
+// B8b. 标准固件方案：风险确认、父子依赖、扩展字节与全部关闭 0x98
+{
+  const { store, fake } = newProtocolStore({ flags: 0x00, reserved: 0x88, extFlags: 0 });
+  await store.actions.connect();
+  let s = store.getState();
+  ok('协议假盒子默认方案为标准固件', s.switches.profile === 'localClone');
+  ok('reserved 能力位来自原始页', s.switches.status.reserved === 0x88, '0x' + s.switches.status.reserved.toString(16));
+  ok('标准固件默认 extFlags=0', s.switches.extFlags === 0);
+  const before = fake.writes.length;
+  await store.actions.toggleSwitch('TLSSC_331', true);
+  const afterRiskTap = store.getState();
+  ok('红绿灯防封恢复先弹风险确认，不写设备', fake.writes.length === before && afterRiskTap.ui.switchConfirm?.id === 'TLSSC_331');
+  await store.actions.confirmToggleSwitch();
+  ok('确认后写入 0x20', fake.getFlags() === 0x20 && store.getState().switches.flags === 0x20);
+  await store.actions.toggleSwitch('TLSSC_331_NR', true);
+  ok('上电免重启补发写入 0x60', fake.getFlags() === 0x60 && store.getState().switches.flags === 0x60);
+  await store.actions.toggleSwitch('TLSSC_331', false);
+  ok('关闭父项连带清除子项', fake.getFlags() === 0x00 && store.getState().switches.flags === 0x00);
+  await store.actions.toggleSwitch('AUTO_BLINKER', true);
+  ok('自动打灯确认变道先弹确认', store.getState().ui.switchConfirm?.id === 'AUTO_BLINKER');
+  await store.actions.confirmToggleSwitch();
+  ok('自动打灯写入扩展字节 0x01', fake.getExt() === 0x01 && store.getState().switches.extFlags === 0x01);
+  await store.actions.toggleSwitch('AB_STALKLESS', true);
+  ok('转向灯拨杆类型写 flags 0x80 且保留扩展字节', fake.getFlags() === 0x80 && fake.getExt() === 0x01);
+  await store.actions.toggleSwitch('SUMMON_R79', true);
+  ok('解锁不限距离召唤先弹确认', store.getState().ui.switchConfirm?.id === 'SUMMON_R79');
+  await store.actions.confirmToggleSwitch();
+  ok('召唤距离写入扩展字节 0x02', fake.getExt() === 0x03 && fake.getFlags() === 0x80);
+  await store.actions.allOff();
+  ok('标准固件全部关闭保留 0x80 并清空扩展字节', fake.getFlags() === 0x80 && fake.getExt() === 0x00 && store.getState().switches.extFlags === 0);
+  s = store.getState();
+  ok('标准固件全部关闭有对应成功文案', s.switches.lastFeedback && s.switches.lastFeedback.kind === 'ok' && /转向灯拨杆类型/.test(s.switches.lastFeedback.text));
+}
+
+// B8c. 标准固件全部关闭保留 0x98；能力缺失时高级开关不可写；切到 V3 方案恢复 EAP/AP 互斥
+{
+  const { store, fake } = newProtocolStore({ flags: 0xff, reserved: 0x9c, extFlags: 0x03 });
+  await store.actions.connect();
+  ok('reserved 扩展状态解码为 extFlags=0x03', store.getState().switches.extFlags === 0x03);
+  await store.actions.allOff();
+  ok('标准固件全部关闭 0xFF → 0x98 且清扩展字节', fake.getFlags() === 0x98 && fake.getExt() === 0x00);
+}
+{
+  const { store, fake } = newProtocolStore({ flags: 0x00, reserved: 0x00 });
+  await store.actions.connect();
+  const before = fake.writes.length;
+  await store.actions.toggleSwitch('TLSSC_331', true);
+  await store.actions.toggleSwitch('AUTO_BLINKER', true);
+  ok('固件未报告能力时高级开关拒绝写入', fake.writes.length === before && store.getState().switches.lastFeedback?.kind === 'err');
+  await store.actions.toggleSwitch('AP_293', true);
+  ok('能力缺失时基础开关仍可写', fake.getFlags() === 0x01);
+}
+{
+  const { store, fake } = newProtocolStore({ flags: 0x01, reserved: 0x88 });
+  await store.actions.connect();
+  ok('切换到 V3 固件方案', store.actions.setSwitchProfile('standard') === true);
+  ok('V3 方案不保留标准固件扩展字节', store.getState().switches.extFlags === 0);
+  await store.actions.toggleSwitch('EAP', true);
+  ok('V3 方案开 EAP 清 AP_293', fake.getFlags() === 0x20);
+  await store.actions.allOff();
+  ok('V3 方案全部关闭保留 0x18 规则', (fake.getFlags() & 0xe7) === 0);
 }
 
 // B9. 未连接直接读写

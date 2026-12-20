@@ -53,6 +53,8 @@ function ctxFor(store) {
     act: store.actions,
     switchGroups: data.SWITCH_GROUPS,
     additionalSwitches: data.ADDITIONAL_SWITCHES,
+    localSwitchGroups: data.LOCAL_SWITCH_GROUPS,
+    switchProfiles: data.SWITCH_PROFILES,
     allSwitches: data.allSwitches,
     diag1: data.DIAG1,
     diag2: data.DIAG2,

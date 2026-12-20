@@ -33,6 +33,8 @@ function ctxFor(state) {
     act: new Proxy({}, { get: () => () => {} }),
     switchGroups: data.SWITCH_GROUPS,
     additionalSwitches: data.ADDITIONAL_SWITCHES,
+    localSwitchGroups: data.LOCAL_SWITCH_GROUPS,
+    switchProfiles: data.SWITCH_PROFILES,
     allSwitches: data.allSwitches,
     diag1: data.DIAG1,
     diag2: data.DIAG2,
@@ -85,11 +87,13 @@ const st = initialState();
 st.connection.status = 'ready';
 st.connection.deviceName = 'XiaoteBox-A1';
 st.connection.firmwareVersion = 'MCU_V1.1.49_261105';
-st.switches.support = 'v3';
+st.switches.profile = 'localClone';
 st.switches.channel = 'v5';
 st.switches.flags = 0x02 | 0x10; // TLSSC_3FD + GOG_GATE，GOG(bit3)=0 → 反向位显示为开
 st.switches.intentFlags = st.switches.flags;
-st.switches.status = sampleStatus(st.switches.flags);
+st.switches.extFlags = 0;
+st.switches.intentExtFlags = 0;
+st.switches.status = sampleStatus(st.switches.flags, 0x88);
 st.firmware.bundledLoaded = true;
 st.firmware.bundledVerified = 12;
 st.firmware.bundled = [
@@ -147,11 +151,22 @@ st.logs.entries = [
 st.ota.state = 'flashing';
 st.ota.progress = 0.42;
 st.ota.message = '写入第 80 / 190 包';
-st.ui.v3Confirm = true;
+st.ui.switchConfirm = {
+  id: 'TLSSC_331',
+  on: true,
+  title: '确认开启「红绿灯防封恢复」？',
+  message: '开启红绿灯防封恢复后可能触发车机黑屏重启。',
+};
 st.ui.allOffConfirm = true;
 
 const out = renderAll(st);
-const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets].join('\n');
+const stV3 = {
+  ...st,
+  switches: { ...st.switches, profile: 'standard', extFlags: 0, intentExtFlags: 0 },
+  ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
+};
+const outV3 = renderAll(stV3);
+const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches].join('\n');
 
 // ── 1. Swift 侧标识全覆盖 ─────────────────────────────────────────────
 const STATIC_IDS = [
@@ -186,8 +201,10 @@ const STATIC_IDS = [
   'switch-state-badge',
   'switch-state-refresh',
   'switch-all-off',
-  'switch-v3-reset',
-  'switch-v3-confirm',
+  'switch-profile-localClone',
+  'switch-profile-standard',
+  'switch-confirm-ok',
+  'switch-confirm-cancel',
   'firmware.preflight.notes',
   'firmware.retries',
   'firmware.gap',
@@ -209,16 +226,27 @@ for (const f of st.firmware.local) {
   must(`firmware.local.delete.${f.name}`, all);
 }
 
-// 未连接态也要有「V3 入口」
-st.switches.support = 'unknown';
-const out2 = renderAll(st);
-must('switch-v3-entry', [out2.switches].join('\n'), '未连接且支持状态未知时应出现');
-
-// 未确认专属固件时，EAP / 召唤开关必须禁用
-for (const id of ['EAP', 'SUMMON']) {
-  const row = out2.switches.match(new RegExp(`<button[^>]*data-testid="feature-switch-${id}"[^>]*>`));
-  if (row && /\sdisabled(?:\s|>)/.test(row[0])) pass += 1;
-  else fails.push(`未确认 V3 时 feature-switch-${id} 应禁用`);
+// 方案切换器：标准固件在前，V3固件在后；默认标准固件显示高级功能，V3 固件显示 EAP/召唤（实验性）
+{
+  const iStd = out.switches.indexOf('data-testid="switch-profile-localClone"');
+  const iV3 = out.switches.indexOf('data-testid="switch-profile-standard"');
+  if (iStd >= 0 && iV3 > iStd) pass += 1;
+  else fails.push('开关方案切换器顺序错误：标准固件应在 V3固件之前');
+  if (out.switches.includes('标准固件高级功能') && out.switches.includes('feature-switch-TLSSC_331')
+      && out.switches.includes('feature-switch-AUTO_BLINKER') && out.switches.includes('feature-switch-SUMMON_R79')) pass += 1;
+  else fails.push('默认标准固件方案未渲染高级开关');
+  if (!out.switches.includes('data-testid="feature-switch-EAP"') && !out.switches.includes('data-testid="feature-switch-SUMMON"')) pass += 1;
+  else fails.push('标准固件方案不应渲染 EAP/召唤');
+  if (outV3.switches.includes('V3固件高级功能') && outV3.switches.includes('data-testid="feature-switch-EAP"')
+      && outV3.switches.includes('data-testid="feature-switch-SUMMON"')) pass += 1;
+  else fails.push('V3固件方案未渲染 EAP/召唤');
+  if (!outV3.switches.includes('feature-switch-TLSSC_331') && !outV3.switches.includes('feature-switch-AUTO_BLINKER')) pass += 1;
+  else fails.push('V3固件方案不应渲染标准固件高级开关');
+  if (!out.switches.includes('需确认当前固件') && !out.switches.includes('确认专属固件')
+      && !out.switches.includes('switch-v3-')) pass += 1;
+  else fails.push('仍存在已移除的专属固件确认 UI');
+  if (out.switches.includes('data-testid="switch-confirm-card"')) pass += 1;
+  else fails.push('标准固件风险开关确认卡未渲染');
 }
 
 // 全部关闭确认卡与扩展诊断折叠区

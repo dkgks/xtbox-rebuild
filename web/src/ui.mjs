@@ -47,10 +47,15 @@ export function kv(k, v, { testid, mono = false } = {}) {
 /** 开关行（含可访问的 switch 语义） */
 export function switchRow({ item, checked, disabled, testid }) {
   const tid = testid || `feature-switch-${item.id}`;
+  const value =
+    item.offLabel && item.onLabel
+      ? `<span class="switch-row__desc">当前：${esc(checked ? item.onLabel : item.offLabel)}</span>`
+      : '';
   return `<div class="switch-row">
     <div class="switch-row__text">
       <span class="switch-row__label">${esc(item.label)}</span>
       <span class="switch-row__desc">${esc(item.description)}</span>
+      ${value}
     </div>
     <button type="button" class="switch-row__toggle" role="switch" aria-checked="${
       checked ? 'true' : 'false'
