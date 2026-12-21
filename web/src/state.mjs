@@ -3,7 +3,26 @@
 // 默认按浏览器能力选：支持蓝牙走真机，否则退回模拟（页头会写明「模拟传输」）；
 // 加 ?mock=1 可强制模拟。面板与外壳不区分两者。
 
-import { FLAG, nextFlags, FW_MANIFEST_URL, allSwitches } from './data.mjs';
+import {
+  FLAG,
+  FLAG_ALL,
+  EXT_FLAG,
+  EXT_ALL,
+  V3_FLAG_MAP,
+  LOCAL_FLAG_MAP,
+  SWITCH_PROFILES,
+  DEFAULT_SWITCH_PROFILE,
+  profileTitle,
+  localFlagMask,
+  localExtMask,
+  localExtFromReserved,
+  localSupportsExt,
+  localReservedWithExt,
+  nextSwitchState,
+  switchItem,
+  FW_MANIFEST_URL,
+  allSwitches,
+} from './data.mjs';
 import { createBleTransport, bleSupported } from './transport.mjs';
 import { formatLogText } from './ui.mjs';
 import {
@@ -34,18 +53,71 @@ export function isSwitchBusy(state) {
   );
 }
 
-/** 已识别的功能位：基础五项；EAP / 召唤必须由用户确认专属固件后才开放 */
+function currentProfile(state) {
+  return (state && state.switches && state.switches.profile) || DEFAULT_SWITCH_PROFILE;
+}
+
+/** 已识别的功能位：标准固件按 reserved 能力位；V3 固件完整同步后开放基础五项与 EAP/召唤 */
 export function recognizedSwitchMask(state) {
   const sw = (state && state.switches) || {};
   const conn = (state && state.connection) || {};
   if (conn.status !== 'ready' || !sw.status) return 0;
   if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return 0;
-  return BASIC_SWITCH_MASK | (sw.support === 'v3' ? V3_SWITCH_MASK : 0);
+  if (currentProfile(state) === 'standard') return BASIC_SWITCH_MASK | V3_SWITCH_MASK;
+  const reserved = sw.status.reserved != null ? sw.status.reserved : 0;
+  return localFlagMask(reserved);
 }
 
 export function isSwitchRecognized(state, id) {
-  const bit = FLAG[id];
+  const sw = (state && state.switches) || {};
+  const conn = (state && state.connection) || {};
+  if (conn.status !== 'ready' || !sw.status) return false;
+  if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return false;
+  if (currentProfile(state) === 'standard') {
+    const bit = V3_FLAG_MAP[id];
+    return !!bit && (recognizedSwitchMask(state) & bit) === bit;
+  }
+  const reserved = sw.status.reserved != null ? sw.status.reserved : 0;
+  if (EXT_FLAG[id] != null) {
+    return localSupportsExt(reserved) && (localExtMask(reserved) & EXT_FLAG[id]) === EXT_FLAG[id];
+  }
+  const bit = LOCAL_FLAG_MAP[id];
   return !!bit && (recognizedSwitchMask(state) & bit) === bit;
+}
+
+/** 标准固件方案下，已读取状态但固件未报告该高级能力 */
+export function isLocalSwitchUnsupported(state, id) {
+  if (currentProfile(state) !== 'localClone') return false;
+  const sw = (state && state.switches) || {};
+  const conn = (state && state.connection) || {};
+  if (conn.status !== 'ready' || !sw.status) return false;
+  if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return false;
+  return !isSwitchRecognized(state, id);
+}
+
+/** 当前方案下某开关的显示值（按 intentFlags / intentExtFlags） */
+export function isSwitchOnState(state, id) {
+  const sw = (state && state.switches) || {};
+  const profile = currentProfile(state);
+  if (profile === 'localClone') {
+    if (EXT_FLAG[id] != null) return !!(sw.intentExtFlags & EXT_FLAG[id]);
+    const bit = LOCAL_FLAG_MAP[id];
+    if (!bit) return false;
+    return id === 'GOG' ? !(sw.intentFlags & bit) : !!(sw.intentFlags & bit);
+  }
+  const bit = V3_FLAG_MAP[id];
+  if (!bit) return false;
+  return id === 'GOG' ? !(sw.intentFlags & bit) : !!(sw.intentFlags & bit);
+}
+
+function applyExtFromStatus(n) {
+  const sw = n.switches;
+  if (sw.profile === 'localClone' && sw.status && localSupportsExt(sw.status.reserved)) {
+    sw.extFlags = localExtFromReserved(sw.status.reserved);
+  } else {
+    sw.extFlags = 0;
+  }
+  sw.intentExtFlags = sw.extFlags;
 }
 
 function switchLabel(id) {
@@ -105,7 +177,9 @@ export function initialState() {
       flags: 0,
       intentFlags: 0,
       channel: 'none', // none | v5 | covert | legacy
-      support: 'unknown', // unknown | v3 | full
+      profile: DEFAULT_SWITCH_PROFILE, // localClone（标准固件）| standard（V3固件）
+      extFlags: 0,
+      intentExtFlags: 0,
       isVr4: false,
       isR3b: false,
       status: null,
@@ -150,7 +224,7 @@ export function initialState() {
     ui: {
       tab: 'connection',
       sheet: null, // selection | preflight | options | file | share | null
-      v3Confirm: false,
+      switchConfirm: null, // { id, on, title, message } | null
       allOffConfirm: false,
     },
   };
@@ -243,6 +317,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.ui.tab = tab;
         n.ui.allOffConfirm = false;
+        n.ui.switchConfirm = null;
       });
     },
     openSheet(route) {
@@ -266,9 +341,10 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.connection.status = 'scanning';
         n.connection.lastError = '';
-        n.switches.support = 'unknown';
         n.switches.lastFeedback = null;
-        n.ui.v3Confirm = false;
+        n.switches.extFlags = 0;
+        n.switches.intentExtFlags = 0;
+        n.ui.switchConfirm = null;
         n.ui.allOffConfirm = false;
       });
       log('开始选择盒子…');
@@ -301,14 +377,15 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.switches.flags = 0;
         n.switches.intentFlags = 0;
         n.switches.channel = 'none';
-        n.switches.support = 'unknown';
+        n.switches.extFlags = 0;
+        n.switches.intentExtFlags = 0;
         n.switches.isReading = false;
         n.switches.readStage = '';
         n.switches.pendingSwitch = null;
         n.switches.allOffBusy = false;
         n.switches.feedback = {};
         n.switches.lastFeedback = null;
-        n.ui.v3Confirm = false;
+        n.ui.switchConfirm = null;
         n.ui.allOffConfirm = false;
       });
       log('已断开连接');
@@ -342,21 +419,61 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         });
       }
     },
-    async toggleSwitch(id, on) {
+    setSwitchProfile(profile) {
+      if (!SWITCH_PROFILES.some((p) => p.id === profile)) return false;
+      if (s.connection.status === 'ready' && isSwitchBusy(s)) return false;
+      setState((n) => {
+        n.switches.profile = profile;
+        n.switches.feedback = {};
+        n.switches.lastFeedback = null;
+        n.ui.allOffConfirm = false;
+        n.ui.switchConfirm = null;
+        applyExtFromStatus(n);
+      });
+      log(`开关方案切换为：${profileTitle(profile)}`);
+      return true;
+    },
+    async toggleSwitch(id, on, opts = {}) {
       if (s.connection.status !== 'ready') return false;
       if (isSwitchBusy(s)) return false;
       if (!isSwitchRecognized(s, id)) {
-        const text = `${switchLabel(id)} 当前未确认可用，不能写入`;
+        const text = `${switchLabel(id)} 当前方案未开放，不能写入`;
         setState((n) => {
           n.switches.lastFeedback = { kind: 'err', text };
         });
         log(text, 'warn');
         return false;
       }
+      const profile = currentProfile(s);
+      const item = switchItem(profile, id);
+      if (profile === 'localClone' && on && item && item.confirmMessage && !(opts && opts.confirmed)) {
+        setState((n) => {
+          n.ui.switchConfirm = {
+            id,
+            on: true,
+            title: `确认开启「${item.label}」？`,
+            message: item.confirmMessage,
+          };
+        });
+        return false;
+      }
+      if (profile === 'localClone' && on && item && item.requiresId) {
+        const parentOn = isSwitchOnState(s, item.requiresId);
+        if (!parentOn) {
+          const text = `请先开启上方的「${item.requiresTitle || '主功能开关'}」`;
+          setState((n) => {
+            n.switches.feedback[id] = 'failed';
+            n.switches.lastFeedback = { kind: 'err', text };
+          });
+          log(text, 'warn');
+          return false;
+        }
+      }
       setState((n) => {
         n.switches.pendingSwitch = id;
         n.switches.feedback[id] = 'busy';
         n.switches.lastFeedback = null;
+        n.ui.switchConfirm = null;
       });
       try {
         await tx.writeSwitch(id, on);
@@ -407,7 +524,10 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       });
       try {
         await tx.allOff();
-        const text = '全部关闭完成（仅保留绿灯续行和高速自动暂停状态）';
+        const text =
+          currentProfile(s) === 'localClone'
+            ? '全部关闭完成（仅保留绿灯续行、高速自动暂停与转向灯拨杆类型）'
+            : '全部关闭完成（仅保留绿灯续行和高速自动暂停状态）';
         setState((n) => {
           n.switches.lastFeedback = { kind: 'ok', text };
         });
@@ -427,32 +547,18 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         });
       }
     },
-    requestV3() {
-      if (s.connection.status !== 'ready' || isSwitchBusy(s)) return;
+    confirmToggleSwitch() {
+      const pending = s.ui.switchConfirm;
+      if (!pending) return false;
       setState((n) => {
-        n.ui.v3Confirm = true;
+        n.ui.switchConfirm = null;
       });
+      return actions.toggleSwitch(pending.id, pending.on, { confirmed: true });
     },
-    cancelV3() {
+    cancelToggleSwitch() {
       setState((n) => {
-        n.ui.v3Confirm = false;
+        n.ui.switchConfirm = null;
       });
-    },
-    confirmV3(ok) {
-      setState((n) => {
-        n.ui.v3Confirm = false;
-        if (ok) n.switches.support = 'v3';
-      });
-      if (ok) log('已确认该固件支持 V3 能力，按位点亮 EAP / 召唤');
-    },
-    clearV3() {
-      if (s.connection.status !== 'ready' || isSwitchBusy(s)) return false;
-      setState((n) => {
-        n.switches.support = 'unknown';
-        n.ui.v3Confirm = false;
-      });
-      log('已清除本次连接的专属固件确认');
-      return true;
     },
 
     // ── 固件与刷写 ────────────────────────────────────────────────────
@@ -609,8 +715,9 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.ota.progress = 0;
         n.ota.failed = false;
         n.ota.message = '正在进入升级模式';
-        n.switches.support = 'unknown';
-        n.ui.v3Confirm = false;
+        n.switches.extFlags = 0;
+        n.switches.intentExtFlags = 0;
+        n.ui.switchConfirm = null;
       });
       try {
         await tx.flash(fw);
@@ -685,11 +792,12 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
         n.connection.firmwareVersion = 'MCU_V1.1.49_261105';
         n.connection.maxWriteLength = 20;
         n.switches.channel = 'v5';
-        n.switches.support = 'unknown';
         n.switches.isVr4 = false;
         n.switches.flags = 0x02 | 0x10;
         n.switches.intentFlags = n.switches.flags;
-        n.switches.status = sampleStatus(n.switches.flags);
+        n.switches.extFlags = 0;
+        n.switches.intentExtFlags = 0;
+        n.switches.status = sampleStatus(n.switches.flags, 0x88);
       });
       await this.readSwitches();
     },
@@ -700,23 +808,28 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
       await wait(180);
       let out = null;
       setState((n) => {
-        n.switches.status = sampleStatus(n.switches.flags);
+        const reserved = localReservedWithExt(0x88, n.switches.extFlags);
+        n.switches.status = sampleStatus(n.switches.flags, reserved);
         n.switches.intentFlags = n.switches.flags;
-        out = { ok: true, flags: n.switches.flags, status: n.switches.status };
+        n.switches.intentExtFlags = n.switches.extFlags;
+        out = { ok: true, flags: n.switches.flags, extFlags: n.switches.extFlags, status: n.switches.status };
       });
       return out;
     },
     async writeSwitch(id, on) {
       await wait(160);
-      if (FLAG[id] == null) throw new Error(`未知开关 ${id}`);
       let result = null;
       setState((n) => {
-        // 反向位与互斥规则只写在 data.mjs 的 nextFlags 里，真机与模拟共用
-        const next = nextFlags(n.switches.flags, id, on);
-        n.switches.flags = next;
-        n.switches.intentFlags = next;
-        n.switches.status = sampleStatus(next);
-        result = { ok: true, flags: next };
+        const profile = n.switches.profile || DEFAULT_SWITCH_PROFILE;
+        const next = nextSwitchState(profile, n.switches.flags, n.switches.extFlags, id, on);
+        if (!next) throw new Error('请先开启父功能开关');
+        n.switches.flags = next.flags;
+        n.switches.intentFlags = next.flags;
+        n.switches.extFlags = next.extFlags;
+        n.switches.intentExtFlags = next.extFlags;
+        const reserved = localReservedWithExt(0x88, next.extFlags);
+        n.switches.status = sampleStatus(next.flags, reserved);
+        result = { ok: true, flags: next.flags, extFlags: next.extFlags };
       });
       return result;
     },
@@ -724,12 +837,14 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
       await wait(220);
       let result = null;
       setState((n) => {
-        // 与 App 一致：只清已识别功能位，绿灯续行(0x08)与高速自动暂停(0x10)保持原状态
-        const target = n.switches.flags & 0x18;
+        const profile = n.switches.profile || DEFAULT_SWITCH_PROFILE;
+        const target = profile === 'localClone' ? n.switches.flags & 0x98 : n.switches.flags & 0x18;
         n.switches.flags = target;
         n.switches.intentFlags = target;
-        n.switches.status = sampleStatus(target);
-        result = { ok: true, flags: target };
+        n.switches.extFlags = 0;
+        n.switches.intentExtFlags = 0;
+        n.switches.status = sampleStatus(target, localReservedWithExt(0x88, 0));
+        result = { ok: true, flags: target, extFlags: 0 };
       });
       return result;
     },
@@ -789,7 +904,7 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
 }
 
 /** 合成一份开关状态镜像（结构同 vendor decodeStatus 的输出） */
-export function sampleStatus(flags) {
+export function sampleStatus(flags, reserved = 0x88) {
   const bit = (v, m) => !!(v & m);
   return {
     flags,
@@ -802,7 +917,11 @@ export function sampleStatus(flags) {
       EAP: bit(flags, FLAG.EAP),
       AUTOPARK: bit(flags, FLAG.EAP),
       SUMMON: bit(flags, FLAG.SUMMON),
+      TLSSC_331: bit(flags, FLAG.TLSSC_331),
+      TLSSC_331_NR: bit(flags, FLAG.TLSSC_331_NR),
+      AB_STALKLESS: bit(flags, FLAG.AB_STALKLESS),
     },
+    reserved: reserved & 0xff,
     diag: 0x41,
     diagBits: { seen399: true, apOn: false, tplOk: false, ckOk: true, tlscOn: false, fused: false, sw293: true, sw3fd: false },
     diag2: 0x10,

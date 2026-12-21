@@ -32,7 +32,6 @@ extension XiaoteBoxEngine {
         isR3b = false
         isVr4 = false
         status = nil
-        confirmedV3FirmwareVersion = nil
         flags = 0
         intentFlags = 0
         extFlags = 0
@@ -154,10 +153,6 @@ extension XiaoteBoxEngine {
         }
         if let versionText {
             guard readIsCurrent(id, on: ble) else { return false }
-            if let confirmed = confirmedV3FirmwareVersion, confirmed != versionText {
-                confirmedV3FirmwareVersion = nil
-                ble.log("设备版本已变化，专属固件确认已清除")
-            }
             ble.updateFirmwareVersion(versionText)
         }
         guard readIsCurrent(id, on: ble) else { return false }

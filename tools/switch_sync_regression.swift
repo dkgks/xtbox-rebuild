@@ -1107,8 +1107,7 @@ struct SwitchSyncRegression {
                     let (ble, engine) = try await connected {
                         $0.deviceFlags = 0; $0.covertAvailable = covert
                     }
-                    if confirmed { try rulesCheck(engine.confirmCurrentV3Firmware(), "allOff V3 declaration failed") }
-                    try rulesCheck(engine.recognizedSwitchMask == (confirmed ? 0x7F : 0x1F),
+                    try rulesCheck(engine.recognizedSwitchMask == 0x7F,
                                    "allOff fixture changed recognition policy")
                     try rulesCheck(engine.recognizedSwitchValue("GOG") == true,
                                    "GOG inverse-bit ON state was not recognized")
@@ -1135,7 +1134,6 @@ struct SwitchSyncRegression {
                 let (ble, engine) = try await connected {
                     $0.deviceFlags = 0xE8; $0.covertAvailable = covert
                 }
-                try rulesCheck(engine.confirmCurrentV3Firmware(), "mutual-exclusion declaration failed")
                 let steps: [(String, UInt8, Bool, UInt8)] = [
                     ("AP_293", 0x01, true, 0xC9), ("EAP", 0x20, true, 0xE8),
                     ("EAP", 0x20, false, 0xC8), ("AP_293", 0x01, true, 0xC9),
@@ -1172,7 +1170,6 @@ struct SwitchSyncRegression {
                 }
                 try rulesCheck(engine.flags == initial && engine.intentFlags == initial && ble.writes.isEmpty,
                                "initial conflict was silently normalized")
-                try rulesCheck(engine.confirmCurrentV3Firmware(), "conflict declaration failed")
                 let read = await engine.readState()
                 try rulesCheck(read && engine.status?.flags == initial && engine.flags == initial
                                && settingFrameCount(ble) == 0, "read-only conflict sent a setting or normalized flags")
@@ -1205,7 +1202,6 @@ struct SwitchSyncRegression {
 
             do {
                 let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
-                try rulesCheck(engine.confirmCurrentV3Firmware(), "combined fixture declaration failed")
                 await engine.setR79Flag(0x21, on: true)
                 try rulesCheck(ble.writes.isEmpty && settingFrameCount(ble) == 0 && engine.flags == 0,
                                "combined 0x21 direct API wrote from a valid initial state")
@@ -1215,7 +1211,6 @@ struct SwitchSyncRegression {
             for direct in [false, true] {
                 for mask: UInt8 in [0x01, 0x20] {
                     let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
-                    try rulesCheck(engine.confirmCurrentV3Firmware(), "fresh flags declaration failed")
                     // The displayed snapshot is clear; the device gains the opposite side and unrelated bits.
                     ble.deviceFlags = mask == 0x01 ? 0xFA : 0xDB
                     if direct { await engine.setR79Flag(mask, on: true) }
@@ -1235,7 +1230,6 @@ struct SwitchSyncRegression {
 
             for direct in [false, true] {
                 let (ble, engine) = try await connected { $0.deviceFlags = 0; $0.covertAvailable = covert }
-                try rulesCheck(engine.confirmCurrentV3Firmware(), "fresh conflict declaration failed")
                 ble.deviceFlags = 0xA5
                 if direct { await engine.setR79Flag(0x02, on: true) }
                 else { await engine.toggle("TLSSC_3FD") }
@@ -1256,7 +1250,6 @@ struct SwitchSyncRegression {
                         $0.ignoreWrites = failure == "mismatch"
                         $0.loseWriteAck = failure == "ack"
                     }
-                    try rulesCheck(engine.confirmCurrentV3Firmware(), "failure declaration failed")
                     if operation == "named" { await engine.toggle("AP_293") }
                     else if operation == "raw" { await engine.setR79Flag(0x01, on: true) }
                     else { await engine.allOff() }
@@ -1284,11 +1277,9 @@ struct SwitchSyncRegression {
         let assertionStart = assertions
         var cases: [String] = []
         do {
-            let ble = XiaoteBoxBLE()
-            let engine = XiaoteBoxEngine(ble: ble)
-            try check(!engine.confirmCurrentV3Firmware() && !engine.v3FirmwareConfirmed,
-                      "offline user confirmation invented V3 capability")
-            try check(ble.requests.isEmpty && ble.writes.isEmpty, "offline confirmation touched BLE")
+            let engine = XiaoteBoxEngine()
+            try check(engine.switchProfile == .localClone, "default standard-firmware profile changed")
+            try check(engine.recognizedSwitchMask == 0, "offline engine invented switch capabilities")
             cases.append("offline")
         }
         for covert in [false, true] {
@@ -1298,23 +1289,21 @@ struct SwitchSyncRegression {
                     $0.reportedVersion = "MCU_V1.1.49_261105"
                 }
                 let before = ble.requests.count
-                try check(engine.recognizedSwitchValue("EAP") == nil && engine.recognizedSwitchValue("SUMMON") == nil
-                          && !engine.v3FirmwareConfirmed,
-                          "shared ordinary firmware version automatically enabled V3")
-                try check(engine.confirmCurrentV3Firmware(), "valid connected V3 declaration rejected")
-                try check(ble.requests.count == before && ble.writes.isEmpty && ble.deviceFlags == initial,
-                          "V3 declaration sent a query, setting, or activation command")
-                try check(engine.v3FirmwareConfirmed && engine.recognizedSwitchMask == 0x7F,
-                          "V3 declaration did not add exactly EAP 0x20 and SUMMON 0x40")
+                try check(engine.switchProfile == .standard, "V3 profile fixture is not standard")
+                try check(engine.recognizedSwitchMask == 0x7F,
+                          "V3 firmware profile did not recognize EAP and SUMMON after full state sync")
                 try check(engine.recognizedSwitchValue("EAP") == (initial & 0x20 != 0),
-                          "EAP declaration manufactured ON instead of using device readback")
+                          "EAP value did not come from device readback")
                 try check(engine.recognizedSwitchValue("SUMMON") == (initial & 0x40 != 0),
-                          "V3 declaration manufactured SUMMON ON instead of device readback")
+                          "SUMMON value did not come from device readback")
                 try check(engine.recognizedSwitchValue("GOG") == XiaoteBoxEngine.isSwitchOn(engine.flags, "GOG"),
-                          "V3 declaration changed GOG inverse-bit state")
+                          "V3 profile changed GOG inverse-bit state")
+                try check(ble.requests.count == before && ble.writes.isEmpty && ble.deviceFlags == initial,
+                          "V3 profile recognition initiated extra device work")
                 engine.selectedFirmware = XiaoteBoxEngine.Firmware(id: "autopark_pending_file", label: "待刷文件",
                                                                note: "", group: "Tests", url: nil, data: [])
-                try check(engine.v3FirmwareConfirmed, "pending file selection changed the installed-firmware declaration")
+                try check(engine.recognizedSwitchMask == 0x7F,
+                          "pending file selection changed installed device capabilities")
                 var expected = initial
                 var expectedWrites: [UInt8] = []
                 for key in ["EAP", "EAP", "SUMMON", "SUMMON"] {
@@ -1338,19 +1327,11 @@ struct SwitchSyncRegression {
                           "allOff did not clear every bit except 0x08/0x10")
                 try check((engine.flags & 0x18) == (initial & 0x18) && engine.flags & 0xE7 == 0,
                           "V3 allOff lost mode bits or retained EAP, SUMMON, AP, or reserved 0x80")
-                try check(engine.clearCurrentV3FirmwareConfirmation() && !engine.v3FirmwareConfirmed,
-                          "user could not withdraw V3 declaration")
-                let after = ble.requests.count
-                await engine.toggle("EAP")
-                await engine.toggle("SUMMON")
-                try check(engine.recognizedSwitchMask == 0x1F && ble.requests.count == after,
-                          "withdrawn V3 declaration still permitted device work")
                 cases.append("channel_\(covert ? "covert" : "v5")_flags_\(initial)")
             }
         }
         do {
             let (ble, engine) = try await connected { $0.deviceFlags = 0 }
-            try check(engine.confirmCurrentV3Firmware(), "freshness fixture confirmation failed")
             ble.deviceFlags = 0xD5
             await engine.toggle("EAP")
             try check(ble.writes == [0xF4] && engine.flags == 0xF4
@@ -1358,7 +1339,7 @@ struct SwitchSyncRegression {
                       "EAP did not automatically close the freshly-read AP bit")
             await engine.setR79Flag(0x20, on: false)
             try check(ble.writes.last == 0xD4 && engine.flags == 0xD4,
-                      "confirmed direct EAP close changed AP or unrelated flags")
+                      "direct EAP close changed AP or unrelated flags")
             ble.deviceFlags = 0xA5
             let beforeConflict = ble.writes.count
             await engine.toggle("SUMMON")
@@ -1370,7 +1351,7 @@ struct SwitchSyncRegression {
             await engine.setR79Flag(0x01, on: false)
             try check(ble.writes.last == 0xA4, "closing AP did not resolve the existing conflict")
             await engine.setR79Flag(0x40, on: true)
-            try check(ble.writes.last == 0xE4 && engine.flags == 0xE4, "confirmed direct SUMMON write failed")
+            try check(ble.writes.last == 0xE4 && engine.flags == 0xE4, "direct SUMMON write failed")
             await engine.setR79Flag(0x60, on: false)
             try check(ble.writes.last == 0x84 && engine.flags == 0x84, "combined recognized V3 mask failed")
             let before = ble.requests.count
@@ -1379,65 +1360,61 @@ struct SwitchSyncRegression {
             cases.append("fresh_flags_and_direct_write")
         }
         do {
-            let (ble, engine) = try await connected()
-            try check(engine.confirmCurrentV3Firmware(), "version fixture confirmation failed")
+            let (ble, engine) = try await connected { $0.deviceFlags = 0 }
             ble.reportedVersion = "MCU_DIFFERENT_BUILD"
             await engine.toggle("EAP")
-            try check(!engine.v3FirmwareConfirmed && engine.recognizedSwitchValue("EAP") == nil
-                      && engine.recognizedSwitchValue("SUMMON") == nil && ble.writes.isEmpty, "firmware version change retained V3 permission during pre-write refresh")
+            try check(ble.writes == [0x20] && engine.flags == 0x20
+                      && engine.recognizedSwitchValue("EAP") == true,
+                      "version change removed V3 recognition")
             cases.append("version_change")
         }
         do {
             let (ble, engine) = try await connected()
-            try check(engine.confirmCurrentV3Firmware(), "read failure fixture confirmation failed")
-            ble.failVersion = true
-            let noVersion = await engine.readState()
-            try check(noVersion && engine.v3FirmwareConfirmed, "transient version timeout discarded same-connection V3 declaration")
             ble.failReads = true
             let failed = await engine.readState()
             try check(!failed && engine.status == nil && engine.recognizedSwitchMask == 0,
-                      "V3 declaration converted failed state synchronization into a known value")
-            try check(!engine.confirmCurrentV3Firmware(), "missing device state accepted a new V3 declaration")
+                      "failed state synchronization left V3 capabilities known")
             await engine.toggle("EAP")
             await engine.toggle("SUMMON")
-            try check(ble.writes.isEmpty, "failed V3 state synchronization allowed a write")
+            try check(ble.writes.isEmpty, "failed state synchronization allowed a write")
             ble.failReads = false
             ble.state = .idle
-            try check(!engine.v3FirmwareConfirmed, "disconnect retained V3 declaration")
+            try check(engine.recognizedSwitchMask == 0, "disconnect retained V3 capabilities")
             ble.state = .ready
             try await settle { engine.status != nil && !engine.isReading }
-            try check(engine.recognizedSwitchValue("EAP") == nil && engine.recognizedSwitchValue("SUMMON") == nil
-                      && engine.recognizedSwitchMask == 0x1F,
-                      "reconnect inherited old V3 declaration")
+            try check(engine.recognizedSwitchValue("EAP") != nil && engine.recognizedSwitchValue("SUMMON") != nil
+                      && engine.recognizedSwitchMask == 0x7F,
+                      "reconnect did not restore V3 recognition")
             cases.append("read_failures_and_reconnect")
         }
         do {
             let (ble, engine) = try await connected()
-            try check(engine.confirmCurrentV3Firmware(), "busy fixture confirmation failed")
             ble.holdNextPageOne = true
             let reading = Task { await engine.readState() }
             try await settle { ble.heldReply != nil }
-            let before = ble.requests.count
-            try check(!engine.confirmCurrentV3Firmware() && !engine.clearCurrentV3FirmwareConfirmation(),
-                      "busy read allowed confirmation mutation")
-            try check(ble.requests.count == before, "busy confirmation initiated extra work")
+            try check(engine.recognizedSwitchMask == 0 && !engine.canEditRecognizedSwitches,
+                      "refresh retained V3 capabilities")
             try resumePage(ble)
             let result = await reading.value
-            try check(result && engine.v3FirmwareConfirmed, "same-version refresh lost V3 declaration")
+            try check(result && engine.recognizedSwitchMask == 0x7F,
+                      "same-version refresh did not restore V3 recognition")
             engine.selectedFirmware = minimumFirmware()
             engine.flashRetries = 1
             ble.failOTAInfo = true
             await engine.flash()
-            try check(!engine.v3FirmwareConfirmed && engine.otaState == .idle && engine.otaFailed,
-                      "starting OTA retained V3 declaration or failure was not released")
+            try check(engine.otaState == .idle && engine.otaFailed,
+                      "starting OTA failure was not released")
             cases.append("read_interlock_and_ota_reset")
         }
         do {
             let (ble, engine) = try await connected { $0.failSettings = true }
+            try check(!engine.canEditRecognizedSwitches,
+                      "missing covert settings left editing enabled")
             let before = ble.requests.count
-            try check(!engine.confirmCurrentV3Firmware() && !engine.v3FirmwareConfirmed,
-                      "covert settings missing but confirmation enabled writes")
-            try check(ble.requests.count == before && ble.writes.isEmpty, "rejected declaration touched transport")
+            await engine.toggle("AP_293")
+            await engine.allOff()
+            try check(ble.requests.count == before && ble.writes.isEmpty,
+                      "missing covert settings allowed a write")
             cases.append("missing_covert_settings")
         }
         print("V3_FIRMWARE_REGRESSION_OK cases=\(cases.count) assertions=\(assertions - assertionStart) scenarios=\(cases.joined(separator: ","))")
@@ -1482,11 +1459,10 @@ struct SwitchSyncRegression {
                 $0.deviceExt = 0
             }
             try check(engine.switchProfile == .standard, "V3 switch profile fixture is not standard")
-            try check(engine.confirmCurrentV3Firmware(), "standard V3 confirmation failed")
-            try check(engine.recognizedSwitchValue("EAP") == true, "standard EAP recognition changed")
+            try check(engine.recognizedSwitchMask == 0x7F, "V3 profile did not recognize EAP/SUMMON")
+            try check(engine.recognizedSwitchValue("EAP") == true, "V3 EAP recognition changed")
             try check(engine.setSwitchProfile(.localClone), "profile switch rejected")
-            try check(engine.switchProfile == .localClone && !engine.v3FirmwareConfirmed,
-                      "profile switch kept V3 confirmation")
+            try check(engine.switchProfile == .localClone, "profile switch did not apply")
             try check(engine.recognizedSwitchMask == 0xFF, "local clone capability mask wrong")
             try check(engine.recognizedSwitchValue("EAP") == nil, "local profile exposed standard EAP key")
             try check(engine.recognizedSwitchValue("TLSSC_331") == true
@@ -1500,7 +1476,8 @@ struct SwitchSyncRegression {
                       && engine.localCloneCapability("AB_STALKLESS") == .supported,
                       "local clone reported caps not recognized")
             try check(engine.setSwitchProfile(.standard), "switch back to standard failed")
-            try check(engine.recognizedSwitchValue("EAP") == nil, "standard profile lost EAP gating")
+            try check(engine.recognizedSwitchValue("EAP") == true && engine.recognizedSwitchMask == 0x7F,
+                      "V3 profile lost EAP recognition after switching back")
             try check(ble.writes.isEmpty, "profile switch initiated a device write")
             cases.append("profile_switch_and_capability")
         }
@@ -1609,10 +1586,9 @@ struct SwitchSyncRegression {
                             try check(ble.deviceFlags == flags && ble.writes.isEmpty,"initial read changed device state")
                             try check(!ble.requests.contains { $0[2] == 0x82 && $0[3] == 0 },"setting probe sent")
                             try check(engine.channel == (covert ? .covert : .v5),"query fallback selected wrong channel")
-                            try check(engine.recognizedSwitchMask == 0x1F,"capability policy changed with auth bits, byte order, or channel")
+                            try check(engine.recognizedSwitchMask == 0x7F,"capability policy changed with auth bits, byte order, or channel")
                             for (index, key) in keys.enumerated() {
-                                let expected: Bool? = masks[index] & 0x1F == 0 ? nil
-                                    : XiaoteBoxEngine.isSwitchOn(flags,key)
+                                let expected: Bool? = XiaoteBoxEngine.isSwitchOn(flags,key)
                                 try check(engine.recognizedSwitchValue(key) == expected,
                                           "unrecognized switch appeared on/off or recognized OFF became unknown")
                             }
@@ -1667,6 +1643,7 @@ struct SwitchSyncRegression {
         // Raw inverse-bit mapping stays covered above; unknown features must not initiate device work.
         for initial: UInt8 in [0x00,0x08,0x10,0x18,0x77,0x7F,0xFF] {
             let (ble, engine)=try await connected { $0.deviceFlags=initial }
+            try check(engine.setSwitchProfile(.localClone), "unknown-feature fixture profile switch failed")
             let before = ble.requests.count
             for key in ["EAP","SUMMON","UNKNOWN"] {
                 try check(engine.recognizedSwitchValue(key) == nil,"unknown feature appeared confirmed")
@@ -1684,14 +1661,13 @@ struct SwitchSyncRegression {
         let selectionRequests = selectionPeer.requests.count
         for firmwareID in ["stock_pending_file","r3_eap","r4_summon","gog_patch"] {
             selectionEngine.selectedFirmware = XiaoteBoxEngine.Firmware(id:firmwareID,label:"待刷文件",note:"",group:"测试",url:nil,data:[])
-            try check(selectionEngine.recognizedSwitchMask == 0x1F,"selected firmware invented device capabilities")
-            for key in ["EAP","SUMMON"] {
-                try check(selectionEngine.recognizedSwitchValue(key) == nil,"pending file unlocked unknown feature")
-                await selectionEngine.toggle(key)
-            }
+            try check(selectionEngine.recognizedSwitchMask == 0x7F,"selected firmware changed V3 device capabilities")
+            try check(selectionEngine.recognizedSwitchValue("EAP") == true
+                      && selectionEngine.recognizedSwitchValue("SUMMON") == true,
+                      "selected firmware changed EAP/SUMMON readback")
         }
         try check(selectionPeer.requests.count == selectionRequests && selectionPeer.writes.isEmpty
-                  && selectionEngine.flags == 0x77,"firmware selection probed or changed unknown features")
+                  && selectionEngine.flags == 0x77,"firmware selection probed or changed device features")
         // All recognized controls remain writable; confirmed OFF is a valid value, not an unknown state.
         for key in ["AP_293","TLSSC_3FD","DND","GOG","GOG_GATE"] {
             let (ble, engine)=try await connected { $0.deviceFlags=0 }
@@ -1757,7 +1733,7 @@ struct SwitchSyncRegression {
         try check(readingPeer.requests.count == readingRequests && readingPeer.writes.isEmpty,"refresh allowed overlapping switch work")
         try resumePage(readingPeer)
         let readingResult = await reading.value
-        try check(readingResult && readingEngine.recognizedSwitchMask == 0x1F,"successful refresh did not restore recognized controls")
+        try check(readingResult && readingEngine.recognizedSwitchMask == 0x7F,"successful refresh did not restore recognized controls")
         let (refreshPeer, refreshEngine)=try await connected { $0.deviceFlags=0x77 }
         refreshPeer.failReads=true
         let failedRead = await refreshEngine.readState()

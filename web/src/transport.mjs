@@ -10,7 +10,12 @@
 //   vendor/ble-web.js        → XTBle（设备选择、GATT 订阅、串行写队列、拆帧）
 // 这三个文件字节不改；这里只做「App 引擎里那层编排」的对应物。
 
-import { nextFlags, FLAG } from './data.mjs';
+import {
+  nextSwitchState,
+  localSupportsExt,
+  localExtFromReserved,
+  DEFAULT_SWITCH_PROFILE,
+} from './data.mjs';
 import { loadFirmwareBytes, verifyFirmware } from './fwbytes.mjs';
 
 const G = typeof globalThis !== 'undefined' ? globalThis : {};
@@ -72,6 +77,140 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
     return settings;
   }
 
+  function hasSessionProtocol(sess) {
+    return !!(sess && typeof sess.request === 'function' && typeof sess.write === 'function');
+  }
+
+  function buildSetFrame(flags, extFlags) {
+    const fl = Number(flags) & 0xff;
+    const payload = [fl];
+    if (extFlags !== null && extFlags !== undefined) payload.push(Number(extFlags) & 0x0f);
+    return X.buildFrame(0x82, 0x01, payload);
+  }
+
+  function buildCovertSaveFrame(flags, extFlags, st) {
+    const s0 = st || {};
+    const fl = Number(flags) & 0xff;
+    const apTime = s0.apTime === undefined || s0.apTime === null ? 1 : Number(s0.apTime) & 0xff;
+    const apNumber = s0.apNumber === undefined || s0.apNumber === null ? 1 : Number(s0.apNumber) & 0xff;
+    const seat = s0.driversSeat === undefined || s0.driversSeat === null ? 0 : Number(s0.driversSeat) & 0x03;
+    const extByte =
+      extFlags === null || extFlags === undefined ? 0xff : (0xb0 | (Number(extFlags) & 0x0f)) & 0xff;
+    return X.buildFrame(0x90, 0x00, [
+      0xff,
+      extByte,
+      apTime,
+      apNumber,
+      (0xa0 | ((fl >> 4) & 0x0f)) & 0xff,
+      (((seat << 6) | 0x20 | (fl & 0x0f)) & 0xff),
+    ]);
+  }
+
+  async function writeSwitchState(sess, flags, extFlags, mode) {
+    if (!hasSessionProtocol(sess)) {
+      await OTA.writeSwitches(sess, flags, mode, settings);
+      return;
+    }
+    if (mode === 'covert') {
+      const frame = buildCovertSaveFrame(flags, extFlags, settings || {});
+      await sess.request(0x90, 0x00, frame, ['144-0'], 2500, false).catch(() => {});
+    } else {
+      await sess.write(buildSetFrame(flags, extFlags), false);
+    }
+    await new Promise((r) => setTimeout(r, 260));
+  }
+
+  /** 真机会话：自己读原始页，保留 reserved 字节供标准固件能力位与扩展字节使用 */
+  async function readSwitchSnapshot(sess) {
+    if (!hasSessionProtocol(sess)) {
+      let mode = 'covert';
+      const r = await OTA.readSwitches(sess, (ev) => {
+        if (ev && ev.type === 'switches') mode = ev.mode === 'covert' ? 'covert' : 'legacy';
+      });
+      if (r && r.ok) {
+        const reserved = r.status && r.status.reserved != null ? r.status.reserved : 0;
+        if (r.status) r.status.reserved = reserved;
+      }
+      return r;
+    }
+    const reasons = {};
+    const readAllPages = async (queryFn, tag) => {
+      const p0 = await queryFn(0);
+      const first = X.decodePage(Array.prototype.slice.call(p0 || []));
+      if (!first.ok) {
+        reasons[tag] = first.reason || '页 0 解码失败';
+        return null;
+      }
+      const n = first.pages;
+      const pages = [first];
+      for (let page = 1; page < n; page += 1) {
+        const pay = await queryFn(page);
+        const pg = X.decodePage(Array.prototype.slice.call(pay || []));
+        if (!pg.ok || pg.page !== page) {
+          reasons[tag] = pg.reason || `页号不符 ${page}`;
+          return null;
+        }
+        pages.push(pg);
+      }
+      return pages;
+    };
+    try {
+      const st = settings || (await readSettingsOnce());
+      const pages = await readAllPages(
+        (page) =>
+          sess.request(0x90, 0x00, X.swCovertQueryFrame(page, st || {}), ['144-0'], 2200, false),
+        'covert',
+      );
+      if (pages) {
+        const img = X.imageFromPages(pages);
+        const stt = img && X.decodeStatus(img);
+        if (stt && stt.ok) {
+          const reserved = img[7] & 0xff;
+          const pg0 = pages[0];
+          return {
+            ok: true,
+            mode: 'covert',
+            flags: stt.flags,
+            status: { ...stt, reserved },
+            settings: st,
+            authCap: !!(pg0 && pg0.authCap),
+            licensed: !!(pg0 && pg0.licensed),
+          };
+        }
+        reasons.covert = (stt && stt.reason) || '镜像无效';
+      }
+    } catch (e) {
+      reasons.covert = e.message;
+    }
+    try {
+      const pages = await readAllPages(
+        (page) => sess.request(0x82, 0x02, X.swQueryFrame(page), ['144-0'], 2200, false),
+        'legacy',
+      );
+      if (pages) {
+        const img = X.imageFromPages(pages);
+        const stt = img && X.decodeStatus(img);
+        if (stt && stt.ok) {
+          const reserved = img[7] & 0xff;
+          const pg0 = pages[0];
+          return {
+            ok: true,
+            mode: 'legacy',
+            flags: stt.flags,
+            status: { ...stt, reserved },
+            settings: null,
+            authCap: !!(pg0 && pg0.authCap),
+            licensed: !!(pg0 && pg0.licensed),
+          };
+        }
+        reasons.legacy = (stt && stt.reason) || '镜像无效';
+      }
+    } catch (e) {
+      reasons.legacy = e.message;
+    }
+    return { ok: false, reasons };
+  }
+
   async function connect() {
     if (!BLE || typeof BLE.supported !== 'function' || !BLE.supported()) {
       const e = new Error(UNSUPPORTED_TEXT);
@@ -129,9 +268,8 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       n.connection.status = 'ready';
       n.connection.firmwareVersion = (ver && ver.ok && ver.text) || '';
       n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
-      // 专属固件确认只来自用户手动确认，不能由设备回报的 authCap 自动推断
-      n.switches.support = 'unknown';
-      n.ui.v3Confirm = false;
+      n.switches.extFlags = 0;
+      n.switches.intentExtFlags = 0;
     });
     log(
       `已连接 ${(device && device.name) || '未命名盒子'}${
@@ -177,9 +315,8 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
             n.connection.firmwareVersion =
               (ver && ver.ok && ver.text) || n.connection.firmwareVersion || '';
             n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
-            // 断线后本次连接的专属固件确认失效，重新由用户确认
-            n.switches.support = 'unknown';
-            n.ui.v3Confirm = false;
+            n.switches.extFlags = 0;
+            n.switches.intentExtFlags = 0;
           });
           log(`已重新连上盒子${ver && ver.ok && ver.text ? `，当前固件 ${ver.text}` : ''}`);
           try {
@@ -211,9 +348,7 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       n.switches.readStage = '读取开关状态';
     });
     try {
-      const r = await OTA.readSwitches(sess, (ev) => {
-        if (ev && ev.type === 'switches') link = ev.mode === 'covert' ? 'covert' : 'legacy';
-      });
+      const r = await readSwitchSnapshot(sess);
       if (!r || !r.ok) {
         const why =
           r && r.reasons
@@ -226,17 +361,25 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       link = r.mode === 'covert' ? 'covert' : 'legacy';
       settings = r.settings || settings;
       const flags = r.flags & 0xff;
+      const status = r.status ? { ...r.status } : null;
+      if (status && status.reserved == null) status.reserved = 0;
+      const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
+      const reserved = status && status.reserved != null ? status.reserved : 0;
+      const useExt = profile === 'localClone' && localSupportsExt(reserved);
+      const extFlags = useExt ? localExtFromReserved(reserved) : 0;
       setState((n) => {
         n.switches.flags = flags;
         n.switches.intentFlags = flags;
-        n.switches.status = r.status || null;
+        n.switches.extFlags = extFlags;
+        n.switches.intentExtFlags = extFlags;
+        n.switches.status = status;
         n.switches.channel = link === 'covert' ? 'covert' : 'legacy';
         n.switches.r79Unlocked = !!r.licensed;
       });
       log(
         `开关状态 0x${flags.toString(16).padStart(2, '0')}（${link === 'covert' ? '隐藏通道' : '旧版通道'}）`,
       );
-      return r;
+      return { ...r, status, extFlags };
     } finally {
       setState((n) => {
         n.switches.isReading = false;
@@ -247,23 +390,34 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
 
   async function writeSwitch(id, on) {
     const sess = requireSession();
-    if (FLAG[id] == null) throw new Error(`未知开关 ${id}`);
+    const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
     // 写前先读取设备最新状态，不拿本地缓存当目标基准
     const before = await readSwitches();
     const cur = before.flags & 0xff;
-    const next = nextFlags(cur, id, on);
+    const curExt = before.extFlags != null ? before.extFlags : getState().switches.extFlags || 0;
+    const reserved = before.status && before.status.reserved != null ? before.status.reserved : 0;
+    const useExt = profile === 'localClone' && localSupportsExt(reserved);
+    const next = nextSwitchState(profile, cur, useExt ? curExt : 0, id, on);
+    if (!next) throw new Error('请先开启父功能开关');
+    const extToSend = useExt ? next.extFlags : null;
     await readSettingsOnce();
-    await OTA.writeSwitches(sess, next, link, settings);
-    log(`写入开关 ${id} → ${on ? '开' : '关'}（flags 0x${next.toString(16).padStart(2, '0')}）`);
+    await writeSwitchState(sess, next.flags, extToSend, link);
+    log(
+      `写入开关 ${id} → ${on ? '开' : '关'}（flags 0x${next.flags
+        .toString(16)
+        .padStart(2, '0')}${useExt ? `，ext 0x${next.extFlags.toString(16).padStart(2, '0')}` : ''}）`,
+    );
     // 写完回读：只有回读与目标一致才算成功，本地不先改状态
     const after = await readSwitches();
     const actual = after.flags & 0xff;
-    if (actual !== next) {
+    const actualExt = after.extFlags != null ? after.extFlags : getState().switches.extFlags || 0;
+    if (actual !== next.flags || (useExt && actualExt !== next.extFlags)) {
       throw new Error(
-        `回读不一致：期望 0x${next.toString(16).padStart(2, '0').toUpperCase()}，实际 0x${actual
-          .toString(16)
-          .padStart(2, '0')
-          .toUpperCase()}`,
+        `回读不一致：期望 flags=0x${next.flags.toString(16).padStart(2, '0').toUpperCase()}${
+          useExt ? ` ext=0x${next.extFlags.toString(16).padStart(2, '0').toUpperCase()}` : ''
+        }，实际 flags=0x${actual.toString(16).padStart(2, '0').toUpperCase()}${
+          useExt ? ` ext=0x${actualExt.toString(16).padStart(2, '0').toUpperCase()}` : ''
+        }`,
       );
     }
     return after;
@@ -271,25 +425,33 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
 
   async function allOff() {
     const sess = requireSession();
-    // 先读最新 flags，只清已识别功能位；绿灯续行(0x08)与高速自动暂停(0x10)保持原状态
+    const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
+    // 先读最新 flags：标准固件保留 0x08/0x10/0x80 并清空扩展字节；V3 固件保留 0x08/0x10
     const before = await readSwitches();
     const cur = before.flags & 0xff;
-    const target = cur & 0x18;
+    const reserved = before.status && before.status.reserved != null ? before.status.reserved : 0;
+    const useExt = profile === 'localClone' && localSupportsExt(reserved);
+    const target = profile === 'localClone' ? cur & 0x98 : cur & 0x18;
+    const targetExt = useExt ? 0 : null;
     await readSettingsOnce();
-    await OTA.writeSwitches(sess, target, link, settings);
+    await writeSwitchState(sess, target, targetExt, link);
     log(
-      `已写入全部关闭（保留绿灯续行与高速自动暂停，flags 0x${target
-        .toString(16)
-        .padStart(2, '0')}）`,
+      `已写入全部关闭（${
+        profile === 'localClone'
+          ? '保留绿灯续行、高速自动暂停与转向灯拨杆类型'
+          : '保留绿灯续行与高速自动暂停'
+      }，flags 0x${target.toString(16).padStart(2, '0')}）`,
     );
     const after = await readSwitches();
     const actual = after.flags & 0xff;
-    if (actual !== target) {
+    const actualExt = after.extFlags != null ? after.extFlags : getState().switches.extFlags || 0;
+    if (actual !== target || (useExt && actualExt !== 0)) {
       throw new Error(
-        `全部关闭回读不一致：期望 0x${target.toString(16).padStart(2, '0').toUpperCase()}，实际 0x${actual
-          .toString(16)
-          .padStart(2, '0')
-          .toUpperCase()}`,
+        `全部关闭回读不一致：期望 flags=0x${target.toString(16).padStart(2, '0').toUpperCase()}${
+          useExt ? ' ext=0x00' : ''
+        }，实际 flags=0x${actual.toString(16).padStart(2, '0').toUpperCase()}${
+          useExt ? ` ext=0x${actualExt.toString(16).padStart(2, '0').toUpperCase()}` : ''
+        }`,
       );
     }
     return after;
@@ -329,8 +491,8 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
         n.connection.firmwareVersion = nextVersion;
         n.switches.isVr4 = !!ver.isVr4;
         if (prevVersion && nextVersion && prevVersion !== nextVersion) {
-          n.switches.support = 'unknown';
-          n.ui.v3Confirm = false;
+          n.switches.extFlags = 0;
+          n.switches.intentExtFlags = 0;
         }
       });
       log(`回读版本：${nextVersion || '（空）'}`);
