@@ -48,7 +48,9 @@ web/
 │  ├─ state.mjs            状态树 + actions + mockTransport（模拟连接 / 读写 / 刷写）
 │  ├─ transport.mjs        真机传输：设备选择 / GATT 会话 / 读版本 / 读写开关 / 刷写事件映射
 │  ├─ fwbytes.mjs          固件字节取用与预检（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）
-│  ├─ app.mjs              外壳：四板块路由、Dock、挂载与重渲染
+│  ├─ app.mjs              外壳：四板块路由、Dock、挂载与局部更新
+│  ├─ dom-patch.mjs        增量 DOM morph：保留节点身份、焦点、滚动与 details 展开态
+│  ├─ sheet-motion.mjs     弹层拖拽关闭（指针追踪 / 橡皮筋 / 速度投射 / 弹簧）与退场动画
 │  ├─ panels/              四个板块
 │  │  ├─ connection.mjs    连接
 │  │  ├─ firmware.mjs      固件

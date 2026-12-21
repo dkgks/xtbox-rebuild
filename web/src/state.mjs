@@ -21,6 +21,7 @@ import {
   nextSwitchState,
   switchItem,
   FW_MANIFEST_URL,
+  DEFAULT_FIRMWARE_ID,
   allSwitches,
 } from './data.mjs';
 import { createBleTransport, bleSupported } from './transport.mjs';
@@ -184,12 +185,14 @@ export function initialState() {
       isR3b: false,
       status: null,
       pendingSwitch: null,
+      pendingOn: null, // 正在写入的目标状态（乐观显示用）
       isReading: false,
       readStage: '',
       allOffBusy: false,
       r79Unlocked: false,
       feedback: {}, // id -> idle | busy | ok | mismatch | failed
-      lastFeedback: null, // { kind: 'ok' | 'err' | 'info', text }
+      feedbackText: {}, // id -> 行内反馈文案（失败原因等）
+      lastFeedback: null, // { kind: 'ok' | 'err' | 'info', text, switchId? }
     },
     firmware: {
       bundled: [],
@@ -255,6 +258,12 @@ function pickTransport(getState, setState, log) {
   return mockTransport(getState, setState);
 }
 
+/** 默认固件选择：按 id 命中 iOS App 同款默认固件，找不到时回落到清单第一项 */
+export function pickDefaultFirmware(bundled) {
+  const list = Array.isArray(bundled) ? bundled : [];
+  return list.find((f) => f && f.id === DEFAULT_FIRMWARE_ID) || list[0] || null;
+}
+
 export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
   let s = state || initialState();
   const subs = new Set();
@@ -276,7 +285,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.firmware.bundled = entries.map((e) => ({ ...e, bundled: true }));
         n.firmware.bundledLoaded = true;
         n.firmware.bundledVerified = entries.length;
-        if (!n.firmware.selected) n.firmware.selected = n.firmware.bundled[0] || null;
+        if (!n.firmware.selected) n.firmware.selected = pickDefaultFirmware(n.firmware.bundled);
       });
     } catch (e) {
       setState((n) => {
@@ -382,8 +391,10 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.switches.isReading = false;
         n.switches.readStage = '';
         n.switches.pendingSwitch = null;
+        n.switches.pendingOn = null;
         n.switches.allOffBusy = false;
         n.switches.feedback = {};
+        n.switches.feedbackText = {};
         n.switches.lastFeedback = null;
         n.ui.switchConfirm = null;
         n.ui.allOffConfirm = false;
@@ -398,6 +409,8 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.switches.isReading = true;
         n.switches.readStage = '读取开关状态';
+        n.switches.feedback = {};
+        n.switches.feedbackText = {};
       });
       try {
         await tx.readSwitches();
@@ -425,6 +438,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.switches.profile = profile;
         n.switches.feedback = {};
+        n.switches.feedbackText = {};
         n.switches.lastFeedback = null;
         n.ui.allOffConfirm = false;
         n.ui.switchConfirm = null;
@@ -462,8 +476,9 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         if (!parentOn) {
           const text = `请先开启上方的「${item.requiresTitle || '主功能开关'}」`;
           setState((n) => {
-            n.switches.feedback[id] = 'failed';
-            n.switches.lastFeedback = { kind: 'err', text };
+            n.switches.feedback = { [id]: 'failed' };
+            n.switches.feedbackText = { [id]: text };
+            n.switches.lastFeedback = { kind: 'err', text, switchId: id };
           });
           log(text, 'warn');
           return false;
@@ -471,7 +486,9 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       }
       setState((n) => {
         n.switches.pendingSwitch = id;
-        n.switches.feedback[id] = 'busy';
+        n.switches.pendingOn = !!on;
+        n.switches.feedback = { [id]: 'busy' };
+        n.switches.feedbackText = {};
         n.switches.lastFeedback = null;
         n.ui.switchConfirm = null;
       });
@@ -479,22 +496,25 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         await tx.writeSwitch(id, on);
         const text = `已写入并回读确认：${switchLabel(id)}`;
         setState((n) => {
-          n.switches.feedback[id] = 'ok';
-          n.switches.lastFeedback = { kind: 'ok', text };
+          n.switches.feedback = { [id]: 'ok' };
+          n.switches.feedbackText = { [id]: '已写入并回读确认' };
+          n.switches.lastFeedback = { kind: 'ok', text, switchId: id };
         });
         return true;
       } catch (e) {
         const msg = errorMessage(e);
         const text = `写入失败：${switchLabel(id)}（${msg}）`;
         setState((n) => {
-          n.switches.feedback[id] = 'failed';
-          n.switches.lastFeedback = { kind: 'err', text };
+          n.switches.feedback = { [id]: 'failed' };
+          n.switches.feedbackText = { [id]: `写入失败：${msg}` };
+          n.switches.lastFeedback = { kind: 'err', text, switchId: id };
         });
         log(text, 'error');
         return false;
       } finally {
         setState((n) => {
           n.switches.pendingSwitch = null;
+          n.switches.pendingOn = null;
         });
       }
     },
@@ -520,6 +540,8 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
       setState((n) => {
         n.ui.allOffConfirm = false;
         n.switches.allOffBusy = true;
+        n.switches.feedback = {};
+        n.switches.feedbackText = {};
         n.switches.lastFeedback = null;
       });
       try {
@@ -684,7 +706,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.firmware.local = n.firmware.local.filter((f) => f.name !== name && f.id !== id);
         delete n.firmware.preflight[id];
         if (n.firmware.selected && n.firmware.selected.id === id) {
-          n.firmware.selected = n.firmware.bundled[0] || null;
+          n.firmware.selected = pickDefaultFirmware(n.firmware.bundled);
           n.firmware.flashAgree = false;
         }
       });

@@ -323,7 +323,9 @@ else fails.push('本地固件删除按钮缺少 data-delete-key');
 
 // 内容没取到的本地固件：留在列表里给人看见，但不许点选
 {
-  const broken = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:broken\.bin"[^>]*>/);
+  const broken = out.sheets.match(
+    /<(?:div|button)\b(?=[^>]*\bclass="[^"]*\blist__row\b[^"]*")(?=[^>]*data-testid="firmware\.choice\.local:broken\.bin")[^>]*>/,
+  );
   if (!broken) {
     fails.push('内容没取到的本地固件在选择弹层里没渲染出来');
   } else if (!/aria-disabled="true"/.test(broken[0]) || /data-action/.test(broken[0])) {
@@ -331,7 +333,9 @@ else fails.push('本地固件删除按钮缺少 data-delete-key');
   } else {
     pass += 1;
   }
-  const good = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:my-local\.bin"[^>]*>/);
+  const good = out.sheets.match(
+    /<button\b(?=[^>]*data-testid="firmware\.choice\.local:my-local\.bin")[^>]*>/,
+  );
   if (good && /data-action="select-firmware"/.test(good[0]) && !/aria-disabled/.test(good[0])) pass += 1;
   else fails.push(`可用的本地固件行不能选择：${good ? good[0].slice(0, 140) : '未找到'}`);
 }

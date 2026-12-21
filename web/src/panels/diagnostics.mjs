@@ -50,6 +50,11 @@ function levelLabel(level) {
   }
 }
 
+/** 诊断分组：一组键值行 + 标题 */
+function diagGroup(title, rows) {
+  return `<div class="diag-group"><h3 class="diag-group__title">${title}</h3>${rows.join('')}</div>`;
+}
+
 /** 诊断卡片：把 state.switches.status 渲染成中文键值行 */
 function diagnosticsCard(ctx) {
   const state = ctx.state;
@@ -58,47 +63,60 @@ function diagnosticsCard(ctx) {
     return card({ title: '盒子回报', body: empty('尚未读取开关状态') });
   }
 
-  const rows = [];
+  // 开关位：固件 flags + 各开关标志位
+  const flagRows = [];
   const flags = st.flags != null ? st.flags : state.switches.flags || 0;
-  rows.push(kv('固件 flags', hex(flags), { mono: true }));
+  flagRows.push(kv('固件 flags', hex(flags), { mono: true }));
 
   const bits = st.flagsBits || {};
   for (const [key, label] of FLAG_ROWS) {
     const mask = ctx.flag ? ctx.flag[key] : undefined;
     const on = bits[key] != null ? !!bits[key] : !!(mask && (flags & mask));
-    rows.push(kv(label, on ? '已置位' : '未置位'));
+    flagRows.push(kv(label, on ? '已置位' : '未置位'));
   }
 
-  // diag / diag2：只列出已置位的项，中文名取自 ctx.diag1 / ctx.diag2
+  // 诊断位：diag / diag2，只列出已置位的项，中文名取自 ctx.diag1 / ctx.diag2
+  const diagRows = [];
   const diagBits = st.diagBits || {};
-  rows.push(kv('diag', hex(st.diag || 0), { mono: true }));
+  diagRows.push(kv('diag', hex(st.diag || 0), { mono: true }));
   const d1 = (ctx.diag1 || []).filter(([key]) => diagBits[key]);
-  if (d1.length) for (const [, label] of d1) rows.push(kv(label, '已置位'));
-  else rows.push(kv('diag 置位项', '无'));
+  if (d1.length) for (const [, label] of d1) diagRows.push(kv(label, '已置位'));
+  else diagRows.push(kv('diag 置位项', '无'));
 
   const diag2Bits = st.diag2Bits || {};
-  rows.push(kv('diag2', hex(st.diag2 || 0), { mono: true }));
+  diagRows.push(kv('diag2', hex(st.diag2 || 0), { mono: true }));
   const d2 = (ctx.diag2 || []).filter(([key]) => diag2Bits[key]);
-  if (d2.length) for (const [, label] of d2) rows.push(kv(label, '已置位'));
-  else rows.push(kv('diag2 置位项', '无'));
+  if (d2.length) for (const [, label] of d2) diagRows.push(kv(label, '已置位'));
+  else diagRows.push(kv('diag2 置位项', '无'));
 
+  // 计数器
+  const counterRows = [];
   for (const [key, label] of COUNTER_ROWS) {
-    rows.push(kv(label, st[key] == null ? '未读取' : String(st[key])));
+    counterRows.push(kv(label, st[key] == null ? '未读取' : String(st[key])));
   }
 
+  // 刷写健康
   const ota = state.ota || {};
-  rows.push(kv('校验和策略', '观察（告警放行）'));
-  rows.push(kv('写缓冲区未排空', `${ota.writeBackpressure || 0} 次`));
-  rows.push(
+  const otaRows = [];
+  otaRows.push(kv('校验和策略', '观察（告警放行）'));
+  otaRows.push(kv('写缓冲区未排空', `${ota.writeBackpressure || 0} 次`));
+  otaRows.push(
     kv(
       '上次结果帧 CRC',
       ota.resultCRC != null ? `${hex(ota.resultCRC, 8)}（仅记录）` : '未回报',
       { mono: ota.resultCRC != null },
     ),
   );
-  rows.push(kv('危险帧拦截', `${ota.dangerBlocked || 0} 次`));
+  otaRows.push(kv('危险帧拦截', `${ota.dangerBlocked || 0} 次`));
 
-  return card({ title: '盒子回报', badge: '已同步', body: rows.join('') });
+  const body = [
+    diagGroup('开关位', flagRows),
+    diagGroup('诊断位', diagRows),
+    diagGroup('计数器', counterRows),
+    diagGroup('刷写健康', otaRows),
+  ].join('');
+
+  return card({ title: '盒子回报', badge: '已同步', body });
 }
 
 /** 扩展诊断：未接入字段默认折叠，避免干扰主诊断信息 */
@@ -126,12 +144,15 @@ function logRows(entries, mode) {
   return entries.map((e) => ({ time: e.time, text: e.text }));
 }
 
-/** 列表容器：为空时也要保留 data-testid="log.latest"，内部渲染 empty('暂无日志') */
+/** 列表容器：为空时也要保留 data-testid="log.latest"，内部渲染 empty('暂无日志')；用 polite 播报新日志 */
 function logList(rows, isEmpty) {
   if (isEmpty) {
-    return `<div class="list" data-testid="log.latest">${empty('暂无日志')}</div>`;
+    return `<div class="list" data-testid="log.latest" aria-live="polite">${empty('暂无日志')}</div>`;
   }
-  return list(rows, 'log.latest');
+  return list(rows, 'log.latest').replace(
+    'data-testid="log.latest"',
+    'data-testid="log.latest" aria-live="polite"',
+  );
 }
 
 function logBody(ctx) {
@@ -178,7 +199,7 @@ function logPanel(ctx) {
     btn({
       label,
       kind: mode === value ? 'primary' : 'ghost',
-      extra: `data-mode="${value}"`,
+      extra: `data-mode="${value}" aria-pressed="${mode === value ? 'true' : 'false'}"`,
     });
 
   const actions = `<div class="btn-row" data-testid="log.actions">${btn({

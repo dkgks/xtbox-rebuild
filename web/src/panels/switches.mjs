@@ -84,6 +84,42 @@ function stateBadge(h, state) {
   return h.status({ kind, text, testid: 'switch-state-badge' });
 }
 
+/** 单行开关的行内写入反馈（进行中 / 成功 / 失败），只挂在对应的开关行旁 */
+function switchRowFeedback(ctx, item) {
+  const h = ctx.h;
+  const sw = ctx.state.switches;
+  const id = item.id;
+  const base = `data-feedback-id="${h.esc(id)}"`;
+  if (sw.pendingSwitch === id) {
+    return h.status({
+      kind: 'accent',
+      text: '正在写入…',
+      testid: 'switch-feedback',
+      extra: `${base} role="status" aria-live="polite"`,
+    });
+  }
+  const kind = sw.feedback && sw.feedback[id];
+  if (kind === 'ok') {
+    const text = (sw.feedbackText && sw.feedbackText[id]) || '已写入并回读确认';
+    return h.status({
+      kind: 'ok',
+      text,
+      testid: 'switch-feedback',
+      extra: `${base} role="status" aria-live="polite"`,
+    });
+  }
+  if (kind === 'failed' || kind === 'mismatch') {
+    const text = (sw.feedbackText && sw.feedbackText[id]) || '写入失败';
+    return h.status({
+      kind: 'err',
+      text,
+      testid: 'switch-feedback',
+      extra: `${base} role="alert" aria-live="assertive"`,
+    });
+  }
+  return '';
+}
+
 /** 单行开关（含实验性徽章、说明、内联提示与能力提示） */
 function switchRowHtml(ctx, item, ready) {
   const h = ctx.h;
@@ -91,24 +127,36 @@ function switchRowHtml(ctx, item, ready) {
   const sw = state.switches;
   const profile = profileOf(state);
   const effective = switchItemForProfile(item, profile);
-  const checked = isSwitchOnState(state, item.id);
+  const pending = sw.pendingSwitch === item.id;
+  // 写入进行中先按目标状态乐观显示，写成功/失败后回到实际状态
+  const checked = pending ? !!sw.pendingOn : isSwitchOnState(state, item.id);
   const recognized = isSwitchRecognized(state, item.id);
   const disabled =
     !ready ||
     switchBusy(state) ||
     !recognized ||
-    sw.pendingSwitch === item.id ||
+    pending ||
     gateClosed(state, item.id, ctx.flag);
   const badge = item.experimental
     ? `<div class="btn-row"><span class="badge">实验性</span></div>`
     : '';
-  const row = h.switchRow({ item: effective, checked, disabled, testid: `feature-switch-${item.id}` });
+  const row = h.switchRow({
+    item: effective,
+    checked,
+    disabled,
+    busy: pending,
+    testid: `feature-switch-${item.id}`,
+  });
+  const feedback = switchRowFeedback(ctx, item);
+  const confirm = state.ui.switchConfirm && state.ui.switchConfirm.id === item.id
+    ? switchConfirmCard(ctx, ready && recognizedSwitchMask(state) !== 0 && !switchBusy(state), state.ui.switchConfirm)
+    : '';
   const tips = [];
   if (item.inlineTip) tips.push(`<p class="muted">${h.esc(item.inlineTip)}</p>`);
   if (profile === 'localClone' && isLocalSwitchUnsupported(state, item.id)) {
     tips.push(h.note('需内测固件', 'warn'));
   }
-  return `${badge}${row}${tips.join('')}`;
+  return `${badge}${row}${feedback}${confirm}${tips.join('')}`;
 }
 
 function busyNotes(ctx) {
@@ -117,12 +165,8 @@ function busyNotes(ctx) {
   const out = [];
   if (sw.isReading) out.push(h.note(sw.readStage || '正在读取开关状态'));
   if (sw.allOffBusy) out.push(h.note('正在关闭全部开关…'));
-  if (sw.pendingSwitch) {
-    const all = typeof ctx.allSwitches === 'function' ? ctx.allSwitches() : [];
-    const item = all.find((x) => x.id === sw.pendingSwitch);
-    out.push(h.note(`正在写入：${item ? item.label : sw.pendingSwitch}…`));
-  }
-  if (sw.lastFeedback && sw.lastFeedback.text) {
+  // 单开关写入的进行中 / 成功 / 失败反馈已挂在对应行旁，这里只保留全局反馈
+  if (sw.lastFeedback && sw.lastFeedback.text && !sw.lastFeedback.switchId) {
     const kind = sw.lastFeedback.kind === 'err' ? 'err' : sw.lastFeedback.kind === 'ok' ? 'ok' : '';
     out.push(h.note(sw.lastFeedback.text, kind, 'switch-feedback'));
   }
@@ -160,9 +204,8 @@ function allOffConfirmMessage(profile) {
     : '将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。';
 }
 
-function switchConfirmCard(ctx, canBulk) {
+function switchConfirmCard(ctx, canBulk, pending) {
   const h = ctx.h;
-  const pending = ctx.state.ui.switchConfirm;
   if (!pending) return '';
   return h.card({
     title: pending.title || '确认开启该开关？',
@@ -238,7 +281,6 @@ function headerCard(ctx, ready) {
     `<p class="muted">读取状态后再调整开关；写入结果以小特盒子回读为准。</p>`,
     busyNotes(ctx),
     allOffConfirm,
-    switchConfirmCard(ctx, canBulk),
   ].join('');
 
   return h.card({ title: '辅助功能开关', testid: 'switches.header-card', body });
@@ -305,24 +347,25 @@ export function render(ctx) {
 }
 
 export function bind(root, ctx) {
+  if (!root || !root.querySelectorAll) return;
   const act = ctx.act || {};
+  // 用 onclick 属性赋值而不是 addEventListener：DOM morph 后每次渲染都会重新 bind，不能叠加监听
   const onAction = (action, fn) => {
-    if (!root || !root.querySelectorAll) return;
     for (const el of root.querySelectorAll(`[data-action="${action}"]`)) {
-      el.addEventListener('click', () => {
+      el.onclick = () => {
         if (el.disabled) return;
         fn(el);
-      });
+      };
     }
   };
 
   for (const el of root.querySelectorAll('[data-switch-id]')) {
-    el.addEventListener('click', () => {
+    el.onclick = () => {
       if (el.disabled) return;
       if (typeof act.toggleSwitch !== 'function') return;
       const next = el.getAttribute('aria-checked') !== 'true';
       act.toggleSwitch(el.dataset.switchId, next);
-    });
+    };
   }
 
   onAction('set-profile', (el) => act.setSwitchProfile && act.setSwitchProfile(el.dataset.profile));

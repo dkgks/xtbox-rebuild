@@ -176,11 +176,11 @@ export const LOCAL_SWITCH_GROUPS = [
     additions: [
       {
         id: 'TLSSC_331_NR',
-        label: '↳ ⚡ 上电免重启补发',
+        label: '↳ 上电免重启补发',
         description:
           '下次上电/唤醒时使用缓存数据短窗抢先补发；需先开启上方的「红绿灯防封恢复」才生效；仅用于辅助减少概率，即使开启仍会有几率触发车机重启，无法完全避免',
         inlineTip:
-          '💡 提示：车辆休眠后，先在 Tesla App 打开空调唤醒全车，可大幅减少上车重启，并立即激活手机召唤入口。',
+          '提示：车辆休眠后，先在 Tesla App 打开空调唤醒全车，可大幅减少上车重启，并立即激活手机召唤入口。',
         requiresId: 'TLSSC_331',
         requiresTitle: '红绿灯防封恢复',
       },
@@ -195,7 +195,7 @@ export const LOCAL_SWITCH_GROUPS = [
         '领航辅助激活期间监听变道规划并自动拨转向灯确认（手扶方向盘可随时触碰拨杆取消，限封闭场地实测，默认关闭）',
       experimental: true,
       inlineTip:
-        '💡 提示：请在车机设置里把「自定义辅助导航驾驶」中的「变道确认」选项设为「是」，否则自动打灯确认变道不会生效。',
+        '提示：请在车机设置里把「自定义辅助导航驾驶」中的「变道确认」选项设为「是」，否则自动打灯确认变道不会生效。',
       confirmMessage:
         '开启自动打灯确认变道后，请全程手扶方向盘并随时准备触碰拨杆取消或接管。\n限封闭场地使用，确认开启吗？',
     },
@@ -277,6 +277,9 @@ export const DIAG2 = [
   ['dndManual', '免打扰手动'],
   ['dndNoTpl', '免打扰无模板'],
 ];
+
+/** 默认固件：与 iOS App 保持一致（XiaoteBoxEngine.defaultFirmwareID） */
+export const DEFAULT_FIRMWARE_ID = 'mcu_1.1.49_dialcompat_egg';
 
 /** 固件清单（运行时从 fw/manifest.json 拉取；这里只是默认值，便于离线预览） */
 export const FW_MANIFEST_URL = new URL('../fw/manifest.json', import.meta.url).href;

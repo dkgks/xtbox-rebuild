@@ -25,6 +25,7 @@ const { loadFirmwareBytes } = await import('../src/fwbytes.mjs');
 
 const man = JSON.parse(readFileSync(path.join(WEB, 'fw/manifest.json'), 'utf8'));
 const entry0 = man.entries[0];
+const EGG_ID = 'mcu_1.1.49_dialcompat_egg';
 const bytes0 = new Uint8Array(readFileSync(path.join(WEB, 'fw', entry0.file)));
 
 let pass = 0;
@@ -130,7 +131,7 @@ function newStore() {
   await new Promise((r) => setTimeout(r, 20));
   const s = store.getState();
   ok('真机模式也加载内置清单', s.firmware.bundledLoaded === true && s.firmware.bundled.length === man.entries.length, `${s.firmware.bundledLoaded}/${s.firmware.bundled.length}`);
-  ok('清单加载后默认选中第一个内置固件', s.firmware.selected && s.firmware.selected.id === entry0.id, String(s.firmware.selected && s.firmware.selected.id));
+  ok('清单加载后默认选中 egg 固件', s.firmware.selected && s.firmware.selected.id === EGG_ID, String(s.firmware.selected && s.firmware.selected.id));
 }
 
 // A1. 本地固件真正导入：字节、大小、CRC32、完整性值
@@ -224,7 +225,7 @@ const file0 = new File([Buffer.from(bytes0)], 'local_test.bin');
   store.actions.deleteLocal(e.name);
   const s = store.getState();
   ok('本地列表清空', s.firmware.local.length === 0);
-  ok('选中回落到内置第一个', s.firmware.selected && s.firmware.selected.id === entry0.id, String(s.firmware.selected && s.firmware.selected.id));
+  ok('选中回落到默认 egg 固件', s.firmware.selected && s.firmware.selected.id === EGG_ID, String(s.firmware.selected && s.firmware.selected.id));
   let threw = false;
   try {
     await loadFirmwareBytes({ id: e.id, local: true, file: e.name });
