@@ -95,7 +95,7 @@ st.switches.extFlags = 0;
 st.switches.intentExtFlags = 0;
 st.switches.status = sampleStatus(st.switches.flags, 0x88);
 st.firmware.bundledLoaded = true;
-st.firmware.bundledVerified = 12;
+st.firmware.bundledVerified = 14;
 st.firmware.bundled = [
   {
     id: 'mcu_1.1.49_dialcompat_unlocked',
@@ -121,6 +121,19 @@ st.firmware.bundled = [
     sha256: 'e3560b8ce08166d8',
     version: 'MCU_V1.1.49_261105',
     note: '官方原版固件，完全未改动。',
+    bundled: true,
+  },
+  {
+    id: 'archive_mcu_1.1.49_dialcompat',
+    file: 'mcu_1.1.49_dialcompat.bin',
+    label: '稳定版·表盘兼容（归档）',
+    group: '归档',
+    size: 53816,
+    crcHex: '4FF374E3',
+    md5t: 'D86F5188700A0F6F',
+    sha256: 'archive-test',
+    version: 'MCU_V1.1.49_261105',
+    note: '归档测试固件',
     bundled: true,
   },
 ];
@@ -248,6 +261,13 @@ for (const f of st.firmware.local) {
   if (out.switches.includes('data-testid="switch-confirm-card"')) pass += 1;
   else fails.push('标准固件风险开关确认卡未渲染');
 }
+
+// 归档入口：主列表不按旧分类展示，归档固件收进「归档固件」入口
+if (out.sheets.includes('data-testid="firmware.archive.entry"') && out.sheets.includes('归档固件（1）')
+    && out.sheets.includes('data-testid="firmware.choice.archive_mcu_1.1.49_dialcompat"')) pass += 1;
+else fails.push('归档固件入口未渲染归档条目');
+if (!out.sheets.includes('<span class="badge">解锁版</span>') && !out.sheets.includes('<span class="badge">官方原版</span>')) pass += 1;
+else fails.push('固件选择列表仍显示旧分类徽章');
 
 // 全部关闭确认卡与扩展诊断折叠区
 if (out.switches.includes('switch-all-off-confirm-card') && out.switches.includes('switch-all-off-confirm')) pass += 1;

@@ -67,7 +67,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | **蓝牙连接** | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
 | **两套功能开关方案** | 开关页可切换「标准固件」（5 基础 + 红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤，默认）与「V3固件」（5 基础 + EAP/召唤，实验性）；按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
 | **OTA 刷写** | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
-| **内置固件** | **11 个固件**（合计 598,820 B）随包分发，装上即可点选刷写，每个都过长度 / CRC32 / md5t 三重校验 |
+| **内置固件** | **5 个主固件 + 9 个归档固件**（合计 791,348 B）随包分发；主列表只保留 V3 固件和本地克隆 4 个固件，旧固件统一收进「归档固件」入口，每个都过长度 / CRC32 / md5t 三重校验 |
 | **导入本地固件** | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
 | **诊断与日志** | 中文关键事件与原始收发分层显示，支持跟随暂停、复制与导出；「文件」App / Finder 可直接访问 App 本机目录 |
 
@@ -79,7 +79,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 <tr>
 <td width="25%" align="center"><img src="docs/assets/screenshots/01-连接.jpg" alt="连接"><br><sub><b>连接</b><br>扫描、自动连接、设备信息</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>七项功能位读写，写后回读</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>11 个内置 + 本机导入</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>5 主固件 + 归档 + 本机导入</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="诊断"><br><sub><b>诊断</b><br>中文事件与原始收发分层</sub></td>
 </tr>
 </table>
@@ -113,7 +113,7 @@ flowchart LR
 │  ├─ App/XiaoteBoxApp.swift   @main
 │  ├─ Core/                    UUID·帧·CRC32·开关位·状态页·OTA 帧·BLE 队列·引擎
 │  ├─ UI/                      ContentView（四板块 + 底部 Dock）· 文件选择 · 日志分享
-│  └─ Resources/               Info.plist · Assets.xcassets · 11 个内置固件
+│  └─ Resources/               Info.plist · Assets.xcassets · 14 个内置固件（5 主 + 9 归档）
 ├─ tools/                      回归用例、固件校验、IPA 补丁与 UI 测试
 ├─ scripts/make-ipa.sh         本地未签名打包
 ├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
@@ -186,7 +186,7 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ### 回归
 
 ```bash
-python3 tools/check_bundled_firmware.py     # 11 个内置固件的长度 / CRC32 / md5t
+python3 tools/check_bundled_firmware.py     # 14 个内置固件的长度 / CRC32 / md5t
 scripts/bump-version.sh --check             # 版本号三处是否一致（CI 用的是这条）
 python3 scripts/publish-release.py --dry-run  # 发版预演，只打计划不发请求
 ```
@@ -237,7 +237,7 @@ v2.0.26.3 构建自 `ccb59e8`，2.0 (26)。相对 `v2.0.26.2`（`42cfac7a`）的
 | 范围 | 授权 |
 | --- | --- |
 | **App 源码**：`XiaoteBox/` 下的 Swift 与资源声明、`XiaoteBox.xcodeproj/`、`project.yml`、`scripts/`、`tools/` | **MIT**，可自由使用、修改、分发与商业使用 |
-| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 11 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
+| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 14 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
 
 完整条款见 [LICENSE](LICENSE)。本工程为独立开发，与设备厂商无隶属关系，不含厂商授权代码；仅在**自己拥有的盒子**上使用，固件文件与刷写过程由使用者自行负责。
 

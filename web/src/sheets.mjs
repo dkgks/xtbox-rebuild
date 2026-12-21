@@ -33,7 +33,6 @@ function selectionRow(fw, selectedId, h) {
   const isSel = id !== '' && id === selectedId;
   // 内容没读到的本地固件：留在列表里让人看见问题所在，但不给点（刷写前 state 侧也会拦）
   const unusable = fw.ok === false;
-  const group = fw.group || (fw.local ? '本地' : '内置');
   // 本地条目可能拿不到 CRC32（内容没读到时是空串），空值就不硬拼一个假值
   const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
   const tid = id ? ` data-testid="firmware.choice.${h.esc(id)}"` : '';
@@ -50,9 +49,7 @@ function selectionRow(fw, selectedId, h) {
   return `<div class="list__row"${attrs}>
     <span class="stack">
       <span class="list__text">${h.esc(fw.label || fw.name || '')}</span>
-      <span><span class="badge">${h.esc(group)}</span> <span class="mono muted">${h.esc(
-        fw.size,
-      )} 字节${crc}</span></span>
+      <span class="mono muted">${h.esc(fw.size)} 字节${crc}</span>
       ${stateHtml}
     </span>
   </div>`;
@@ -71,13 +68,22 @@ function selectionBody(ctx, h) {
     return { body: h.empty('暂无内置固件'), foot: '' };
   }
   const selectedId = (f.selected && f.selected.id) || '';
-  // 先内置、后本地
-  const rows = [...bundled, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const active = bundled.filter((fw) => fw.group !== '归档');
+  const archived = bundled.filter((fw) => fw.group === '归档');
+  // 主列表平铺，不再按旧分类分组；旧固件统一收进一个「归档固件」入口
+  const activeRows = [...active, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const archivedRows = archived.map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const archiveHtml = archived.length
+    ? `<details class="disclosure" data-testid="firmware.archive.entry">
+    <summary class="disclosure__summary">归档固件（${archived.length}）</summary>
+    <div class="stack disclosure__body">${archivedRows}</div>
+  </details>`
+    : '';
   const unusable = local.filter((fw) => fw.ok === false).length;
   const hint = unusable ? `其中 ${unusable} 个本地固件文件内容没取到，不能选，请重新导入。` : '';
   const okCount = h.esc(f.bundledVerified || 0);
-  const footer = `<div class="muted">共 ${bundled.length} 个内置固件、${local.length} 个本地固件，结构预检通过 ${okCount} 个。${hint}选择一项即可返回，之后仍需核对车辆适配。</div>`;
-  return { body: `<div class="stack">${rows}</div>${footer}`, foot: '' };
+  const footer = `<div class="muted">共 ${active.length} 个主固件、${archived.length} 个归档固件、${local.length} 个本地固件，结构预检通过 ${okCount} 个。${hint}选择一项即可返回，之后仍需核对车辆适配。</div>`;
+  return { body: `<div class="stack">${activeRows}</div>${archiveHtml}${footer}`, foot: '' };
 }
 
 // ── 2. 预检与固件说明 ──────────────────────────────────────────────────
@@ -90,7 +96,6 @@ function preflightBody(ctx, h) {
   // 本地固件没有清单里的版本与 SHA-256：这两行空着就不显示，别留两行空值
   const kvRows = [
     h.kv('名称', fw.label),
-    h.kv('分组', fw.group),
     h.kv('大小', `${fw.size} 字节`),
     h.kv('CRC32', fw.crcHex || '—', { mono: true }),
     h.kv('完整性值', fw.md5t || '—', { mono: true }),

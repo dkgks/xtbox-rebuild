@@ -56,7 +56,6 @@ function summaryCard(ctx, fw) {
   const rows = fw
     ? [
         kv('固件', fw.label || '—'),
-        kv('分组', fw.group || '—'),
         kv('文件名', fw.file || '—', { mono: true }),
         kv('大小', sizeText(fw.size)),
         kv('CRC32', fw.crcHex || '—', { mono: true }),
@@ -66,11 +65,12 @@ function summaryCard(ctx, fw) {
     : empty('尚未选择固件，请先选择一个固件再开始刷写。');
 
   const list = fwState.bundled || [];
+  const archived = list.filter((x) => x.group === '归档').length;
   const loaded =
     list.length > 0
       ? status({
           kind: 'accent',
-          text: `内置固件清单已加载 ${list.length} 个`,
+          text: `内置固件清单已加载 ${list.length} 个（主列表 ${list.length - archived} + 归档 ${archived}）`,
         })
       : '';
 
@@ -138,9 +138,8 @@ function blockReason(state) {
 function warningText(fw) {
   if (!fw) return null;
   const note = String(fw.note || '');
-  const group = String(fw.group || '');
-  if (note.includes('未实车验证') || group.includes('实验')) {
-    return note || '实验分组固件，请先核对车辆适配并保留回滚固件。';
+  if (note.includes('未实车验证') || note.includes('实验')) {
+    return note || '实验固件，请先核对车辆适配并保留回滚固件。';
   }
   return null;
 }

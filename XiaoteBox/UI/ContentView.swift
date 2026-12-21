@@ -101,6 +101,7 @@ struct ContentView: View {
     @State var showLogExportError = false
     @State var showAllOffConfirmation = false
     @State var showLocalRiskConfirmation = false
+    @State var showArchivedFirmware = false
     @State var localRiskItemID = ""
     @State var localRiskTitle = ""
     @State var localRiskMessage = ""

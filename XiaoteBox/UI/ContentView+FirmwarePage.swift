@@ -45,7 +45,7 @@ extension ContentView {
                         Text(firmware.map { fwRowText($0).title } ?? "选择一个固件")
                             .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(firmware.map { "\(fwGroupTitle($0)) · \($0.size.formatted()) 字节" }
+                        Text(firmware.map { fwSummarySubtitle($0) }
                              ?? "内置固件离线可用，也可以导入本地文件。")
                             .font(.footnote).foregroundStyle(Theme.dim)
                             .fixedSize(horizontal: false, vertical: true)
