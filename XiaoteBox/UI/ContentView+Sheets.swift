@@ -171,22 +171,33 @@ extension ContentView {
                 }
             }
             if !archived.isEmpty {
-                DisclosureGroup(isExpanded: $showArchivedFirmware) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(archived) { firmware in
-                            firmwareChoiceRow(firmware)
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation { showArchivedFirmware.toggle() }
+                    } label: {
+                        HStack {
+                            sectionHeading("归档固件（\(archived.count)）")
+                            Spacer(minLength: 0)
+                            Image(systemName: showArchivedFirmware ? "chevron.down" : "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.top, 8)
-                } label: {
-                    HStack {
-                        sectionHeading("归档固件（\(archived.count)）")
-                        Spacer(minLength: 0)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("firmware.archive.entry")
+                    .accessibilityValue(showArchivedFirmware ? "已展开" : "已折叠")
+
+                    if showArchivedFirmware {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(archived) { firmware in
+                                firmwareChoiceRow(firmware)
+                            }
+                        }
+                        .padding(.top, 8)
                     }
-                    .frame(minHeight: 44)
                 }
-                .tint(Theme.accent)
-                .accessibilityIdentifier("firmware.archive.entry")
             }
             Text("共 \(active.count) 个主固件、\(archived.count) 个归档固件，结构预检通过 \(engine.bundledVerified) 个。选择一项即可返回，之后仍需核对车辆适配。")
                 .font(.footnote).foregroundStyle(Theme.dim)

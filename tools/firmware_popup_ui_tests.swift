@@ -365,7 +365,7 @@ final class FirmwarePopupUITests: XCTestCase {
             defaultChoice.exists && defaultChoice.isSelected
         }
         let archiveEntry = selectionPopup.buttons["firmware.archive.entry"]
-        try reveal(archiveEntry, in: selectionPopup.scrollViews.firstMatch)
+        try reveal(archiveEntry, in: selectionPopup)
         try require("Archived firmware section is available with all nine entries") {
             archiveEntry.exists && archiveEntry.isHittable
                 && archiveEntry.label.contains("归档固件（9）")
@@ -376,9 +376,9 @@ final class FirmwarePopupUITests: XCTestCase {
         try require("Expanding the archive section reveals archived firmware rows") {
             archivedChoice.exists
         }
-        try reveal(archivedChoice, in: selectionPopup.scrollViews.firstMatch)
+        try reveal(archivedChoice, in: selectionPopup)
         capture("firmware-archive-expanded")
-        try reveal(archiveEntry, in: selectionPopup.scrollViews.firstMatch)
+        try reveal(archiveEntry, in: selectionPopup)
         archiveEntry.tap()
         try require("Collapsing the archive section hides archived firmware rows") {
             !archivedChoice.exists
@@ -391,7 +391,7 @@ final class FirmwarePopupUITests: XCTestCase {
         try require("Bundled firmware choices are present in the real selection sheet") {
             choices.count > 0 && targetChoice.exists
         }
-        try reveal(targetChoice, in: selectionPopup.scrollViews.firstMatch)
+        try reveal(targetChoice, in: selectionPopup)
         let choiceID = targetChoice.identifier
         XCTAssertFalse(choiceID.isEmpty)
         let firmwareID = choiceID.replacingOccurrences(of: "firmware.choice.", with: "")
