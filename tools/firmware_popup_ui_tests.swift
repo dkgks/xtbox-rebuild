@@ -355,21 +355,48 @@ final class FirmwarePopupUITests: XCTestCase {
     private func exerciseFirmwareSelectionAndNotes() throws {
         try openFirmwarePopup("selection")
         let selectionPopup = popup("selection")
+        try require("Default firmware label reflects the bundled egg build") {
+            let trigger = self.app.buttons["firmware.trigger.selection"]
+            return trigger.exists && trigger.label.contains("mcu_1.1.49_dialcompat_egg.bin")
+        }
+        let defaultFirmwareID = "mcu_1.1.49_dialcompat_egg"
+        let defaultChoice = selectionPopup.buttons["firmware.choice.\(defaultFirmwareID)"]
+        try require("Default bundled firmware is selected in the real selection sheet") {
+            defaultChoice.exists && defaultChoice.isSelected
+        }
+        let archiveEntry = selectionPopup.buttons["firmware.archive.entry"]
+        try reveal(archiveEntry, in: selectionPopup.scrollViews.firstMatch)
+        try require("Archived firmware section is available with all nine entries") {
+            archiveEntry.exists && archiveEntry.isHittable
+                && archiveEntry.label.contains("归档固件（9）")
+        }
+        let archivedChoice = selectionPopup.buttons["firmware.choice.archive_mcu_1.1.49_dialcompat"]
+        XCTAssertFalse(archivedChoice.exists, "Archived firmware rows stay collapsed initially")
+        archiveEntry.tap()
+        try require("Expanding the archive section reveals archived firmware rows") {
+            archivedChoice.exists
+        }
+        try reveal(archivedChoice, in: selectionPopup.scrollViews.firstMatch)
+        capture("firmware-archive-expanded")
+        try reveal(archiveEntry, in: selectionPopup.scrollViews.firstMatch)
+        archiveEntry.tap()
+        try require("Collapsing the archive section hides archived firmware rows") {
+            !archivedChoice.exists
+        }
         let choicePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "firmware.choice.")
         let choices = selectionPopup.buttons.matching(choicePredicate)
-        // 测试版 V3 置顶后默认项说明很短；这里显式选择带完整长说明的解锁版，
-        // 才能覆盖预检说明全文与滚动可达性。
-        let targetFirmwareID = "mcu_1.1.49_dialcompat_unlocked"
-        let firstChoice = selectionPopup.buttons["firmware.choice.\(targetFirmwareID)"]
+        // 主列表里的稳定版保留完整长说明，覆盖预检说明全文与滚动可达性。
+        let targetFirmwareID = "mcu_1.1.49_dialcompat"
+        let targetChoice = selectionPopup.buttons["firmware.choice.\(targetFirmwareID)"]
         try require("Bundled firmware choices are present in the real selection sheet") {
-            choices.count > 0 && firstChoice.exists
+            choices.count > 0 && targetChoice.exists
         }
-        try reveal(firstChoice, in: selectionPopup.scrollViews.firstMatch)
-        let choiceID = firstChoice.identifier
+        try reveal(targetChoice, in: selectionPopup.scrollViews.firstMatch)
+        let choiceID = targetChoice.identifier
         XCTAssertFalse(choiceID.isEmpty)
         let firmwareID = choiceID.replacingOccurrences(of: "firmware.choice.", with: "")
         XCTAssertEqual(firmwareID, targetFirmwareID)
-        firstChoice.tap()
+        targetChoice.tap()
         try require("Selecting a bundled firmware dismisses its system sheet") {
             !self.popup("selection").exists
         }
