@@ -143,8 +143,9 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 最新发布 |
-| [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 上一版 |
+| [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 最新发布 |
+| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 上一版 |
+| [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 历史版本 |
 | [`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) | `cde4a803` | run 48990736330 | 1,291,180 B | 历史版本 |
 | [`v2.0.26`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26) | `a5e3d324` | run 48939045097 | 1,160,007 B | 首个发布 |
 
@@ -215,12 +216,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-v2.0.26.3 构建自 `ccb59e8`，2.0 (26)。相对 `v2.0.26.2`（`42cfac7a`）的变化：`4291ad5` 把内置固件目录更新为 11 个（测试版 V3 置顶、删除日志版）；#14 按 apple-design 审查补齐触觉反馈、按钮按压反馈、「全部关闭」确认框、诊断扩展字段默认折叠与 OTA 进度数字过渡；#15 修复预检说明 UI 用例；#16 修复「全部关闭」按钮被压缩成竖条。Core 协议、BLE 与 OTA 行为无变化。
+v2.0.27 构建自 `3a651c0`，2.0 (27)。相对 `v2.0.26.3`（`ccb59e8`）的变化：#18 补齐网页版安全门禁、交互细节与可访问性；#19–#23 增加并调整两套开关方案（默认「标准固件」在前、「V3固件」在后，标准固件含 5 个高级开关与扩展字节，移除专属固件确认流程，EAP/召唤标为实验性，网页版同步）；#20 结合本地克隆 OTA 的刷后版本复核、`.recovering` 手动重新确认与危险帧拦截摘要；#24 内置固件精简为 14 个（5 主 + 9 归档，默认 `mcu_1.1.49_dialcompat_egg`，合计 791,348 B）；`3a651c0` 修复归档入口的无障碍标识传播并补齐 UI 断言。
 
-- **完整 UI 验收** [run 50449897148](https://github.com/yige5d/XTBox-refresh/actions/runs/50449897148)：`ccb59e8`，`build` 任务 23 步全过，18 分 05 秒（核心回归 123 s / UI 编译 175 s / UI 本体 692 s / Release 编译 40 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,283,794 字节，即 [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3)。
-- 产物 arm64 未签名，主二进制 3,773,776 字节；11 个内置固件共 598,820 字节与源码逐字节一致。
-- **push 触发的 quick** [run 50449894965](https://github.com/yige5d/XTBox-refresh/actions/runs/50449894965)：`ccb59e8`，23 步全过，`build` 任务 3 分 14 秒。
-- 上一轮完整验收 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，23 步全过，22 分 13 秒。
+- **完整 UI 验收** [run 50829885435](https://github.com/yige5d/XTBox-refresh/actions/runs/50829885435)：`3a651c0`，`build` 任务 23 步全过，23 分 28 秒（核心回归 138 s / UI 编译 218 s / UI 本体 906 s / Release 编译 80 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除；含默认彩蛋版与归档展开/收起断言）。产物 1,448,783 字节，即 [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27)。
+- 产物 arm64 未签名，主二进制 3,977,640 字节；14 个内置固件共 791,348 字节与源码逐字节一致。
+- **push 触发的 quick** [run 50826057764](https://github.com/yige5d/XTBox-refresh/actions/runs/50826057764)：`3a651c0`，全过。
+- 上一轮完整验收 [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) [run 50449897148](https://github.com/yige5d/XTBox-refresh/actions/runs/50449897148)：`ccb59e8`，23 步全过，18 分 05 秒。
 
 ## 已知限制
 
