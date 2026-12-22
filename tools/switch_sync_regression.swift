@@ -1323,6 +1323,8 @@ struct SwitchSyncRegression {
             try check(ble.writes.last == 0xD5 && engine.flags == 0xD5,
                       "direct EAP close changed AP or unrelated flags")
             ble.deviceFlags = 0xA5
+            let synced = await engine.readState()
+            try check(synced && engine.flags == 0xA5, "both-on state read failed")
             let beforeSummon = ble.writes.count
             await engine.toggle("SUMMON")
             try check(ble.writes.count == beforeSummon + 1 && ble.writes.last == 0xE5 && engine.flags == 0xE5,
