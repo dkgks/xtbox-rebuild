@@ -56,7 +56,6 @@ function summaryCard(ctx, fw) {
   const rows = fw
     ? [
         kv('固件', fw.label || '—'),
-        kv('分组', fw.group || '—'),
         kv('文件名', fw.file || '—', { mono: true }),
         kv('大小', sizeText(fw.size)),
         kv('CRC32', fw.crcHex || '—', { mono: true }),
@@ -66,11 +65,12 @@ function summaryCard(ctx, fw) {
     : empty('尚未选择固件，请先选择一个固件再开始刷写。');
 
   const list = fwState.bundled || [];
+  const archived = list.filter((x) => x.group === '归档').length;
   const loaded =
     list.length > 0
       ? status({
           kind: 'accent',
-          text: `内置固件清单已加载 ${list.length} 个`,
+          text: `内置固件清单已加载 ${list.length} 个（主列表 ${list.length - archived} + 归档 ${archived}）`,
         })
       : '';
 
@@ -93,28 +93,30 @@ function summaryCard(ctx, fw) {
 /** 结果区：按 ota.state 渲染 */
 function resultRegion(h, ota) {
   const { progress, status, kv, note, empty } = h;
+  const wrap = (html, alert = false) =>
+    `<div role="${alert ? 'alert' : 'status'}" aria-live="${alert ? 'assertive' : 'polite'}">${html}</div>`;
   switch (ota.state) {
     case 'idle':
-      return `<div data-testid="firmware.result">${empty('尚未开始刷写')}</div>`;
+      return wrap(`<div data-testid="firmware.result">${empty('尚未开始刷写')}</div>`);
     case 'entering':
     case 'flashing':
-      return progress({ value: ota.progress || 0, label: ota.message, testid: 'firmware.result' });
+      return wrap(progress({ value: ota.progress || 0, label: ota.message, testid: 'firmware.result' }));
     case 'verifying':
     case 'rebooting':
-      return `<div data-testid="firmware.result">${status({ kind: 'accent', text: ota.message })}</div>`;
+      return wrap(`<div data-testid="firmware.result">${status({ kind: 'accent', text: ota.message })}</div>`);
     case 'done':
-      return `<div class="stack" data-testid="firmware.result">
+      return wrap(`<div class="stack" data-testid="firmware.result">
         ${status({ kind: 'ok', text: '刷写完成' })}
         ${kv('校验 CRC32', crcText(ota.resultCRC), { mono: true })}
         ${kv('有效载荷', sizeText(ota.resultPayloadLength))}
-      </div>`;
+      </div>`);
     case 'failed':
-      return `<div class="stack" data-testid="firmware.result">
+      return wrap(`<div class="stack" data-testid="firmware.result">
         ${status({ kind: 'err', text: ota.message })}
         ${note('刷写未完成，请确认盒子仍在升级模式后重新开始；连续失败请更换固件或恢复回滚固件。', 'err')}
-      </div>`;
+      </div>`, true);
     default:
-      return `<div data-testid="firmware.result">${empty('尚未开始刷写')}</div>`;
+      return wrap(`<div data-testid="firmware.result">${empty('尚未开始刷写')}</div>`);
   }
 }
 
@@ -138,9 +140,8 @@ function blockReason(state) {
 function warningText(fw) {
   if (!fw) return null;
   const note = String(fw.note || '');
-  const group = String(fw.group || '');
-  if (note.includes('未实车验证') || group.includes('实验')) {
-    return note || '实验分组固件，请先核对车辆适配并保留回滚固件。';
+  if (note.includes('未实车验证') || note.includes('实验')) {
+    return note || '实验固件，请先核对车辆适配并保留回滚固件。';
   }
   return null;
 }
@@ -215,18 +216,19 @@ export function bind(root, ctx) {
   const act = ctx.act || {};
   const q = (tid) => root.querySelector(`[data-testid="${tid}"]`);
 
-  const on = (tid, ev, fn) => {
+  // 属性赋值幂等：morph 保留节点后重复 bind 不会叠加监听器
+  const on = (tid, prop, fn) => {
     const el = q(tid);
-    if (el) el.addEventListener(ev, fn);
+    if (el) el[prop] = fn;
   };
   const call = (fn, ...args) => {
     if (typeof act[fn] === 'function') act[fn](...args);
   };
 
-  on('firmware.trigger.selection', 'click', () => call('openSheet', 'selection'));
-  on('firmware.trigger.preflight', 'click', () => call('openSheet', 'preflight'));
-  on('firmware.trigger.options', 'click', () => call('openSheet', 'options'));
-  on('firmware.import', 'click', () => call('openSheet', 'file'));
-  on('firmware.consent', 'change', (e) => call('setFlashAgree', !!e.target.checked));
-  on('firmware.start', 'click', () => call('startFlash'));
+  on('firmware.trigger.selection', 'onclick', () => call('openSheet', 'selection'));
+  on('firmware.trigger.preflight', 'onclick', () => call('openSheet', 'preflight'));
+  on('firmware.trigger.options', 'onclick', () => call('openSheet', 'options'));
+  on('firmware.import', 'onclick', () => call('openSheet', 'file'));
+  on('firmware.consent', 'onchange', (e) => call('setFlashAgree', !!e.target.checked));
+  on('firmware.start', 'onclick', () => call('startFlash'));
 }

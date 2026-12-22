@@ -45,15 +45,15 @@ jobs:
       - name: Bundled firmware matches catalog
         run: |
           set -euo pipefail
-          # 11 个 .bin 的 长度 / CRC32 / md5t 必须与 XTFirmwareCatalog.swift 一致。
-          # 同时断言总数与总字节：598820 是硬门槛，与 build 里的包内校验同口径。
+          # 14 个 .bin 的 长度 / CRC32 / md5t 必须与 XTFirmwareCatalog.swift 一致。
+          # 同时断言总数与总字节：791348 是硬门槛，与 build 里的包内校验同口径。
           python3 tools/check_bundled_firmware.py
           DIR=XiaoteBox/Resources/Firmware
           N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
           BYTES=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
           echo "源码固件：$N 个 / $BYTES 字节"
-          if [ "$N" != "11" ]; then echo "::error::固件数量应为 11，实际 $N"; exit 1; fi
-          if [ "$BYTES" != "598820" ]; then echo "::error::固件总字节应为 598820，实际 $BYTES"; exit 1; fi
+          if [ "$N" != "14" ]; then echo "::error::固件数量应为 14，实际 $N"; exit 1; fi
+          if [ "$BYTES" != "791348" ]; then echo "::error::固件总字节应为 791348，实际 $BYTES"; exit 1; fi
           # 打包 + 包内逐文件 SHA-256 比对放在 build 里做（那里才有包）；
           # 这里只守住源码侧：数量、总字节、以及每个文件都与 catalog 一致
           # （上一步 check_bundled_firmware.py 已逐文件校验长度 / CRC32 / md5t）。
@@ -61,7 +61,7 @@ jobs:
       - name: Web firmware manifest matches catalog
         run: |
           set -euo pipefail
-          # web/fw 的 11 个 .bin 必须与 Resources/Firmware 同字节，
+          # web/fw 的 14 个 .bin 必须与 Resources/Firmware 同字节，
           # size / CRC32 / md5t 与 Swift 目录及 web/fw/manifest.json 三方一致；
           # 顺带核 vendor/ 三个原厂协议库的 sha256 没被改动。
           python3 web/tools/check_web_fw.py
@@ -91,7 +91,7 @@ jobs:
       - name: Web transport and preflight
         run: |
           set -euo pipefail
-          # 传输层：11 个真实固件的预检口径（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）
+          # 传输层：14 个真实固件的预检口径（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）
           # + 假 BLE/OTA 走连接、读开关、写开关（反向位与互斥）、全部关闭、刷写事件、断线重连。
           node web/tests/transport.mjs
 

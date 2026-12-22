@@ -108,6 +108,9 @@ extension XiaoteBoxEngine {
         case .localClone:
             // 本地克隆保留绿灯续行 0x08、高速自动暂停 0x10 与转向灯拨杆类型 0x80，并清空扩展字节。
             return flags & 0x98
+        case .unknown:
+            // 未识别固件类型：只关闭已识别的基础位 0x01/0x02/0x04，保留 0x08/0x10 与未知高级位 0x20/0x40/0x80。
+            return flags & 0xF8
         }
     }
 
@@ -139,6 +142,42 @@ extension XiaoteBoxEngine {
     /// 本地克隆高级能力：reserved 位报告 `(reserved & 0xA0) == 0x80` 时开放红绿灯防封相关开关。
     static func localCloneSupports331(_ st: XTSwitch.Status) -> Bool {
         st.reserved & 0xA0 == 0x80
+    }
+
+    /// 保守的固件类型自动识别：只有标准固件能力位是正向证据。
+    /// V3 固件实际报告 reserved=0x00，与旧固件/未知固件无法区分，返回 nil 交给用户手动选择。
+    static func detectFirmwareProfile(_ st: XTSwitch.Status) -> SwitchProfile? {
+        localCloneSupports331(st) ? .localClone : nil
+    }
+
+    /// 基础五项位（两套固件共用）。
+    static let basicSwitchMask: UInt8 = 0x1F
+
+    static func isBasicSwitch(_ key: String) -> Bool {
+        guard let mask = flagMask(key) else { return false }
+        return mask & basicSwitchMask == mask
+    }
+
+    /// 未识别固件类型时只改基础项自身位，不碰 0x20/0x40/0x80 等未知高级位。
+    static func basicSwitchTarget(_ flags: UInt8, _ key: String, on desiredOn: Bool) -> UInt8? {
+        guard let mask = flagMask(key), mask & basicSwitchMask == mask else { return nil }
+        let bitOn = desiredOn != isInverted(key)
+        return bitOn ? flags | mask : flags & ~mask
+    }
+
+    /// 根据当前连接状态与手动选择推导生效的高级功能方案。
+    func recomputeSwitchProfile() {
+        if let manual = manualSwitchProfile {
+            switchProfile = manual
+            return
+        }
+        guard ble?.state == .ready, let st = status,
+              channel == .v5 || channel == .covert,
+              let detected = Self.detectFirmwareProfile(st) else {
+            switchProfile = .unknown
+            return
+        }
+        switchProfile = detected
     }
 
     /// 本地克隆高级扩展能力：reserved 位报告 `(reserved & 0xA8) == 0x88` 时开放自动打灯/召唤距离/拨杆类型。
@@ -217,17 +256,19 @@ extension XiaoteBoxEngine {
 
     // MARK: 逐项识别（界面与用户操作入口共用）
 
-    /// 完整 XT40 状态同步后：V3 固件方案开放基础五项与 EAP/召唤；标准固件方案按固件能力位开放。
+    /// 完整 XT40 状态同步后：基础五项始终开放；高级位按生效方案开放。
+    /// 未识别方案只开放基础五项；V3 方案开放 EAP/召唤；标准方案按 reserved 能力位开放。
     var recognizedSwitchMask: UInt8 {
         guard ble?.state == .ready, status != nil, channel == .v5 || channel == .covert else { return 0 }
         switch switchProfile {
         case .standard:
-            let basic = XTO.flag293 | XTO.flag3FD | XTO.flagDND | XTO.flag3FDB38 | XTO.flagHWY
             let v3 = XTO.flagUSRegions | XTO.flagR79
-            return basic | v3
+            return Self.basicSwitchMask | v3
         case .localClone:
             guard let st = status else { return 0 }
             return Self.localCloneRecognizedFlagMask(st)
+        case .unknown:
+            return Self.basicSwitchMask
         }
     }
 
@@ -240,6 +281,10 @@ extension XiaoteBoxEngine {
         case .localClone:
             guard localCloneCapability(key) == .supported else { return nil }
             return Self.localCloneIsOn(flags: flags, extFlags: extFlags, key: key)
+        case .unknown:
+            guard Self.isBasicSwitch(key), let mask = Self.flagMask(key),
+                  recognizedSwitchMask & mask == mask else { return nil }
+            return Self.isSwitchOn(flags, key)
         }
     }
 
@@ -264,22 +309,48 @@ extension XiaoteBoxEngine {
             && otaState != .verifying && otaState != .rebooting
     }
 
-    /// 切换开关方案时清掉反馈与瞬态状态，避免两套位定义混用。
+    /// 手动选择高级功能方案（仅影响高级区，基础五项通用）；清掉反馈与瞬态状态。
     @discardableResult
     func setSwitchProfile(_ profile: SwitchProfile) -> Bool {
+        guard profile != .unknown else { return useAutoSwitchProfile() }
         guard canChangeSwitchProfile else { return false }
-        guard profile != switchProfile else { return true }
-        switchProfile = profile
-        switchFeedback = [:]
-        bulkSwitchFeedback = .idle
-        if let st = status {
-            extFlags = profile == .localClone && Self.localCloneSupportsExt(st)
-                ? st.localCloneExtFlags : 0
-        } else {
-            extFlags = 0
+        let changed = manualSwitchProfile != profile || switchProfile != profile
+        manualSwitchProfile = profile
+        recomputeSwitchProfile()
+        if changed {
+            switchFeedback = [:]
+            bulkSwitchFeedback = .idle
+            if let st = status {
+                extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
+                    ? st.localCloneExtFlags : 0
+            } else {
+                extFlags = 0
+            }
+            intentExtFlags = extFlags
+            ble?.log("高级功能方案手动选择为：\(profile.title)")
         }
-        intentExtFlags = extFlags
-        ble?.log("开关方案切换为：\(profile.title)")
+        return true
+    }
+
+    /// 恢复自动识别；reserved 无法识别时回到只显示基础五项。
+    @discardableResult
+    func useAutoSwitchProfile() -> Bool {
+        guard canChangeSwitchProfile else { return false }
+        let changed = manualSwitchProfile != nil
+        manualSwitchProfile = nil
+        recomputeSwitchProfile()
+        if changed {
+            switchFeedback = [:]
+            bulkSwitchFeedback = .idle
+            if let st = status {
+                extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
+                    ? st.localCloneExtFlags : 0
+            } else {
+                extFlags = 0
+            }
+            intentExtFlags = extFlags
+            ble?.log("高级功能方案恢复自动识别：\(switchProfile.title)")
+        }
         return true
     }
 
@@ -437,6 +508,18 @@ extension XiaoteBoxEngine {
             }
             return
         }
+        if switchProfile == .unknown {
+            guard let target = Self.basicSwitchTarget(flags, id, on: desiredOn) else {
+                setFeedback(.failure("当前固件类型未识别，仅基础五项可写入"), for: id, session: session)
+                return
+            }
+            switch await applySwitches(target) {
+            case let .success(message): setFeedback(.success(message), for: id, session: session)
+            case let .failure(message): setFeedback(.failure(message), for: id, session: session)
+            case .stale: break
+            }
+            return
+        }
         guard let target = Self.switchTarget(flags, id, on: desiredOn) else {
             reportAPConflict()
             setFeedback(.failure("AP 与 EAP 不能同时开启；请一次仅开启一项"), for: id, session: session)
@@ -470,10 +553,13 @@ extension XiaoteBoxEngine {
         let targetExt: UInt8? = supportsExt ? 0 : nil
         switch await applySwitches(target, targetExtFlags: targetExt) {
         case let .success(message):
-            if switchProfile == .localClone {
+            switch switchProfile {
+            case .localClone:
                 ble?.log("全部关闭完成（仅保留绿灯续行、高速自动暂停与转向灯拨杆类型）")
-            } else {
+            case .standard:
                 ble?.log("全部关闭完成（仅保留绿灯续行和高速自动暂停状态）")
+            case .unknown:
+                ble?.log("全部关闭完成（仅关闭已识别的基础开关，未识别的高级位保持原状态）")
             }
             setBulkFeedback(.success(message), session: session)
         case let .failure(message): setBulkFeedback(.failure(message), session: session)

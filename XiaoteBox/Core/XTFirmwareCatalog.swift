@@ -2,8 +2,9 @@
 //  XTFirmwareCatalog.swift
 //  小特盒子2.0
 //
-//  内置固件目录：11 个 .bin 随 App 一起打包（Resources/Firmware/，folder reference 复制进 bundle）。
-//  元数据与 XT盒子刷写台工作台 web/fw/manifest.json 的 saved[] 逐项一致，
+//  内置固件目录：14 个 .bin 随 App 一起打包（Resources/Firmware/，folder reference 复制进 bundle）。
+//  主列表 5 个（V3 固件 + 本地克隆 4 个），其余 9 个标记为归档，仅从「归档固件」入口进入。
+//  元数据与 web/fw/manifest.json 逐项一致，
 //  CRC32 口径见 XTCrc32（从偏移 256 起算），md5t 取固件头 0x25A..0x269 的 16 个 ASCII 字符。
 //  自检：App 启动读入后会比对 size / crcHex / md5t，不一致会在日志里报警。
 //
@@ -26,33 +27,65 @@ enum XTFirmwareCatalog {
     /// bundle 内的固件目录名（与工程里 Resources/Firmware 对应）
     static let bundleFolder = "Firmware"
 
-    /// 展示顺序：测试版 V3 置顶并默认选中，能直接用的在前，回滚备份在后
+    /// 展示顺序：主列表 5 个在前，归档 9 个在后；默认选中的固件见 XiaoteBoxEngine.defaultFirmwareID
     static let all: [XTFirmwareMeta] = [
+        // 主列表 5 个：V3 固件 + 本地克隆 4 个
         XTFirmwareMeta(
             id: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix",
             file: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist_gog_fix.bin",
             label: "测试版V3",
-            group: "测试版",
+            group: "",
             size: 54260,
             crcHex: "EE4770A5",
             md5t: "2ED8E7BAE4833F1D",
             note: "测试版，谨慎刷写，有变砖和失去保修的风险"
         ),
         XTFirmwareMeta(
-            id: "mcu_1.1.49_dialcompat_unlocked",
+            id: "mcu_1.1.49_dialcompat",
             file: "mcu_1.1.49_dialcompat_unlocked.bin",
-            label: "★★ 解锁版·新版稳定（无需激活）｜3/Y｜官方表盘兼容｜AP自动变道+红绿灯",
-            group: "解锁版",
-            size: 61248,
-            crcHex: "169EA02E",
-            md5t: "676F63B63DE55FCF",
-            note: "这是新版稳定固件的【解锁版】：在官方原样固件基础上做了单点处理，使其不再需要联网激活——页面开关不再灰、开关能真正写进 NVM、CAN 注入生效。效果=新版官方全部功能（AP 自动变道 / 红绿灯启停含高速自动暂停）照常可用。★ 与官方原样版功能一致，区别仅在于跳过激活校验。未实车验证，刷前留回滚。"
+            label: "Model 3/Y 稳定版（已实车验收｜兼容官方表盘）",
+            group: "",
+            size: 61488,
+            crcHex: "9D647DFD",
+            md5t: "AEEFB3EECC04F21A",
+            note: "适用车型：Model 3（含老款及焕新版）以及 2026 年 4 月前出厂的 Model Y（2026 年 4 月后出厂的 Model Y 及 Model YL 请选下方专用版，刷错不兼容）。包含功能：AP 自动变道、红绿灯自动启停（支持高速自动暂停）、辅助 AP 提醒与开关断电记忆；兼容官方表盘连接，盒子原有功能不受影响。说明：本固件已完成实车验收，仅供个人学习与封闭场地临时测试，不保证长期可用；如需恢复官方原版，请直接使用官方 App（或官方小程序）恢复原厂版本即可。"
         ),
         XTFirmwareMeta(
-            id: "mcu_1.1.49_dialcompat",
+            id: "mcu_1.1.49_yl",
+            file: "mcu_1.1.49_yl_unlocked.bin",
+            label: "YL / 26年4月后 Y 稳定版（已实车验收｜兼容官方表盘）",
+            group: "",
+            size: 61828,
+            crcHex: "17256BA7",
+            md5t: "1CED328A9DCBEEAC",
+            note: "适用车型：Model YL 以及 2026 年 4 月后出厂的新款 Model Y（需配套对应线束；Model 3 及更早批次 Model Y 请选上方标准版，刷错不兼容）。包含与标准版一致的辅助功能，并针对该批次车型的车内总线通信架构完成专项适配；兼容官方表盘连接，盒子原有功能不受影响，刷机时无需额外选车型。说明：本固件已完成实车验收，仅供个人学习与封闭场地临时测试，不保证长期可用；如需恢复官方原版，请直接使用官方 App（或官方小程序）恢复原厂版本即可。"
+        ),
+        XTFirmwareMeta(
+            id: "mcu_1.1.49_dialcompat_egg",
+            file: "mcu_1.1.49_dialcompat_egg.bin",
+            label: "Model 3/Y 稳定版 · 彩蛋版（256 帧｜彩蛋解锁）",
+            group: "",
+            size: 65388,
+            crcHex: "6C490D96",
+            md5t: "DC4A7C2E6AD8FBD0",
+            note: "彩蛋解锁版，已在克隆站点内置；65388 字节 / 256 帧。适用车型：Model 3（含老款及焕新版）以及 2026 年 4 月前出厂的 Model Y（2026 年 4 月后出厂的 Model Y 及 Model YL 请选下方专用版，刷错不兼容）。包含功能：AP 自动变道、红绿灯自动启停（支持高速自动暂停）、辅助 AP 提醒与开关断电记忆；兼容官方表盘连接，盒子原有功能不受影响。说明：本固件已完成实车验收，仅供个人学习与封闭场地临时测试，不保证长期可用；如需恢复官方原版，请直接使用官方 App（或官方小程序）恢复原厂版本即可。"
+        ),
+        XTFirmwareMeta(
+            id: "mcu_1.1.49_yl_egg",
+            file: "mcu_1.1.49_yl_egg.bin",
+            label: "YL / 26年4月后 Y 稳定版 · 彩蛋版（255 帧｜彩蛋解锁）",
+            group: "",
+            size: 65072,
+            crcHex: "A8F9D507",
+            md5t: "E2BF7C82F32660F6",
+            note: "彩蛋解锁版，已在克隆站点内置；65072 字节 / 255 帧。适用车型：Model YL 以及 2026 年 4 月后出厂的新款 Model Y（需配套对应线束；Model 3 及更早批次 Model Y 请选上方标准版，刷错不兼容）。包含与标准版一致的辅助功能，并针对该批次车型的车内总线通信架构完成专项适配；兼容官方表盘连接，盒子原有功能不受影响，刷机时无需额外选车型。说明：本固件已完成实车验收，仅供个人学习与封闭场地临时测试，不保证长期可用；如需恢复官方原版，请直接使用官方 App（或官方小程序）恢复原厂版本即可。"
+        ),
+        // 归档 9 个（仅从「归档固件」入口进入）
+        XTFirmwareMeta(
+            id: "archive_mcu_1.1.49_dialcompat",
             file: "mcu_1.1.49_dialcompat.bin",
             label: "稳定版·表盘兼容（保留官方版本号 1.1.49｜支持官方表盘连接｜已实车验证）",
-            group: "稳定版",
+            group: "归档",
             size: 53816,
             crcHex: "4FF374E3",
             md5t: "D86F5188700A0F6F",
@@ -62,7 +95,7 @@ enum XTFirmwareCatalog {
             id: "A1_stock_1.1.49",
             file: "A1_stock_1.1.49.bin",
             label: "官方原版 1.1.49（回退出入口｜刷出问题刷回它｜不带 AP 免打扰）",
-            group: "官方原版",
+            group: "归档",
             size: 48572,
             crcHex: "0BF2721F",
             md5t: "030788716432B472",
@@ -72,7 +105,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist",
             file: "mcu_1.1.49_dialcompat_1130_eap331_nolog_persist.bin",
             label: "测试版V1",
-            group: "测试版",
+            group: "归档",
             size: 54196,
             crcHex: "8B50253D",
             md5t: "FB33E585476CCBC7",
@@ -82,7 +115,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_dialcompat_eap",
             file: "mcu_1.1.49_dialcompat_eap.bin",
             label: "★ 实验版·表盘兼容 + EAP/召唤（保留官方表盘｜基于测试版｜未实车验证）",
-            group: "实验版",
+            group: "归档",
             size: 54140,
             crcHex: "342266BE",
             md5t: "DE873A76FEFB07AF",
@@ -92,7 +125,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_dialcompat_autopark",
             file: "mcu_1.1.49_dialcompat_autopark.bin",
             label: "★ 实验版·表盘兼容 + 自动泊车（保留官方表盘｜基于测试版｜泊车时自动停手）",
-            group: "其他",
+            group: "归档",
             size: 54528,
             crcHex: "4387C520",
             md5t: "1FCD5F8809F24872",
@@ -102,7 +135,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_vr4e_stable",
             file: "mcu_1.1.49_vr4e_stable.bin",
             label: "稳定版（0x293/红绿灯/免打扰已实车验收｜0x238 高速门控待实车验证｜无法连接官方表盘）",
-            group: "稳定版",
+            group: "归档",
             size: 54640,
             crcHex: "0C27A49F",
             md5t: "17E16C2816131F71",
@@ -112,7 +145,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_vr4e_stable_eap",
             file: "mcu_1.1.49_vr4e_stable_eap.bin",
             label: "★ 实验版·稳定版 + EAP/召唤（无法连官方表盘｜基于稳定版｜未实车验证）",
-            group: "实验版",
+            group: "归档",
             size: 54964,
             crcHex: "D2B9B2D2",
             md5t: "2715AD258069E405",
@@ -122,7 +155,7 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_dialcompat_rollback",
             file: "mcu_1.1.49_dialcompat_rollback.bin",
             label: "回滚备份·表盘兼容测试版（实验版出问题刷这个｜与测试版内容相同）",
-            group: "回滚备份",
+            group: "归档",
             size: 53816,
             crcHex: "4FF374E3",
             md5t: "D86F5188700A0F6F",
@@ -132,13 +165,16 @@ enum XTFirmwareCatalog {
             id: "mcu_1.1.49_vr4e_stable_rollback",
             file: "mcu_1.1.49_vr4e_stable_rollback.bin",
             label: "回滚备份·稳定版（实验版出问题刷这个｜与稳定版内容相同）",
-            group: "回滚备份",
+            group: "归档",
             size: 54640,
             crcHex: "0C27A49F",
             md5t: "17E16C2816131F71",
             note: "与「稳定版」逐字节相同，单独备份防止误删。刷了实验版后要恢复原状，刷这个。"
         )
     ]
+
+    static var active: [XTFirmwareMeta] { all.filter { $0.group != "归档" } }
+    static var archived: [XTFirmwareMeta] { all.filter { $0.group == "归档" } }
 
     static func meta(id: String) -> XTFirmwareMeta? {
         all.first { $0.id == id }

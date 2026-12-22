@@ -65,9 +65,9 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | 能力 | 说明 |
 | --- | --- |
 | **蓝牙连接** | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
-| **两套功能开关方案** | 开关页可切换「标准固件」（5 基础 + 红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤，默认）与「V3固件」（5 基础 + EAP/召唤，实验性）；按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
+| **两套高级功能开关方案（自动识别 + 手动兜底）** | 基础五项（转向灯变道 / 红绿灯自动启停 / 辅助提醒处理 / 绿灯续行 / 高速自动暂停）为两套固件通用、始终显示，不随方案切换；高级区自动识别：读取到标准固件能力位 `(reserved & 0xA0) == 0x80` 时切到「标准固件」（红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤 + 扩展字节），识别不到时保守只显示基础五项并可手动选择「标准固件」或「V3固件」。V3 固件实际报告 `reserved=0x00`，无法与旧固件正向区分，因此不会自动切到 V3，需手动选择后才显示 EAP/召唤（实验性）。按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
 | **OTA 刷写** | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
-| **内置固件** | **11 个固件**（合计 598,820 B）随包分发，装上即可点选刷写，每个都过长度 / CRC32 / md5t 三重校验 |
+| **内置固件** | **5 个主固件 + 9 个归档固件**（合计 791,348 B）随包分发；主列表只保留 V3 固件和本地克隆 4 个固件，旧固件统一收进「归档固件」入口，每个都过长度 / CRC32 / md5t 三重校验 |
 | **导入本地固件** | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
 | **诊断与日志** | 中文关键事件与原始收发分层显示，支持跟随暂停、复制与导出；「文件」App / Finder 可直接访问 App 本机目录 |
 
@@ -78,8 +78,8 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 <table>
 <tr>
 <td width="25%" align="center"><img src="docs/assets/screenshots/01-连接.jpg" alt="连接"><br><sub><b>连接</b><br>扫描、自动连接、设备信息</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>七项功能位读写，写后回读</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>11 个内置 + 本机导入</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>基础五项 + 高级开关，写后回读</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>5 主固件 + 归档 + 本机导入</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="诊断"><br><sub><b>诊断</b><br>中文事件与原始收发分层</sub></td>
 </tr>
 </table>
@@ -113,7 +113,7 @@ flowchart LR
 │  ├─ App/XiaoteBoxApp.swift   @main
 │  ├─ Core/                    UUID·帧·CRC32·开关位·状态页·OTA 帧·BLE 队列·引擎
 │  ├─ UI/                      ContentView（四板块 + 底部 Dock）· 文件选择 · 日志分享
-│  └─ Resources/               Info.plist · Assets.xcassets · 11 个内置固件
+│  └─ Resources/               Info.plist · Assets.xcassets · 14 个内置固件（5 主 + 9 归档）
 ├─ tools/                      回归用例、固件校验、IPA 补丁与 UI 测试
 ├─ scripts/make-ipa.sh         本地未签名打包
 ├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
@@ -143,8 +143,9 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 最新发布 |
-| [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 上一版 |
+| [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 最新发布 |
+| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 上一版 |
+| [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 历史版本 |
 | [`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) | `cde4a803` | run 48990736330 | 1,291,180 B | 历史版本 |
 | [`v2.0.26`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26) | `a5e3d324` | run 48939045097 | 1,160,007 B | 首个发布 |
 
@@ -186,7 +187,7 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ### 回归
 
 ```bash
-python3 tools/check_bundled_firmware.py     # 11 个内置固件的长度 / CRC32 / md5t
+python3 tools/check_bundled_firmware.py     # 14 个内置固件的长度 / CRC32 / md5t
 scripts/bump-version.sh --check             # 版本号三处是否一致（CI 用的是这条）
 python3 scripts/publish-release.py --dry-run  # 发版预演，只打计划不发请求
 ```
@@ -200,7 +201,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 | --- | --- |
 | `BLE_REPLY_REGRESSION` | 应答配对、路由、序列化、断线、过期 token、恰好一次 |
 | `LOG_SUMMARY_REGRESSION` | 日志归并、分层、跟随与暂停（79 例 / 403 断言） |
-| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`（10,742+ 断言） |
+| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`；含自动识别（标准固件能力位 → 标准固件方案）与保守回退（`reserved=0x00` 仅基础五项、不写未知高级位、手动选择与恢复自动）（10,742+ 断言） |
 | `V3_FIRMWARE_REGRESSION` | V3 能力确认：用户声明后按位点亮 EAP/召唤，**不发查询/设置/激活指令**；隐道与 v5 双通道、版本变化、读失败重连、与 OTA 复位互锁（18 例） |
 | `SWITCH_RULES_REGRESSION` | 开关互斥规则；59 例覆盖 135,424 组纯目标态（353,860 断言） |
 | `OPERATION_FEEDBACK_REGRESSION` | 操作结果反馈：回读不符、读失败、旧任务跨会话（4 例） |
@@ -215,18 +216,19 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-v2.0.26.3 构建自 `ccb59e8`，2.0 (26)。相对 `v2.0.26.2`（`42cfac7a`）的变化：`4291ad5` 把内置固件目录更新为 11 个（测试版 V3 置顶、删除日志版）；#14 按 apple-design 审查补齐触觉反馈、按钮按压反馈、「全部关闭」确认框、诊断扩展字段默认折叠与 OTA 进度数字过渡；#15 修复预检说明 UI 用例；#16 修复「全部关闭」按钮被压缩成竖条。Core 协议、BLE 与 OTA 行为无变化。
+v2.0.27 构建自 `3a651c0`，2.0 (27)。相对 `v2.0.26.3`（`ccb59e8`）的变化：#18 补齐网页版安全门禁、交互细节与可访问性；#19–#23 增加并调整两套开关方案（默认「标准固件」在前、「V3固件」在后，标准固件含 5 个高级开关与扩展字节，移除专属固件确认流程，EAP/召唤标为实验性，网页版同步）；#20 结合本地克隆 OTA 的刷后版本复核、`.recovering` 手动重新确认与危险帧拦截摘要；#24 内置固件精简为 14 个（5 主 + 9 归档，默认 `mcu_1.1.49_dialcompat_egg`，合计 791,348 B）；`3a651c0` 修复归档入口的无障碍标识传播并补齐 UI 断言。
 
-- **完整 UI 验收** [run 50449897148](https://github.com/yige5d/XTBox-refresh/actions/runs/50449897148)：`ccb59e8`，`build` 任务 23 步全过，18 分 05 秒（核心回归 123 s / UI 编译 175 s / UI 本体 692 s / Release 编译 40 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）。产物 1,283,794 字节，即 [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3)。
-- 产物 arm64 未签名，主二进制 3,773,776 字节；11 个内置固件共 598,820 字节与源码逐字节一致。
-- **push 触发的 quick** [run 50449894965](https://github.com/yige5d/XTBox-refresh/actions/runs/50449894965)：`ccb59e8`，23 步全过，`build` 任务 3 分 14 秒。
-- 上一轮完整验收 [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) [run 49489757377](https://github.com/yige5d/XTBox-refresh/actions/runs/49489757377)：`42cfac7a`，23 步全过，22 分 13 秒。
+- **完整 UI 验收** [run 50829885435](https://github.com/yige5d/XTBox-refresh/actions/runs/50829885435)：`3a651c0`，`build` 任务 23 步全过，23 分 28 秒（核心回归 138 s / UI 编译 218 s / UI 本体 906 s / Release 编译 80 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除；含默认彩蛋版与归档展开/收起断言）。产物 1,448,783 字节，即 [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27)。
+- 产物 arm64 未签名，主二进制 3,977,640 字节；14 个内置固件共 791,348 字节与源码逐字节一致。
+- **push 触发的 quick** [run 50826057764](https://github.com/yige5d/XTBox-refresh/actions/runs/50826057764)：`3a651c0`，全过。
+- 上一轮完整验收 [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) [run 50449897148](https://github.com/yige5d/XTBox-refresh/actions/runs/50449897148)：`ccb59e8`，23 步全过，18 分 05 秒。
 
 ## 已知限制
 
 诚实列出来，动手前先看。[已知未修问题](docs/已知未修问题.md) 里有完整清单和追踪链接，这里只挑要紧的：
 
 - **真机未覆盖**：实机签名安装、真机蓝牙连接与刷写效果、iOS 27 及更高版本，都没验证过。所有「已通过」只对应文中写明的构建与模拟器设备，不构成真机结论。
+- **固件类型自动识别只正向识别标准固件**：对内置固件的分析确认 V3 固件状态页 `reserved` 恒为 `0x00`，与旧固件相同，无法可靠区分；按保守策略，V3 固件不会被自动识别，连接后只显示基础五项，需要在高级区手动选择「V3固件」后才显示 EAP/召唤。
 - **帧校验和目前只观察不拦**：`XTFrame.checksumEnforcement` 默认 `.observe` —— 校验和算出来会累计计数并在诊断页显示「接收帧校验和不符」，但**不丢帧**。要翻成 `.enforce` 需要一次真机完整日志且该项为 0（[#2](https://github.com/yige5d/XTBox-refresh/issues/2)）。
 - 其余审查发现已全部收口并关闭：[#1](https://github.com/yige5d/XTBox-refresh/issues/1) OTA 未定义应答、[#3](https://github.com/yige5d/XTBox-refresh/issues/3) push 不跑回归、[#4](https://github.com/yige5d/XTBox-refresh/issues/4) IPA 内固件逐文件哈希、[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只看大小、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试字号未证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 其余卫生项；现只剩上面第 2 条在观察期。
 
@@ -237,7 +239,7 @@ v2.0.26.3 构建自 `ccb59e8`，2.0 (26)。相对 `v2.0.26.2`（`42cfac7a`）的
 | 范围 | 授权 |
 | --- | --- |
 | **App 源码**：`XiaoteBox/` 下的 Swift 与资源声明、`XiaoteBox.xcodeproj/`、`project.yml`、`scripts/`、`tools/` | **MIT**，可自由使用、修改、分发与商业使用 |
-| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 11 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
+| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 14 个 `.bin` 及由其派生的任何固件产物 | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
 
 完整条款见 [LICENSE](LICENSE)。本工程为独立开发，与设备厂商无隶属关系，不含厂商授权代码；仅在**自己拥有的盒子**上使用，固件文件与刷写过程由使用者自行负责。
 

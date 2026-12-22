@@ -95,7 +95,7 @@ st.switches.extFlags = 0;
 st.switches.intentExtFlags = 0;
 st.switches.status = sampleStatus(st.switches.flags, 0x88);
 st.firmware.bundledLoaded = true;
-st.firmware.bundledVerified = 12;
+st.firmware.bundledVerified = 14;
 st.firmware.bundled = [
   {
     id: 'mcu_1.1.49_dialcompat_unlocked',
@@ -121,6 +121,19 @@ st.firmware.bundled = [
     sha256: 'e3560b8ce08166d8',
     version: 'MCU_V1.1.49_261105',
     note: '官方原版固件，完全未改动。',
+    bundled: true,
+  },
+  {
+    id: 'archive_mcu_1.1.49_dialcompat',
+    file: 'mcu_1.1.49_dialcompat.bin',
+    label: '稳定版·表盘兼容（归档）',
+    group: '归档',
+    size: 53816,
+    crcHex: '4FF374E3',
+    md5t: 'D86F5188700A0F6F',
+    sha256: 'archive-test',
+    version: 'MCU_V1.1.49_261105',
+    note: '归档测试固件',
     bundled: true,
   },
 ];
@@ -162,11 +175,30 @@ st.ui.allOffConfirm = true;
 const out = renderAll(st);
 const stV3 = {
   ...st,
-  switches: { ...st.switches, profile: 'standard', extFlags: 0, intentExtFlags: 0 },
+  switches: {
+    ...st.switches,
+    profileMode: 'manual',
+    manualProfile: 'standard',
+    profile: 'standard',
+    extFlags: 0,
+    intentExtFlags: 0,
+  },
   ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
 };
 const outV3 = renderAll(stV3);
-const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches].join('\n');
+const stUnknown = {
+  ...st,
+  switches: {
+    ...st.switches,
+    profileMode: 'auto',
+    manualProfile: null,
+    profile: 'unknown',
+    status: sampleStatus(st.switches.flags, 0x00),
+  },
+  ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
+};
+const outUnknown = renderAll(stUnknown);
+const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches, outUnknown.switches].join('\n');
 
 // ── 1. Swift 侧标识全覆盖 ─────────────────────────────────────────────
 const STATIC_IDS = [
@@ -201,6 +233,7 @@ const STATIC_IDS = [
   'switch-state-badge',
   'switch-state-refresh',
   'switch-all-off',
+  'switch-profile-auto',
   'switch-profile-localClone',
   'switch-profile-standard',
   'switch-confirm-ok',
@@ -228,10 +261,11 @@ for (const f of st.firmware.local) {
 
 // 方案切换器：标准固件在前，V3固件在后；默认标准固件显示高级功能，V3 固件显示 EAP/召唤（实验性）
 {
+  const iAuto = out.switches.indexOf('data-testid="switch-profile-auto"');
   const iStd = out.switches.indexOf('data-testid="switch-profile-localClone"');
   const iV3 = out.switches.indexOf('data-testid="switch-profile-standard"');
-  if (iStd >= 0 && iV3 > iStd) pass += 1;
-  else fails.push('开关方案切换器顺序错误：标准固件应在 V3固件之前');
+  if (iAuto >= 0 && iStd > iAuto && iV3 > iStd) pass += 1;
+  else fails.push('高级功能方案切换器顺序错误：自动 → 标准固件 → V3固件');
   if (out.switches.includes('标准固件高级功能') && out.switches.includes('feature-switch-TLSSC_331')
       && out.switches.includes('feature-switch-AUTO_BLINKER') && out.switches.includes('feature-switch-SUMMON_R79')) pass += 1;
   else fails.push('默认标准固件方案未渲染高级开关');
@@ -247,7 +281,22 @@ for (const f of st.firmware.local) {
   else fails.push('仍存在已移除的专属固件确认 UI');
   if (out.switches.includes('data-testid="switch-confirm-card"')) pass += 1;
   else fails.push('标准固件风险开关确认卡未渲染');
+  if (out.switches.includes('data-testid="switch-basic-note"')
+      && out.switches.includes('基础五项为两种固件通用')) pass += 1;
+  else fails.push('基础五项通用说明未渲染');
+  if (outUnknown.switches.includes('无法自动识别固件类型') && outUnknown.switches.includes('reserved=0x00')
+      && !outUnknown.switches.includes('feature-switch-TLSSC_331')
+      && !outUnknown.switches.includes('feature-switch-EAP')
+      && outUnknown.switches.includes('feature-switch-AP_293')) pass += 1;
+  else fails.push('未识别固件保守回退未只显示基础五项');
 }
+
+// 归档入口：主列表不按旧分类展示，归档固件收进「归档固件」入口
+if (out.sheets.includes('data-testid="firmware.archive.entry"') && out.sheets.includes('归档固件（1）')
+    && out.sheets.includes('data-testid="firmware.choice.archive_mcu_1.1.49_dialcompat"')) pass += 1;
+else fails.push('归档固件入口未渲染归档条目');
+if (!out.sheets.includes('<span class="badge">解锁版</span>') && !out.sheets.includes('<span class="badge">官方原版</span>')) pass += 1;
+else fails.push('固件选择列表仍显示旧分类徽章');
 
 // 全部关闭确认卡与扩展诊断折叠区
 if (out.switches.includes('switch-all-off-confirm-card') && out.switches.includes('switch-all-off-confirm')) pass += 1;
@@ -303,7 +352,9 @@ else fails.push('本地固件删除按钮缺少 data-delete-key');
 
 // 内容没取到的本地固件：留在列表里给人看见，但不许点选
 {
-  const broken = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:broken\.bin"[^>]*>/);
+  const broken = out.sheets.match(
+    /<(?:div|button)\b(?=[^>]*\bclass="[^"]*\blist__row\b[^"]*")(?=[^>]*data-testid="firmware\.choice\.local:broken\.bin")[^>]*>/,
+  );
   if (!broken) {
     fails.push('内容没取到的本地固件在选择弹层里没渲染出来');
   } else if (!/aria-disabled="true"/.test(broken[0]) || /data-action/.test(broken[0])) {
@@ -311,7 +362,9 @@ else fails.push('本地固件删除按钮缺少 data-delete-key');
   } else {
     pass += 1;
   }
-  const good = out.sheets.match(/<div class="list__row"[^>]*data-testid="firmware\.choice\.local:my-local\.bin"[^>]*>/);
+  const good = out.sheets.match(
+    /<button\b(?=[^>]*data-testid="firmware\.choice\.local:my-local\.bin")[^>]*>/,
+  );
   if (good && /data-action="select-firmware"/.test(good[0]) && !/aria-disabled/.test(good[0])) pass += 1;
   else fails.push(`可用的本地固件行不能选择：${good ? good[0].slice(0, 140) : '未找到'}`);
 }

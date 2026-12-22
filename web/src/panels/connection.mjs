@@ -57,7 +57,11 @@ export function render(ctx) {
   const mock = !!c.mock;
 
   // ── 连接卡片 ────────────────────────────────────────────────────────
-  let body = h.status({ kind: badge.kind, text: badge.text, testid: 'connection.status' });
+  let body = `<div role="status" aria-live="polite">${h.status({
+    kind: badge.kind,
+    text: badge.text,
+    testid: 'connection.status',
+  })}</div>`;
 
   if (mock) {
     body += h.note(
@@ -154,7 +158,8 @@ export function bind(root, ctx) {
   if (!root) return;
   const act = (ctx && ctx.act) || {};
   for (const button of root.querySelectorAll('[data-action]')) {
-    button.addEventListener('click', () => {
+    // 属性赋值幂等：morph 保留节点后重复 bind 不会叠加监听器
+    button.onclick = () => {
       if (button.disabled) return;
       const action = button.dataset.action;
       if (action === 'disconnect') {
@@ -164,6 +169,6 @@ export function bind(root, ctx) {
       } else if (action === 'refresh') {
         if (typeof act.refreshSwitches === 'function') act.refreshSwitches();
       }
-    });
+    };
   }
 }

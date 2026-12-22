@@ -36,7 +36,7 @@ export function bind(root, ctx) {}
   switchGroups,   // web/src/data.mjs 的 SWITCH_GROUPS
   additionalSwitches, // V3固件额外开关
   localSwitchGroups,  // 标准固件高级开关组
-  switchProfiles,     // [{ id, title }]，顺序为标准固件、V3固件
+  switchProfiles,     // [{ id, title }]，顺序为标准固件、V3固件（手动选项；另有「自动」按钮）
   allSwitches,    // (profile?) => 扁平条目
   diag1, diag2,   // 诊断位名表
   flag,           // 位定义 FLAG
@@ -48,9 +48,12 @@ export function bind(root, ctx) {}
 ```
 state.connection = { status, deviceName, firmwareVersion, maxWriteLength, lastError, mock }
    status: idle | scanning | connecting | discovering | ready | failed
-state.switches   = { flags, intentFlags, extFlags, intentExtFlags, channel, profile, isVr4, isR3b,
+state.switches   = { flags, intentFlags, extFlags, intentExtFlags, channel, profileMode, manualProfile, profile, isVr4, isR3b,
                      status, pendingSwitch, isReading, readStage, allOffBusy, r79Unlocked, feedback, lastFeedback }
-   channel: none | v5 | covert | legacy ; profile: localClone（标准固件，默认）| standard（V3固件）
+   channel: none | v5 | covert | legacy
+   profileMode: auto（自动识别，默认）| manual（手动选择高级方案）
+   manualProfile: null | localClone（标准固件）| standard（V3固件）
+   profile: localClone（标准固件）| standard（V3固件）| unknown（未识别，仅基础五项）
    status: null 或 { flags, flagsBits, diag, diagBits, diag2, diag2Bits, reserved, ckGood, can3fdBus,
                      inj293, inj3fdSet, inj3fdClear, txFail, cnt293Can1, cnt293Can2, cnt3fdCan1, epas }
 state.firmware   = { bundled[], bundledLoaded, bundledVerified, selected, preflight{}, preflighting, local[], flashAgree, flashRetries, flashGapMs }
@@ -70,7 +73,8 @@ state.ui         = { tab, sheet, switchConfirm, allOffConfirm }
 act.setTab(tab)            act.openSheet(route)      act.closeSheet()
 act.connect()              act.disconnect()
 act.refreshSwitches()      act.toggleSwitch(id, on, opts)  act.confirmToggleSwitch()  act.cancelToggleSwitch()
-act.setSwitchProfile(profile)  act.requestAllOff()  act.cancelAllOff()  act.allOff()
+act.setSwitchProfile(profile)  // profile: auto | localClone | standard
+act.requestAllOff()  act.cancelAllOff()  act.allOff()
 act.selectFirmware(id)     act.setFlashAgree(bool)   act.setRetries(n)  act.setGapMs(n)
 act.importLocal(file)      act.deleteLocal(name)     act.startFlash()
    // importLocal 收 File-like（name / size / arrayBuffer()），旧签名 (name, size) 仍兼容但条目不可刷
@@ -86,7 +90,7 @@ act.logDetail(bool)
 3. **标识必须与 Swift 一致**（`data-testid`），按下表逐条落实，名字一个字符都不能变：
    - connection：`connection.search`、`connection.status`、`connection.content`
    - firmware：`firmware.content`、`firmware.trigger.selection`、`firmware.trigger.preflight`、`firmware.trigger.options`、`firmware.import`、`firmware.result`、`firmware.consent`、`firmware.start`、`firmware.block-reason`、`firmware.warning`
-   - switches：`switches.header-card`、`switches.content`、`switch-state-badge`、`switch-state-refresh`、`switch-all-off`、`switch-profile-localClone`、`switch-profile-standard`、`switch-confirm-ok`、`switch-confirm-cancel`、`switch-card-<groupId>`、`feature-switch-<id>`
+   - switches：`switches.header-card`、`switches.content`、`switch-state-badge`、`switch-state-refresh`、`switch-all-off`、`switch-profile-auto`、`switch-profile-localClone`、`switch-profile-standard`、`switch-profile-hint`、`switch-basic-note`、`switch-confirm-ok`、`switch-confirm-cancel`、`switch-card-<groupId>`、`feature-switch-<id>`
    - diagnostics：`diagnostics.list`、`log.panel`、`log.panel.header`、`log.mode`、`log.follow`、`log.latest`、`log.export`、`log.copy`、`log.actions`、`log.disclosure`、`log.preview.message`、`log.detail.back`、`uiTest.dynamicTypeSize`
    - 弹层：`firmware.popup.<route>`、`firmware.popup.close.<route>`、`firmware.preflight.notes`、`firmware.retries`、`firmware.gap`、`firmware.local.<文件名>`、`firmware.local.delete.<文件名>`、`firmware.local.delete-result`、`firmware.local.delete.confirm`、`firmware.choice.<固件id>`
 4. **无真机**：一切数据来自 `ctx.state`，不要自己发起 BLE 调用（传输层由 `state.mjs` 提供）。

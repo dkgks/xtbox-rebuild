@@ -122,7 +122,9 @@ extension ContentView {
     }
 
     private var fwSelectionContent: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let active = engine.bundledFirmware.filter { $0.group != "归档" }
+        let archived = engine.bundledFirmware.filter { $0.group == "归档" }
+        return VStack(alignment: .leading, spacing: 24) {
             if !localFirmware.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     sectionHeading("本机文件")
@@ -163,22 +165,41 @@ extension ContentView {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("firmware.local.delete-result")
             }
-            ForEach(fwSections, id: \.title) { group in
-                VStack(alignment: .leading, spacing: 12) {
-                    sectionHeading(group.title)
-                    ForEach(group.items) { firmware in
-                        Button {
-                            engine.selectBundled(id: firmware.id)
-                            sheet = nil
-                        } label: { firmwareRow(firmware) }
-                        .buttonStyle(RowButtonStyle())
-                        .accessibilityIdentifier("firmware.choice.\(firmware.id)")
-                        .accessibilityAddTraits(engine.selectedFirmware?.id == firmware.id ? .isSelected : [])
-                        Divider().overlay(Theme.line)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(active) { firmware in
+                    firmwareChoiceRow(firmware)
+                }
+            }
+            if !archived.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation { showArchivedFirmware.toggle() }
+                    } label: {
+                        HStack {
+                            sectionHeading("归档固件（\(archived.count)）")
+                            Spacer(minLength: 0)
+                            Image(systemName: showArchivedFirmware ? "chevron.down" : "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("firmware.archive.entry")
+                    .accessibilityValue(showArchivedFirmware ? "已展开" : "已折叠")
+
+                    if showArchivedFirmware {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(archived) { firmware in
+                                firmwareChoiceRow(firmware)
+                            }
+                        }
+                        .padding(.top, 8)
                     }
                 }
             }
-            Text("共 \(engine.bundledFirmware.count) 个内置固件，结构预检通过 \(engine.bundledVerified) 个。选择一项即可返回，之后仍需核对车辆适配。")
+            Text("共 \(active.count) 个主固件、\(archived.count) 个归档固件，结构预检通过 \(engine.bundledVerified) 个。选择一项即可返回，之后仍需核对车辆适配。")
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -196,6 +217,19 @@ extension ContentView {
         .alert("删除未完成", isPresented: $showLocalDeleteError) {
             Button("知道了", role: .cancel) {}
         } message: { Text(localDeleteErrorMessage) }
+    }
+
+    private func firmwareChoiceRow(_ firmware: XiaoteBoxEngine.Firmware) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                engine.selectBundled(id: firmware.id)
+                sheet = nil
+            } label: { firmwareRow(firmware) }
+            .buttonStyle(RowButtonStyle())
+            .accessibilityIdentifier("firmware.choice.\(firmware.id)")
+            .accessibilityAddTraits(engine.selectedFirmware?.id == firmware.id ? .isSelected : [])
+            Divider().overlay(Theme.line)
+        }
     }
 
     private var deleteDialogPresented: Binding<Bool> {
@@ -332,28 +366,11 @@ extension ContentView {
         return r
     }
 
-    struct FwGroup { let title: String; let items: [XiaoteBoxEngine.Firmware] }
-
-    private static let fwGroupOrder = ["测试版 V3 / V1", "★ 推荐先用", "实验版·表盘兼容",
-                                      "V-R4 系（不连官方表盘）", "官方与回退"]
-
     private var fwTotalBytes: Int { engine.bundledFirmware.reduce(0) { $0 + $1.size } }
 
-    func fwGroupTitle(_ fw: XiaoteBoxEngine.Firmware) -> String {
-        let id = fw.id
-        if id.contains("_1130_eap331") { return "测试版 V3 / V1" }
-        if id.contains("_rollback") || id.hasPrefix("A1_stock") { return "官方与回退" }
-        if id.contains("vr4e") { return "V-R4 系（不连官方表盘）" }
-        if id.contains("_eap") || id.contains("_autopark") { return "实验版·表盘兼容" }
-        return "★ 推荐先用"
-    }
-
-    private var fwSections: [FwGroup] {
-        var buckets: [String: [XiaoteBoxEngine.Firmware]] = [:]
-        for fw in engine.bundledFirmware { buckets[fwGroupTitle(fw), default: []].append(fw) }
-        return Self.fwGroupOrder.compactMap { title in
-            buckets[title].map { FwGroup(title: title, items: $0) }
-        }
+    func fwSummarySubtitle(_ fw: XiaoteBoxEngine.Firmware) -> String {
+        let archive = fw.group == "归档" ? "归档固件 · " : ""
+        return "\(archive)\(fw.size.formatted()) 字节"
     }
 
     private var fwFooter: String {
@@ -366,7 +383,8 @@ extension ContentView {
 
     private var fwBadge: String {
         guard !engine.bundledFirmware.isEmpty else { return "未载入" }
-        return "\(engine.bundledFirmware.count) 个 · \(fwSections.count) 类"
+        let archived = engine.bundledFirmware.filter { $0.group == "归档" }.count
+        return "\(engine.bundledFirmware.count - archived) 个 · \(archived) 归档"
     }
 
     /// 把长标签拆成「短名 + 一行要点」：

@@ -9,6 +9,8 @@ import * as firmware from './panels/firmware.mjs';
 import * as switches from './panels/switches.mjs';
 import * as diagnostics from './panels/diagnostics.mjs';
 import * as sheets from './sheets.mjs';
+import { patch } from './dom-patch.mjs';
+import * as sheetMotion from './sheet-motion.mjs';
 
 const PANELS = { connection, firmware, switches, diagnostics };
 
@@ -96,7 +98,9 @@ function installGlobalHandlers(store) {
         return;
       }
       if (e.key !== 'Tab') return;
-      const sheet = document.querySelector('.sheet');
+      const sheet =
+        document.querySelector('.sheet-backdrop:not([data-exiting]) .sheet') ||
+        document.querySelector('.sheet');
       if (!sheet) return;
       const items = focusableIn(sheet);
       if (!items.length) return;
@@ -150,7 +154,19 @@ function mount(root, store) {
     lastFocusedTab = activeTab;
   }
 
-  root.innerHTML = `<div class="app">
+  // 关闭弹层：先把旧 backdrop 摘出去播退场动画，避免它被 morph 直接删掉
+  if (closingSheet) {
+    const oldBackdrop = root.querySelector('.sheet-backdrop');
+    if (oldBackdrop) {
+      if (oldBackdrop.getAttribute('data-dismissed') === 'true') {
+        if (oldBackdrop.parentNode) oldBackdrop.parentNode.removeChild(oldBackdrop);
+      } else {
+        sheetMotion.animateSheetExit(oldBackdrop);
+      }
+    }
+  }
+
+  const html = `<div class="app">
       <header class="app__head">
         <h1 class="app__title">Xiaote Box 2.0</h1>
         <p class="app__subtitle">${h.esc(
@@ -161,6 +177,7 @@ function mount(root, store) {
     </div>
     ${dockHtml(ctx.state)}
     <div id="sheet-host">${sheets.render(ctx)}</div>`;
+  patch(root, html);
 
   const host = root.querySelector('#panel-host');
   if (panel && typeof panel.bind === 'function') panel.bind(host, ctx);
@@ -168,12 +185,18 @@ function mount(root, store) {
   const sheetHost = root.querySelector('#sheet-host');
   if (typeof sheets.bind === 'function') sheets.bind(sheetHost, ctx);
 
-  // 弹层打开时把背景设为 inert，键盘焦点限制在弹层内
+  // 弹层打开时把背景设为 inert，键盘焦点限制在弹层内；关闭时显式清除
   const appEl = root.querySelector('.app');
   const dockEl = root.querySelector('.dock');
-  if (sheetRoute) {
-    if (appEl) appEl.inert = true;
-    if (dockEl) dockEl.inert = true;
+  for (const el of [appEl, dockEl]) {
+    if (!el) continue;
+    if (sheetRoute) {
+      el.setAttribute('inert', '');
+      try { el.inert = true; } catch { /* 不支持 inert 的环境忽略 */ }
+    } else {
+      el.removeAttribute('inert');
+      try { el.inert = false; } catch { /* 不支持 inert 的环境忽略 */ }
+    }
   }
 
   // 弹层首次打开才播放入场动画；同一弹层内部状态刷新不重复播放
@@ -181,8 +204,11 @@ function mount(root, store) {
   if (backdrop) {
     if (openingSheet) {
       backdrop.classList.add('is-entering');
-      const clear = () => backdrop.classList.remove('is-entering');
-      backdrop.addEventListener('animationend', clear, { once: true });
+      const clear = () => {
+        backdrop.classList.remove('is-entering');
+        backdrop.onanimationend = null;
+      };
+      backdrop.onanimationend = clear;
       if (typeof setTimeout === 'function') setTimeout(clear, 400);
     }
     const sheetBody = root.querySelector('.sheet__body');
@@ -240,9 +266,10 @@ function mount(root, store) {
     else window.scrollTo(0, winY);
   }
 
+  // 节点会被 morph 保留：用 onclick / onkeydown 属性赋值保证幂等，不重复堆监听器
   for (const el of root.querySelectorAll('[data-tab]')) {
-    el.addEventListener('click', () => store.actions.setTab(el.dataset.tab));
-    el.addEventListener('keydown', (e) => {
+    el.onclick = () => store.actions.setTab(el.dataset.tab);
+    el.onkeydown = (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       const tabs = [...root.querySelectorAll('[data-tab]')];
@@ -255,7 +282,7 @@ function mount(root, store) {
           if (again) again.focus();
         });
       }
-    });
+    };
   }
 
   lastSheet = sheetRoute;

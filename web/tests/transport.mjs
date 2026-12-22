@@ -105,7 +105,7 @@ function makeFake({ supported = true, cancel = false, flags = 0x12, failConnects
         ok: true,
         mode: 'covert',
         flags: deviceFlags,
-        status: { flags: deviceFlags, diag: 0x41, diag2: 0x10, ckGood: 1284 },
+        status: { flags: deviceFlags, diag: 0x41, diag2: 0x10, reserved: 0x88, ckGood: 1284 },
         settings: { d: 1, a: 2, u: 3 },
         authCap: true,
         licensed: true,
@@ -450,12 +450,24 @@ function newProtocolStore(opts = {}) {
 {
   const { store, fake } = newProtocolStore({ flags: 0x00, reserved: 0x00 });
   await store.actions.connect();
+  const sUnknown = store.getState();
+  ok('reserved=0x00 保守识别为未识别固件', sUnknown.switches.profile === 'unknown', sUnknown.switches.profile);
+  ok('未识别固件仍识别基础五项', isSwitchRecognized(sUnknown, 'AP_293') && isSwitchRecognized(sUnknown, 'GOG')
+    && !isSwitchRecognized(sUnknown, 'TLSSC_331') && !isSwitchRecognized(sUnknown, 'EAP'));
   const before = fake.writes.length;
   await store.actions.toggleSwitch('TLSSC_331', true);
   await store.actions.toggleSwitch('AUTO_BLINKER', true);
+  await store.actions.toggleSwitch('EAP', true);
   ok('固件未报告能力时高级开关拒绝写入', fake.writes.length === before && store.getState().switches.lastFeedback?.kind === 'err');
   await store.actions.toggleSwitch('AP_293', true);
   ok('能力缺失时基础开关仍可写', fake.getFlags() === 0x01);
+  await store.actions.allOff();
+  ok('未识别固件全部关闭只清基础位、保留未知高级位', fake.getFlags() === 0x00);
+  ok('手动选择 V3 高级方案后恢复 EAP 识别', store.actions.setSwitchProfile('standard') === true
+    && store.getState().switches.profile === 'standard'
+    && isSwitchRecognized(store.getState(), 'EAP'));
+  ok('恢复自动识别回到未识别状态', store.actions.setSwitchProfile('auto') === true
+    && store.getState().switches.profile === 'unknown');
 }
 {
   const { store, fake } = newProtocolStore({ flags: 0x01, reserved: 0x88 });

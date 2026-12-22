@@ -1,6 +1,8 @@
 // web/src/sheets.mjs —— 五个弹层（选择固件 / 预检与固件说明 / 刷写参数 / 导入固件 / 导出日志）
 // 结构照 XiaoteBox/UI/ContentView+Sheets.swift 移植；HTML 只用 web/src/ui.mjs 的助手与 base.css 既有 class。
 
+import * as sheetMotion from './sheet-motion.mjs';
+
 export const ROUTES = ['selection', 'preflight', 'options', 'file', 'share'];
 
 const TITLES = {
@@ -33,29 +35,27 @@ function selectionRow(fw, selectedId, h) {
   const isSel = id !== '' && id === selectedId;
   // 内容没读到的本地固件：留在列表里让人看见问题所在，但不给点（刷写前 state 侧也会拦）
   const unusable = fw.ok === false;
-  const group = fw.group || (fw.local ? '本地' : '内置');
+  const label = fw.label || fw.name || '';
   // 本地条目可能拿不到 CRC32（内容没读到时是空串），空值就不硬拼一个假值
   const crc = fw.crcHex ? ` · CRC32 ${h.esc(fw.crcHex)}` : '';
   const tid = id ? ` data-testid="firmware.choice.${h.esc(id)}"` : '';
-  const attrs = unusable
-    ? `${tid} aria-disabled="true"`
-    : `${tid} role="button" tabindex="0" data-action="select-firmware" data-id="${h.esc(
-        id,
-      )}" aria-pressed="${isSel ? 'true' : 'false'}"`;
   const stateHtml = unusable
     ? h.status({ kind: 'err', text: '文件内容未取到，请先重新导入' })
     : isSel
       ? h.status({ kind: 'ok', text: '当前选择' })
       : '';
-  return `<div class="list__row"${attrs}>
-    <span class="stack">
-      <span class="list__text">${h.esc(fw.label || fw.name || '')}</span>
-      <span><span class="badge">${h.esc(group)}</span> <span class="mono muted">${h.esc(
-        fw.size,
-      )} 字节${crc}</span></span>
+  const inner = `<span class="stack">
+      <span class="list__text">${h.esc(label)}</span>
+      <span class="mono muted">${h.esc(fw.size)} 字节${crc}</span>
       ${stateHtml}
-    </span>
-  </div>`;
+    </span>`;
+  if (unusable) {
+    return `<div class="list__row"${tid} aria-disabled="true">${inner}</div>`;
+  }
+  const ariaLabel = `${label}${isSel ? '，当前选择' : ''}`;
+  return `<button type="button" class="list__row list__row--selectable"${tid} data-action="select-firmware" data-id="${h.esc(
+    id,
+  )}" aria-pressed="${isSel ? 'true' : 'false'}" aria-label="${h.esc(ariaLabel)}">${inner}</button>`;
 }
 
 function selectionBody(ctx, h) {
@@ -71,13 +71,22 @@ function selectionBody(ctx, h) {
     return { body: h.empty('暂无内置固件'), foot: '' };
   }
   const selectedId = (f.selected && f.selected.id) || '';
-  // 先内置、后本地
-  const rows = [...bundled, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const active = bundled.filter((fw) => fw.group !== '归档');
+  const archived = bundled.filter((fw) => fw.group === '归档');
+  // 主列表平铺，不再按旧分类分组；旧固件统一收进一个「归档固件」入口
+  const activeRows = [...active, ...local].map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const archivedRows = archived.map((fw) => selectionRow(fw, selectedId, h)).join('');
+  const archiveHtml = archived.length
+    ? `<details class="disclosure" data-testid="firmware.archive.entry">
+    <summary class="disclosure__summary">归档固件（${archived.length}）</summary>
+    <div class="stack disclosure__body">${archivedRows}</div>
+  </details>`
+    : '';
   const unusable = local.filter((fw) => fw.ok === false).length;
   const hint = unusable ? `其中 ${unusable} 个本地固件文件内容没取到，不能选，请重新导入。` : '';
   const okCount = h.esc(f.bundledVerified || 0);
-  const footer = `<div class="muted">共 ${bundled.length} 个内置固件、${local.length} 个本地固件，结构预检通过 ${okCount} 个。${hint}选择一项即可返回，之后仍需核对车辆适配。</div>`;
-  return { body: `<div class="stack">${rows}</div>${footer}`, foot: '' };
+  const footer = `<div class="muted">共 ${active.length} 个主固件、${archived.length} 个归档固件、${local.length} 个本地固件，结构预检通过 ${okCount} 个。${hint}选择一项即可返回，之后仍需核对车辆适配。</div>`;
+  return { body: `<div class="stack">${activeRows}</div>${archiveHtml}${footer}`, foot: '' };
 }
 
 // ── 2. 预检与固件说明 ──────────────────────────────────────────────────
@@ -90,7 +99,6 @@ function preflightBody(ctx, h) {
   // 本地固件没有清单里的版本与 SHA-256：这两行空着就不显示，别留两行空值
   const kvRows = [
     h.kv('名称', fw.label),
-    h.kv('分组', fw.group),
     h.kv('大小', `${fw.size} 字节`),
     h.kv('CRC32', fw.crcHex || '—', { mono: true }),
     h.kv('完整性值', fw.md5t || '—', { mono: true }),
@@ -212,6 +220,7 @@ export function render(ctx) {
     action: 'close' });
   return `<div class="sheet-backdrop" data-sheet="${route}">
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" data-testid="firmware.popup.${route}">
+    <div class="sheet__grabber" aria-hidden="true"></div>
     <div class="sheet__head">
       <h2 class="sheet__title" id="sheet-title">${h.esc(title)}</h2>
       <span class="sheet__close">${closeBtn}</span>
@@ -276,6 +285,9 @@ export function bind(root, ctx) {
     resetTransient();
   }
 
+  // 拖拽关闭手势与退场动画（属性赋值幂等，状态存在 sheet-motion 的 WeakMap 里）
+  sheetMotion.bind(root, ctx);
+
   const close = () => {
     resetTransient();
     if (ctx.act && typeof ctx.act.closeSheet === 'function') ctx.act.closeSheet();
@@ -309,17 +321,11 @@ export function bind(root, ctx) {
   });
 
   // 选择固件：选中后关闭（内容没取到的本地条目没有这个动作，点了也不会进这里）
+  // 可用行是原生 button，Enter / Space 由浏览器处理，不再需要自定义 onkeydown
   root.querySelectorAll('[data-action="select-firmware"]').forEach((el) => {
-    const pick = () => {
+    el.onclick = () => {
       if (ctx.act && typeof ctx.act.selectFirmware === 'function') ctx.act.selectFirmware(el.dataset.id);
       if (ctx.act && typeof ctx.act.closeSheet === 'function') ctx.act.closeSheet();
-    };
-    el.onclick = pick;
-    el.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-        e.preventDefault();
-        pick();
-      }
     };
   });
 

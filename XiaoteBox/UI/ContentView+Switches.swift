@@ -46,8 +46,6 @@ extension ContentView {
                         .font(.callout.weight(.medium)).foregroundStyle(Theme.textBody)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    switchProfilePicker
-
                     if typeSize.isAccessibilitySize {
                         VStack(spacing: 8) {
                             readSwitchesButton
@@ -73,13 +71,19 @@ extension ContentView {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("switches.header-card")
 
+                Text("基础功能（标准固件 / V3固件通用）")
+                    .font(.headline).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 4)
+                Text("基础五项为两种固件通用，不随高级功能方案切换。")
+                    .font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
                 ForEach(Self.standardSwitchGroups) { group in
                     switchCard(group)
                 }
                 additionalSwitchSection
-                Text(engine.switchProfile == .localClone
-                     ? "标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
-                     : "功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。")
+                Text(switchFooterNote)
                     .font(.footnote).foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,28 +117,68 @@ extension ContentView {
     }
 
     private var allOffConfirmationMessage: String {
-        engine.switchProfile == .localClone
-            ? "将写入已识别的功能开关并逐项回读确认；绿灯续行、高速自动暂停与转向灯拨杆类型保持原状态。结果以盒子回读为准。"
-            : "将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。"
+        switch engine.switchProfile {
+        case .localClone:
+            return "将写入已识别的功能开关并逐项回读确认；绿灯续行、高速自动暂停与转向灯拨杆类型保持原状态。结果以盒子回读为准。"
+        case .standard:
+            return "将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。"
+        case .unknown:
+            return "将关闭已识别的基础功能开关并逐项回读确认；未识别的高级功能位保持原状态。结果以盒子回读为准。"
+        }
+    }
+
+    private var switchFooterNote: String {
+        switch engine.switchProfile {
+        case .localClone:
+            return "标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
+        case .standard:
+            return "V3固件高级功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。"
+        case .unknown:
+            return "固件类型未识别时仅开放基础五项；高级功能需手动选择方案后才会显示和写入。"
+        }
+    }
+
+    private var switchProfileHint: String {
+        if ble.state != .ready {
+            return "连接并读取后自动识别固件类型；基础五项通用，此处仅切换高级功能。"
+        }
+        let reserved = engine.status.map { String(format: "0x%02X", $0.reserved) } ?? "—"
+        if let manual = engine.manualSwitchProfile {
+            return "手动选择：\(manual.title)（仅影响高级功能；基础五项通用）。"
+        }
+        switch engine.switchProfile {
+        case .localClone:
+            return "已自动识别：标准固件（reserved=\(reserved)）。基础五项通用，此处仅切换高级功能。"
+        case .standard:
+            return "已自动识别：V3固件（reserved=\(reserved)）。基础五项通用，此处仅切换高级功能。"
+        case .unknown:
+            return "无法自动识别固件类型（reserved=\(reserved)）。为安全起见仅显示基础五项；请手动选择高级功能方案。"
+        }
     }
 
     @ViewBuilder
     private var switchProfilePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("开关方案", selection: Binding(
-                get: { engine.switchProfile },
-                set: { profile in _ = engine.setSwitchProfile(profile) }
-            )) {
-                ForEach([XiaoteBoxEngine.SwitchProfile.localClone, .standard]) { profile in
-                    Text(profile.title).tag(profile)
+            Picker("高级功能方案", selection: Binding<XiaoteBoxEngine.SwitchProfile?>(
+                get: { engine.manualSwitchProfile },
+                set: { profile in
+                    if let profile {
+                        _ = engine.setSwitchProfile(profile)
+                    } else {
+                        _ = engine.useAutoSwitchProfile()
+                    }
                 }
+            )) {
+                Text("自动").tag(Optional<XiaoteBoxEngine.SwitchProfile>.none)
+                Text(XiaoteBoxEngine.SwitchProfile.localClone.title)
+                    .tag(Optional<XiaoteBoxEngine.SwitchProfile>.some(.localClone))
+                Text(XiaoteBoxEngine.SwitchProfile.standard.title)
+                    .tag(Optional<XiaoteBoxEngine.SwitchProfile>.some(.standard))
             }
             .pickerStyle(.segmented)
             .disabled(!engine.canChangeSwitchProfile || deviceOperationBusy || otaBusy)
             .accessibilityIdentifier("switch-profile-picker")
-            Text(engine.switchProfile == .localClone
-                 ? "当前：标准固件开关。0x20 / 0x40 / 0x80 及扩展位与 V3固件方案不同；高级项按盒子固件报告的能力开放。"
-                 : "当前：V3固件开关。EAP 与召唤解锁为实验性功能，按盒子实际回读显示。")
+            Text(switchProfileHint)
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -142,22 +186,26 @@ extension ContentView {
 
     @ViewBuilder
     private var additionalSwitchSection: some View {
-        if engine.switchProfile == .localClone {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("标准固件高级功能").font(.headline).foregroundStyle(Theme.text)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("高级功能").font(.headline).foregroundStyle(Theme.text)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 4)
+            switchProfilePicker
+                .padding(.horizontal, 4)
+            switch engine.switchProfile {
+            case .localClone:
                 ForEach(Self.localCloneSwitchGroups) { group in
                     switchCard(group)
                 }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("V3固件高级功能").font(.headline).foregroundStyle(Theme.text)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 4)
+            case .standard:
                 ForEach(Self.additionalSwitches) { item in
                     switchCard(SwitchGroup(main: item))
+                }
+            case .unknown:
+                Card(title: "未识别固件类型") {
+                    Text("为安全起见暂不显示高级开关。请在上方手动选择「标准固件」或「V3固件」；基础五项始终可用。")
+                        .font(.callout).foregroundStyle(Theme.textBody)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

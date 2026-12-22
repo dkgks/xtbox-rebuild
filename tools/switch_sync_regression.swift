@@ -1278,7 +1278,8 @@ struct SwitchSyncRegression {
         var cases: [String] = []
         do {
             let engine = XiaoteBoxEngine()
-            try check(engine.switchProfile == .localClone, "default standard-firmware profile changed")
+            try check(engine.switchProfile == .unknown, "offline engine should not assume a firmware profile")
+            try check(engine.manualSwitchProfile == nil, "offline engine started with a manual profile")
             try check(engine.recognizedSwitchMask == 0, "offline engine invented switch capabilities")
             cases.append("offline")
         }
@@ -1424,12 +1425,68 @@ struct SwitchSyncRegression {
         var cases: [String] = []
         let startAssertions = assertions
         let caps: UInt8 = 0x88
-        try check(XiaoteBoxEngine().switchProfile == .localClone,
-                  "default switch profile is not standard firmware")
+        try check(XiaoteBoxEngine().switchProfile == .unknown,
+                  "default switch profile should be unknown until firmware is read")
         try check(XiaoteBoxEngine.SwitchProfile.standard.title == "V3固件"
-                  && XiaoteBoxEngine.SwitchProfile.localClone.title == "标准固件",
+                  && XiaoteBoxEngine.SwitchProfile.localClone.title == "标准固件"
+                  && XiaoteBoxEngine.SwitchProfile.unknown.title == "未识别",
                   "switch profile titles differ")
         cases.append("default_profile_and_titles")
+        do {
+            // 自动识别：标准固件 reserved 能力位 → 标准固件高级功能；基础五项始终识别。
+            let ble = XiaoteBoxBLE()
+            ble.deviceFlags = 0x7F
+            ble.reserved = caps
+            let engine = XiaoteBoxEngine(ble: ble)
+            ble.state = .ready
+            try await settle { engine.status != nil && !engine.isReading }
+            try check(engine.manualSwitchProfile == nil && engine.switchProfile == .localClone,
+                      "standard firmware capability bits did not auto-select localClone profile")
+            try check(engine.recognizedSwitchMask == 0xFF,
+                      "auto standard profile did not expose capability-gated advanced bits")
+            try check(engine.recognizedSwitchValue("EAP") == nil
+                      && engine.recognizedSwitchValue("TLSSC_331") == true,
+                      "auto standard profile recognized wrong advanced bits")
+            cases.append("auto_detect_standard")
+
+            // reserved=0x00 保守回退：仅基础五项，不自动暴露 V3 高级功能；可手动选择高级方案。
+            let unknownBle = XiaoteBoxBLE()
+            unknownBle.deviceFlags = 0x7F
+            unknownBle.reserved = 0x00
+            let unknownEngine = XiaoteBoxEngine(ble: unknownBle)
+            unknownBle.state = .ready
+            try await settle { unknownEngine.status != nil && !unknownEngine.isReading }
+            try check(unknownEngine.manualSwitchProfile == nil && unknownEngine.switchProfile == .unknown,
+                      "reserved=0x00 should stay conservatively unknown")
+            try check(unknownEngine.recognizedSwitchMask == 0x1F,
+                      "unknown firmware should only recognize basic five switches")
+            try check(unknownEngine.recognizedSwitchValue("AP_293") == true
+                      && unknownEngine.recognizedSwitchValue("GOG") == false
+                      && unknownEngine.recognizedSwitchValue("EAP") == nil
+                      && unknownEngine.recognizedSwitchValue("TLSSC_331") == nil,
+                      "unknown firmware recognition leaked advanced bits or lost basic bits")
+            let beforeUnknown = unknownBle.requests.count
+            await unknownEngine.toggle("EAP")
+            await unknownEngine.toggle("TLSSC_331", confirmed: true)
+            try check(unknownBle.requests.count == beforeUnknown && unknownBle.writes.isEmpty,
+                      "unknown firmware allowed advanced switch writes")
+            await unknownEngine.toggle("AP_293")
+            try check(unknownBle.writes == [0x7E] && unknownEngine.flags == 0x7E,
+                      "unknown firmware basic toggle touched unknown advanced bits")
+            await unknownEngine.allOff()
+            try check(unknownBle.writes.last == 0x78 && unknownEngine.flags == 0x78,
+                      "unknown firmware allOff did not preserve unknown advanced bits")
+            try check(unknownEngine.setSwitchProfile(.standard),
+                      "manual V3 profile selection failed")
+            try check(unknownEngine.switchProfile == .standard
+                      && unknownEngine.manualSwitchProfile == .standard
+                      && unknownEngine.recognizedSwitchMask == 0x7F,
+                      "manual V3 profile did not expose EAP/SUMMON")
+            try check(unknownEngine.useAutoSwitchProfile() && unknownEngine.switchProfile == .unknown
+                      && unknownEngine.recognizedSwitchMask == 0x1F,
+                      "restoring auto detection did not return to unknown basic-only mode")
+            cases.append("auto_detect_conservative_unknown")
+        }
         do {
             let parentOff = XiaoteBoxEngine.localCloneTarget(flags: 0x1F, extFlags: 0x01,
                                                               key: "TLSSC_331_NR", on: true)

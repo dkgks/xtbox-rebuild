@@ -407,8 +407,8 @@ jobs:
           N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
           BYTES=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
           echo "包内固件：$N 个 / $BYTES 字节"
-          if [ "$N" != "11" ]; then echo "::error::固件数量应为 11，实际 $N"; exit 1; fi
-          if [ "$BYTES" != "598820" ]; then echo "::error::固件总字节应为 598820，实际 $BYTES"; exit 1; fi
+          if [ "$N" != "14" ]; then echo "::error::固件数量应为 14，实际 $N"; exit 1; fi
+          if [ "$BYTES" != "791348" ]; then echo "::error::固件总字节应为 791348，实际 $BYTES"; exit 1; fi
 
           # 数量与总字节只是必要条件，不是充分条件：换掉一个等长文件、或两个文件
           # 对调内容，两者都不变。所以逐个比 SHA-256，同时覆盖文件名、数量与内容。
@@ -421,7 +421,7 @@ jobs:
           fi
           echo "包内固件逐文件 SHA-256 与源码一致："
           cat /tmp/fw_pkg.txt
-          echo "✅ 11 个内置固件已随 App 打包，且逐文件校验一致"
+          echo "✅ 14 个内置固件已随 App 打包，且逐文件校验一致"
 
       - name: Verify app size
         if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}

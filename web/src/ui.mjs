@@ -33,8 +33,10 @@ export function btn({ label, kind = 'secondary', testid, action, disabled, extra
 }
 
 /** 状态标签。kind: ok | warn | err | dim | accent */
-export function status({ kind = 'dim', text, testid }) {
-  return `<span class="status status--${kind}"${testid ? ` data-testid="${esc(testid)}"` : ''}>${esc(text)}</span>`;
+export function status({ kind = 'dim', text, testid, extra = '' }) {
+  return `<span class="status status--${kind}"${testid ? ` data-testid="${esc(testid)}"` : ''}${
+    extra ? ' ' + extra : ''
+  }>${esc(text)}</span>`;
 }
 
 /** 键值行 */
@@ -44,8 +46,8 @@ export function kv(k, v, { testid, mono = false } = {}) {
   )}</span><span class="kv__v${mono ? ' mono' : ''}">${esc(v)}</span></div>`;
 }
 
-/** 开关行（含可访问的 switch 语义） */
-export function switchRow({ item, checked, disabled, testid }) {
+/** 开关行（含可访问的 switch 语义）；busy 时附加 aria-busy */
+export function switchRow({ item, checked, disabled, testid, busy = false }) {
   const tid = testid || `feature-switch-${item.id}`;
   const value =
     item.offLabel && item.onLabel
@@ -60,8 +62,8 @@ export function switchRow({ item, checked, disabled, testid }) {
     <button type="button" class="switch-row__toggle" role="switch" aria-checked="${
       checked ? 'true' : 'false'
     }" aria-label="${esc(item.label)}" data-testid="${esc(tid)}" data-switch-id="${esc(item.id)}"${
-    disabled ? ' disabled' : ''
-  }></button>
+    busy ? ' aria-busy="true"' : ''
+  }${disabled ? ' disabled' : ''}></button>
   </div>`;
 }
 

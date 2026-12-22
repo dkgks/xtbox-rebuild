@@ -272,20 +272,38 @@ final class FirmwarePopupUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "开启时会自动关闭 AP 自动变道")
         ).firstMatch
 
+        // 离线未读取固件：保守回退，只显示基础五项，不自动暴露高级开关。
+        let basicAP = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-AP_293").firstMatch
+        try reveal(basicAP, in: content)
+        try require("Basic switches stay visible without a detected firmware profile") {
+            basicAP.exists
+        }
+        try require("Unknown firmware hides advanced switch cards until manually selected") {
+            !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
+        }
+        capture("switch-unknown-basic-only")
+
+        try reveal(profilePicker, in: content)
+        let standardFirmwareOption = profilePicker.buttons["标准固件"]
+        let v3Option = profilePicker.buttons["V3固件"]
+        let autoOption = profilePicker.buttons["自动"]
+        try require("Advanced profile options exist") {
+            autoOption.exists && standardFirmwareOption.exists && v3Option.exists
+        }
+        standardFirmwareOption.tap()
         try reveal(local331, in: content)
         try reveal(localBlinker, in: content)
         try reveal(localSummon, in: content)
-        try require("Default standard firmware profile shows advanced switch cards") {
+        try require("Manual standard firmware profile shows advanced switch cards") {
             local331.exists && localBlinker.exists && localSummon.exists
         }
-        try require("Default standard firmware profile hides EAP and Summon cards") {
+        try require("Standard firmware profile hides EAP and Summon cards") {
             !eap.exists && !summon.exists
         }
-        capture("switch-default-standard-firmware")
+        capture("switch-standard-firmware")
 
         try reveal(profilePicker, in: content)
-        let v3Option = profilePicker.buttons["V3固件"]
-        try require("V3 firmware switch profile option exists") { v3Option.exists }
         v3Option.tap()
         try reveal(eap, in: content)
         try reveal(summon, in: content)
@@ -303,14 +321,12 @@ final class FirmwarePopupUITests: XCTestCase {
         capture("switch-added-eap-summon")
 
         try reveal(profilePicker, in: content)
-        let standardFirmwareOption = profilePicker.buttons["标准固件"]
-        try require("Standard firmware switch profile option exists") { standardFirmwareOption.exists }
-        standardFirmwareOption.tap()
-        try reveal(local331, in: content)
-        try require("Selecting standard firmware restores advanced switch cards") {
-            local331.exists && localBlinker.exists && localSummon.exists
+        autoOption.tap()
+        try reveal(basicAP, in: content)
+        try require("Returning to auto detection hides advanced cards while offline") {
+            basicAP.exists && !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
         }
-        capture("switch-standard-restored")
+        capture("switch-auto-restored")
     }
     private func waitForFirmwareContent() throws {
         let content = firmwareContent()
@@ -355,21 +371,48 @@ final class FirmwarePopupUITests: XCTestCase {
     private func exerciseFirmwareSelectionAndNotes() throws {
         try openFirmwarePopup("selection")
         let selectionPopup = popup("selection")
+        try require("Default firmware label reflects the bundled egg build") {
+            let trigger = self.app.buttons["firmware.trigger.selection"]
+            return trigger.exists && trigger.label.contains("mcu_1.1.49_dialcompat_egg.bin")
+        }
+        let defaultFirmwareID = "mcu_1.1.49_dialcompat_egg"
+        let defaultChoice = selectionPopup.buttons["firmware.choice.\(defaultFirmwareID)"]
+        try require("Default bundled firmware is selected in the real selection sheet") {
+            defaultChoice.exists && defaultChoice.isSelected
+        }
+        let archiveEntry = selectionPopup.buttons["firmware.archive.entry"]
+        try reveal(archiveEntry, in: selectionPopup)
+        try require("Archived firmware section is available with all nine entries") {
+            archiveEntry.exists && archiveEntry.isHittable
+                && archiveEntry.label.contains("归档固件（9）")
+        }
+        let archivedChoice = selectionPopup.buttons["firmware.choice.archive_mcu_1.1.49_dialcompat"]
+        XCTAssertFalse(archivedChoice.exists, "Archived firmware rows stay collapsed initially")
+        archiveEntry.tap()
+        try require("Expanding the archive section reveals archived firmware rows") {
+            archivedChoice.exists
+        }
+        try reveal(archivedChoice, in: selectionPopup)
+        capture("firmware-archive-expanded")
+        try reveal(archiveEntry, in: selectionPopup)
+        archiveEntry.tap()
+        try require("Collapsing the archive section hides archived firmware rows") {
+            !archivedChoice.exists
+        }
         let choicePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "firmware.choice.")
         let choices = selectionPopup.buttons.matching(choicePredicate)
-        // 测试版 V3 置顶后默认项说明很短；这里显式选择带完整长说明的解锁版，
-        // 才能覆盖预检说明全文与滚动可达性。
-        let targetFirmwareID = "mcu_1.1.49_dialcompat_unlocked"
-        let firstChoice = selectionPopup.buttons["firmware.choice.\(targetFirmwareID)"]
+        // 主列表里的稳定版保留完整长说明，覆盖预检说明全文与滚动可达性。
+        let targetFirmwareID = "mcu_1.1.49_dialcompat"
+        let targetChoice = selectionPopup.buttons["firmware.choice.\(targetFirmwareID)"]
         try require("Bundled firmware choices are present in the real selection sheet") {
-            choices.count > 0 && firstChoice.exists
+            choices.count > 0 && targetChoice.exists
         }
-        try reveal(firstChoice, in: selectionPopup.scrollViews.firstMatch)
-        let choiceID = firstChoice.identifier
+        try reveal(targetChoice, in: selectionPopup)
+        let choiceID = targetChoice.identifier
         XCTAssertFalse(choiceID.isEmpty)
         let firmwareID = choiceID.replacingOccurrences(of: "firmware.choice.", with: "")
         XCTAssertEqual(firmwareID, targetFirmwareID)
-        firstChoice.tap()
+        targetChoice.tap()
         try require("Selecting a bundled firmware dismisses its system sheet") {
             !self.popup("selection").exists
         }

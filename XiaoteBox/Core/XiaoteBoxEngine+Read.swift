@@ -39,6 +39,8 @@ extension XiaoteBoxEngine {
         support = .unknown
         channel = .none
         switchSettings = nil
+        // 手动选择的高级功能方案跨重连保留；自动模式在状态清空后回到未识别。
+        switchProfile = manualSwitchProfile ?? .unknown
         readStage = "等待连接后读取开关状态"
         ble?.covertConfirmed = false
     }
@@ -109,6 +111,7 @@ extension XiaoteBoxEngine {
         readTransportGeneration = generation
         isReading = true
         status = nil
+        recomputeSwitchProfile()
         r79Unlocked = false
         extFlags = 0
         intentExtFlags = 0
@@ -172,6 +175,7 @@ extension XiaoteBoxEngine {
         if await readSwitchPages(channel: .v5, id: id, on: ble) { return true }
         guard readIsCurrent(id, on: ble) else { return false }
         status = nil
+        recomputeSwitchProfile()
         intentFlags = flags
         support = .none
         channel = .none
@@ -238,13 +242,14 @@ extension XiaoteBoxEngine {
     private func apply(_ st: XTSwitch.Status, channel ch: Channel) {
         flags = st.flags
         intentFlags = st.flags
-        extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
-            ? st.localCloneExtFlags : 0
-        intentExtFlags = extFlags
         channel = ch
         support = ch == .v5 ? .v5 : .covert
         r79Unlocked = st.diagPatched
         readStage = "读取完成"
         status = st
+        recomputeSwitchProfile()
+        extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
+            ? st.localCloneExtFlags : 0
+        intentExtFlags = extFlags
     }
 }
