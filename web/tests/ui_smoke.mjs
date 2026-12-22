@@ -175,11 +175,30 @@ st.ui.allOffConfirm = true;
 const out = renderAll(st);
 const stV3 = {
   ...st,
-  switches: { ...st.switches, profile: 'standard', extFlags: 0, intentExtFlags: 0 },
+  switches: {
+    ...st.switches,
+    profileMode: 'manual',
+    manualProfile: 'standard',
+    profile: 'standard',
+    extFlags: 0,
+    intentExtFlags: 0,
+  },
   ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
 };
 const outV3 = renderAll(stV3);
-const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches].join('\n');
+const stUnknown = {
+  ...st,
+  switches: {
+    ...st.switches,
+    profileMode: 'auto',
+    manualProfile: null,
+    profile: 'unknown',
+    status: sampleStatus(st.switches.flags, 0x00),
+  },
+  ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
+};
+const outUnknown = renderAll(stUnknown);
+const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches, outUnknown.switches].join('\n');
 
 // ── 1. Swift 侧标识全覆盖 ─────────────────────────────────────────────
 const STATIC_IDS = [
@@ -214,6 +233,7 @@ const STATIC_IDS = [
   'switch-state-badge',
   'switch-state-refresh',
   'switch-all-off',
+  'switch-profile-auto',
   'switch-profile-localClone',
   'switch-profile-standard',
   'switch-confirm-ok',
@@ -241,10 +261,11 @@ for (const f of st.firmware.local) {
 
 // 方案切换器：标准固件在前，V3固件在后；默认标准固件显示高级功能，V3 固件显示 EAP/召唤（实验性）
 {
+  const iAuto = out.switches.indexOf('data-testid="switch-profile-auto"');
   const iStd = out.switches.indexOf('data-testid="switch-profile-localClone"');
   const iV3 = out.switches.indexOf('data-testid="switch-profile-standard"');
-  if (iStd >= 0 && iV3 > iStd) pass += 1;
-  else fails.push('开关方案切换器顺序错误：标准固件应在 V3固件之前');
+  if (iAuto >= 0 && iStd > iAuto && iV3 > iStd) pass += 1;
+  else fails.push('高级功能方案切换器顺序错误：自动 → 标准固件 → V3固件');
   if (out.switches.includes('标准固件高级功能') && out.switches.includes('feature-switch-TLSSC_331')
       && out.switches.includes('feature-switch-AUTO_BLINKER') && out.switches.includes('feature-switch-SUMMON_R79')) pass += 1;
   else fails.push('默认标准固件方案未渲染高级开关');
@@ -260,6 +281,14 @@ for (const f of st.firmware.local) {
   else fails.push('仍存在已移除的专属固件确认 UI');
   if (out.switches.includes('data-testid="switch-confirm-card"')) pass += 1;
   else fails.push('标准固件风险开关确认卡未渲染');
+  if (out.switches.includes('data-testid="switch-basic-note"')
+      && out.switches.includes('基础五项为两种固件通用')) pass += 1;
+  else fails.push('基础五项通用说明未渲染');
+  if (outUnknown.switches.includes('无法自动识别固件类型') && outUnknown.switches.includes('reserved=0x00')
+      && !outUnknown.switches.includes('feature-switch-TLSSC_331')
+      && !outUnknown.switches.includes('feature-switch-EAP')
+      && outUnknown.switches.includes('feature-switch-AP_293')) pass += 1;
+  else fails.push('未识别固件保守回退未只显示基础五项');
 }
 
 // 归档入口：主列表不按旧分类展示，归档固件收进「归档固件」入口

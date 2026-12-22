@@ -272,20 +272,38 @@ final class FirmwarePopupUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "开启时会自动关闭 AP 自动变道")
         ).firstMatch
 
+        // 离线未读取固件：保守回退，只显示基础五项，不自动暴露高级开关。
+        let basicAP = app.descendants(matching: .any)
+            .matching(identifier: "switch-card-AP_293").firstMatch
+        try reveal(basicAP, in: content)
+        try require("Basic switches stay visible without a detected firmware profile") {
+            basicAP.exists
+        }
+        try require("Unknown firmware hides advanced switch cards until manually selected") {
+            !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
+        }
+        capture("switch-unknown-basic-only")
+
+        try reveal(profilePicker, in: content)
+        let standardFirmwareOption = profilePicker.buttons["标准固件"]
+        let v3Option = profilePicker.buttons["V3固件"]
+        let autoOption = profilePicker.buttons["自动"]
+        try require("Advanced profile options exist") {
+            autoOption.exists && standardFirmwareOption.exists && v3Option.exists
+        }
+        standardFirmwareOption.tap()
         try reveal(local331, in: content)
         try reveal(localBlinker, in: content)
         try reveal(localSummon, in: content)
-        try require("Default standard firmware profile shows advanced switch cards") {
+        try require("Manual standard firmware profile shows advanced switch cards") {
             local331.exists && localBlinker.exists && localSummon.exists
         }
-        try require("Default standard firmware profile hides EAP and Summon cards") {
+        try require("Standard firmware profile hides EAP and Summon cards") {
             !eap.exists && !summon.exists
         }
-        capture("switch-default-standard-firmware")
+        capture("switch-standard-firmware")
 
         try reveal(profilePicker, in: content)
-        let v3Option = profilePicker.buttons["V3固件"]
-        try require("V3 firmware switch profile option exists") { v3Option.exists }
         v3Option.tap()
         try reveal(eap, in: content)
         try reveal(summon, in: content)
@@ -303,14 +321,12 @@ final class FirmwarePopupUITests: XCTestCase {
         capture("switch-added-eap-summon")
 
         try reveal(profilePicker, in: content)
-        let standardFirmwareOption = profilePicker.buttons["标准固件"]
-        try require("Standard firmware switch profile option exists") { standardFirmwareOption.exists }
-        standardFirmwareOption.tap()
-        try reveal(local331, in: content)
-        try require("Selecting standard firmware restores advanced switch cards") {
-            local331.exists && localBlinker.exists && localSummon.exists
+        autoOption.tap()
+        try reveal(basicAP, in: content)
+        try require("Returning to auto detection hides advanced cards while offline") {
+            basicAP.exists && !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
         }
-        capture("switch-standard-restored")
+        capture("switch-auto-restored")
     }
     private func waitForFirmwareContent() throws {
         let content = firmwareContent()

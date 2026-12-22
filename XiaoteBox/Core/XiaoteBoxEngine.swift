@@ -26,16 +26,20 @@ final class XiaoteBoxEngine: ObservableObject {
         case covert
     }
 
-    /// 两套开关方案。位定义互相冲突，必须由用户明确选择，不能按待刷固件或版本自动推断。
+    /// 两套高级功能方案 + 未识别占位。基础五项为两套固件共用，不随方案切换。
+    /// 自动识别只采信 reserved 能力位：标准固件报告 (reserved & 0xA0) == 0x80；
+    /// V3 固件实际报告 reserved=0x00，与旧固件相同，不能作为正向证据，因此保持 .unknown 由用户手动选择。
     enum SwitchProfile: String, CaseIterable, Identifiable {
         case standard
         case localClone
+        case unknown
 
         var id: String { rawValue }
         var title: String {
             switch self {
             case .standard: return "V3固件"
             case .localClone: return "标准固件"
+            case .unknown: return "未识别"
             }
         }
     }
@@ -119,7 +123,10 @@ final class XiaoteBoxEngine: ObservableObject {
     /// 标准固件方案（本地克隆）的扩展状态字节（flags2）；V3 固件方案保持 0。
     @Published var extFlags: UInt8 = 0
     @Published var intentExtFlags: UInt8 = 0
-    @Published var switchProfile: SwitchProfile = .localClone
+    /// 当前生效的高级功能方案（由自动识别或手动选择推导）。
+    @Published var switchProfile: SwitchProfile = .unknown
+    /// nil = 自动识别；非 nil = 用户手动选择的高级功能方案。
+    @Published var manualSwitchProfile: SwitchProfile?
     @Published var status: XTSwitch.Status?
     @Published var pendingSwitch: String?
     @Published var allOffBusy = false

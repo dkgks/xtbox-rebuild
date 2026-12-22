@@ -21,6 +21,16 @@ export const FLAG = {
 export const FLAG_ALL = 0x7f;
 export const LOCAL_FLAG_ALL = 0xff;
 
+/** 基础五项：标准固件与 V3 固件共用，始终按这组位读取/写入 */
+export const BASIC_FLAG_MAP = {
+  AP_293: 0x01,
+  TLSSC_3FD: 0x02,
+  DND: 0x04,
+  GOG: 0x08,
+  GOG_GATE: 0x10,
+};
+export const BASIC_FLAG_MASK = 0x1f;
+
 /** 标准固件方案的扩展字节（flags2） */
 export const EXT_FLAG = {
   AUTO_BLINKER: 0x01,
@@ -29,36 +39,61 @@ export const EXT_FLAG = {
 export const EXT_ALL = 0x03;
 
 export const V3_FLAG_MAP = {
-  AP_293: 0x01,
-  TLSSC_3FD: 0x02,
-  DND: 0x04,
-  GOG: 0x08,
-  GOG_GATE: 0x10,
+  ...BASIC_FLAG_MAP,
   EAP: 0x20,
   SUMMON: 0x40,
 };
 
 export const LOCAL_FLAG_MAP = {
-  AP_293: 0x01,
-  TLSSC_3FD: 0x02,
-  DND: 0x04,
-  GOG: 0x08,
-  GOG_GATE: 0x10,
+  ...BASIC_FLAG_MAP,
   TLSSC_331: 0x20,
   TLSSC_331_NR: 0x40,
   AB_STALKLESS: 0x80,
 };
 
-/** 两套开关方案：顺序 = 页面切换器顺序，默认标准固件 */
+/** 两套高级功能方案：顺序 = 页面手动选择顺序；基础五项不随方案切换 */
 export const SWITCH_PROFILES = [
   { id: 'localClone', title: '标准固件' },
   { id: 'standard', title: 'V3固件' },
 ];
-export const DEFAULT_SWITCH_PROFILE = 'localClone';
+export const DEFAULT_SWITCH_PROFILE = 'unknown';
 
 export function profileTitle(profile) {
+  if (profile === 'unknown' || profile == null) return '未识别';
   const p = SWITCH_PROFILES.find((x) => x.id === profile);
   return p ? p.title : profile;
+}
+
+/**
+ * 保守的固件类型自动识别：
+ * - 标准固件（本地克隆）会在 reserved 报告能力位 (reserved & 0xA0) == 0x80；
+ * - V3 固件（测试版V3）实际报告 reserved=0x00，与旧固件/未知固件相同，
+ *   不能作为正向证据，因此返回 'unknown'，由用户手动选择高级功能方案。
+ */
+export function detectFirmwareProfile(reserved) {
+  return localSupports331(reserved) ? 'localClone' : 'unknown';
+}
+
+/**
+ * 当前生效的高级功能方案：
+ * - 手动选择（profileMode === 'manual'）优先；
+ * - 自动模式按 ready + 完整状态 + 通道 + reserved 能力位识别；
+ * - 无法识别时返回 'unknown'（仅显示基础五项）。
+ */
+export function resolveSwitchProfile(state) {
+  const sw = (state && state.switches) || {};
+  const conn = (state && state.connection) || {};
+  if (sw.profileMode === 'manual') {
+    if (sw.manualProfile === 'localClone' || sw.manualProfile === 'standard') {
+      return sw.manualProfile;
+    }
+    if (sw.profile === 'localClone' || sw.profile === 'standard') return sw.profile;
+  } else if (sw.profileMode == null && (sw.profile === 'localClone' || sw.profile === 'standard')) {
+    return sw.profile;
+  }
+  if (conn.status !== 'ready' || !sw.status) return 'unknown';
+  if (!['v5', 'covert', 'legacy'].includes(sw.channel)) return 'unknown';
+  return detectFirmwareProfile(sw.status.reserved);
 }
 
 /** 本地克隆（标准固件）能力位：reserved 报告 (reserved & 0xA0) == 0x80 */
@@ -238,13 +273,15 @@ export function allSwitches(profile) {
   const base = flattenGroups(SWITCH_GROUPS);
   if (profile === 'standard') return [...base, ...ADDITIONAL_SWITCHES];
   if (profile === 'localClone') return [...base, ...flattenGroups(LOCAL_SWITCH_GROUPS)];
+  if (profile === 'unknown') return base;
   return [...base, ...ADDITIONAL_SWITCHES, ...flattenGroups(LOCAL_SWITCH_GROUPS)];
 }
 
 /** 某套方案的额外条目（不含基础五项） */
 export function extraSwitchesForProfile(profile) {
   if (profile === 'standard') return ADDITIONAL_SWITCHES;
-  return flattenGroups(LOCAL_SWITCH_GROUPS);
+  if (profile === 'localClone') return flattenGroups(LOCAL_SWITCH_GROUPS);
+  return [];
 }
 
 /** 查找某方案下的开关条目 */
@@ -312,19 +349,37 @@ export function nextSwitchState(profile, flags, extFlags, id, on) {
     if (!on && id === 'TLSSC_331') next = next & ~LOCAL_FLAG_MAP.TLSSC_331_NR & 0xff;
     return { flags: next, extFlags: extBase };
   }
-  const bit = V3_FLAG_MAP[id];
-  if (bit == null) throw new Error(`未知开关 ${id}`);
-  const invert = id === 'GOG';
-  let next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
-  if (on) {
-    for (const [a, b] of EXCLUSIVE) {
-      const other = id === a ? b : id === b ? a : null;
-      if (!other) continue;
-      const ob = V3_FLAG_MAP[other];
-      if (ob) next = next & ~ob & 0xff;
+  if (profile === 'standard') {
+    const bit = V3_FLAG_MAP[id];
+    if (bit == null) throw new Error(`未知开关 ${id}`);
+    const invert = id === 'GOG';
+    let next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
+    if (on) {
+      for (const [a, b] of EXCLUSIVE) {
+        const other = id === a ? b : id === b ? a : null;
+        if (!other) continue;
+        const ob = V3_FLAG_MAP[other];
+        if (ob) next = next & ~ob & 0xff;
+      }
     }
+    return { flags: next, extFlags: 0 };
   }
-  return { flags: next, extFlags: 0 };
+  // 未识别固件类型：只允许基础五项，只改自己的位，不碰未知的高级位。
+  const bit = BASIC_FLAG_MAP[id];
+  if (bit == null) throw new Error(`当前未识别固件类型，不能写入 ${id}`);
+  const invert = id === 'GOG';
+  const next = on
+    ? (invert ? base & ~bit : base | bit) & 0xff
+    : (invert ? base | bit : base & ~bit) & 0xff;
+  return { flags: next, extFlags: extBase };
+}
+
+/** 全部关闭目标：基础模式位 0x08/0x10 始终保留；0x80 仅 V3 方案会清 */
+export function allOffFlags(profile, flags) {
+  const base = Number(flags || 0) & 0xff;
+  if (profile === 'standard') return base & 0x18;
+  if (profile === 'localClone') return base & 0x98;
+  return base & 0xf8; // unknown：只清基础 0x01/0x02/0x04，保留未知高级位
 }
 
 /** 兼容旧调用：默认按 V3 固件方案的 flags 规则计算 */

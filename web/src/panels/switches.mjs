@@ -1,17 +1,17 @@
 // web/src/panels/switches.mjs —— 「辅助功能开关」面板。
 // 移植自 XiaoteBox/UI/ContentView+Switches.swift：
-//   方案切换器 → 头卡（读取 / 全部关闭）→ 基础开关卡 → 方案专属高级功能卡。
+//   头卡（读取 / 全部关闭）→ 基础开关卡（两套固件通用）→ 高级功能卡（自动识别/手动选择方案）。
 // 数据一律来自 ctx.state；写操作只经 ctx.act。
 
 import {
   SWITCH_PROFILES,
-  DEFAULT_SWITCH_PROFILE,
   profileTitle,
   EXT_FLAG,
   LOCAL_FLAG_MAP,
   localSupportsExt,
 } from '../data.mjs';
 import {
+  currentProfile,
   isSwitchRecognized,
   isSwitchOnState,
   isLocalSwitchUnsupported,
@@ -48,7 +48,13 @@ function isReady(state) {
 }
 
 function profileOf(state) {
-  return (state.switches && state.switches.profile) || DEFAULT_SWITCH_PROFILE;
+  return currentProfile(state);
+}
+
+function reservedLabel(state) {
+  const reserved = state.switches && state.switches.status && state.switches.status.reserved;
+  const value = reserved != null ? reserved : 0;
+  return `0x${Number(value).toString(16).padStart(2, '0').toUpperCase()}`;
 }
 
 function switchItemForProfile(item, profile) {
@@ -176,32 +182,58 @@ function busyNotes(ctx) {
 function profileSwitcher(ctx) {
   const h = ctx.h;
   const state = ctx.state;
+  const sw = state.switches;
   const profile = profileOf(state);
+  const mode = sw.profileMode || 'auto';
   const busy = switchBusy(state);
   const disabled = state.connection.status === 'ready' && busy;
-  const buttons = SWITCH_PROFILES.map((p) =>
+  const autoActive = mode === 'auto';
+  const buttons = [
     h.btn({
-      label: p.title,
-      kind: profile === p.id ? 'primary' : 'secondary',
-      testid: `switch-profile-${p.id}`,
+      label: '自动',
+      kind: autoActive ? 'primary' : 'secondary',
+      testid: 'switch-profile-auto',
       action: 'set-profile',
       disabled,
-      extra: `data-profile="${p.id}" aria-pressed="${profile === p.id ? 'true' : 'false'}"`,
+      extra: `data-profile="auto" aria-pressed="${autoActive ? 'true' : 'false'}"`,
     }),
-  ).join('');
-  const hint =
-    profile === 'localClone'
-      ? '当前：标准固件开关。0x20 / 0x40 / 0x80 及扩展位与 V3固件方案不同；高级项按盒子固件报告的能力开放。'
-      : '当前：V3固件开关。EAP 与召唤解锁为实验性功能，按盒子实际回读显示。';
-  return `<div class="stack"><div class="btn-row" role="group" aria-label="开关方案">${buttons}</div><p class="muted">${h.esc(
+    ...SWITCH_PROFILES.map((p) => {
+      const active = mode === 'manual' && sw.manualProfile === p.id;
+      return h.btn({
+        label: p.title,
+        kind: active ? 'primary' : 'secondary',
+        testid: `switch-profile-${p.id}`,
+        action: 'set-profile',
+        disabled,
+        extra: `data-profile="${p.id}" aria-pressed="${active ? 'true' : 'false'}"`,
+      });
+    }),
+  ].join('');
+  let hint;
+  if (state.connection.status !== 'ready') {
+    hint = '连接并读取后自动识别固件类型；基础五项通用，此处仅切换高级功能。';
+  } else if (mode === 'manual') {
+    hint = `手动选择：${profileTitle(profile)}（仅影响高级功能；基础五项通用）。`;
+  } else if (profile === 'localClone') {
+    hint = `已自动识别：标准固件（reserved=${reservedLabel(state)}）。基础五项通用，此处仅切换高级功能。`;
+  } else if (profile === 'standard') {
+    hint = `已自动识别：V3固件（reserved=${reservedLabel(state)}）。基础五项通用，此处仅切换高级功能。`;
+  } else {
+    hint = `无法自动识别固件类型（reserved=${reservedLabel(state)}）。为安全起见仅显示基础五项；请手动选择高级功能方案。`;
+  }
+  return `<div class="stack"><div class="btn-row" role="group" aria-label="高级功能方案">${buttons}</div><p class="muted" data-testid="switch-profile-hint">${h.esc(
     hint,
   )}</p></div>`;
 }
 
 function allOffConfirmMessage(profile) {
-  return profile === 'localClone'
-    ? '将写入已识别的功能开关并逐项回读确认；绿灯续行、高速自动暂停与转向灯拨杆类型保持原状态。结果以盒子回读为准。'
-    : '将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。';
+  if (profile === 'localClone') {
+    return '将写入已识别的功能开关并逐项回读确认；绿灯续行、高速自动暂停与转向灯拨杆类型保持原状态。结果以盒子回读为准。';
+  }
+  if (profile === 'standard') {
+    return '将写入已识别的功能开关并逐项回读确认；绿灯续行与高速自动暂停保持原状态。结果以盒子回读为准。';
+  }
+  return '将关闭已识别的基础功能开关并逐项回读确认；未识别的高级功能位保持原状态。结果以盒子回读为准。';
 }
 
 function switchConfirmCard(ctx, canBulk, pending) {
@@ -236,8 +268,8 @@ function headerCard(ctx, ready) {
 
   const meta = ready
     ? `<div class="grid">${h.kv('通道', CHANNEL_LABELS[sw.channel] || '未知')}${h.kv(
-        '开关方案',
-        profileTitle(profile),
+        '高级方案',
+        profile === 'unknown' ? '未识别' : profileTitle(profile),
       )}</div>`
     : '';
 
@@ -264,7 +296,6 @@ function headerCard(ctx, ready) {
     `<div class="btn-row">${badge}</div>`,
     meta,
     `<p class="muted">小特盒子原有功能不受影响；不同车型及车机软件版本可能存在差异，不保证所有车辆的功能均可用。</p>`,
-    profileSwitcher(ctx),
     `<div class="btn-row">${h.btn({
       label: sw.isReading ? '正在读取…' : '读取当前开关',
       kind: 'primary',
@@ -303,24 +334,30 @@ function extraCard(ctx, ready) {
   const h = ctx.h;
   const profile = profileOf(ctx.state);
   const rows = [];
+  let title = '高级功能（未识别固件类型）';
   if (profile === 'localClone') {
+    title = '标准固件高级功能';
     const groups = ctx.localSwitchGroups || [];
     for (const g of groups) {
       rows.push(switchRowHtml(ctx, g.main, ready));
       for (const item of g.additions || []) rows.push(switchRowHtml(ctx, item, ready));
     }
-    return h.card({
-      title: '标准固件高级功能',
-      testid: 'switch-card-extra',
-      body: rows.join(''),
-    });
+  } else if (profile === 'standard') {
+    title = 'V3固件高级功能';
+    const items = ctx.additionalSwitches || [];
+    for (const item of items) rows.push(switchRowHtml(ctx, item, ready));
+  } else {
+    rows.push(
+      h.note(
+        '未识别固件类型：为安全起见暂不显示高级开关。请在上方手动选择「标准固件」或「V3固件」；基础五项始终可用。',
+        'warn',
+      ),
+    );
   }
-  const items = ctx.additionalSwitches || [];
-  for (const item of items) rows.push(switchRowHtml(ctx, item, ready));
   return h.card({
-    title: 'V3固件高级功能',
+    title,
     testid: 'switch-card-extra',
-    body: rows.join(''),
+    body: profileSwitcher(ctx) + rows.join(''),
   });
 }
 
@@ -333,13 +370,16 @@ export function render(ctx) {
   parts.push(`<div class="panel" data-testid="switches.content">`);
   if (!ready) parts.push(h.note('请先在「连接」里连上盒子', 'warn'));
   parts.push(headerCard(ctx, ready));
+  parts.push(`<p class="muted" data-testid="switch-basic-note">基础五项为两种固件通用，不随高级功能方案切换。</p>`);
   parts.push(...ctx.switchGroups.map((g) => groupCard(ctx, g, ready)));
   parts.push(extraCard(ctx, ready));
   parts.push(
     `<p class="muted">${
       profile === 'localClone'
         ? '标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。'
-        : '功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。'
+        : profile === 'standard'
+          ? 'V3固件高级功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。'
+          : '固件类型未识别时仅开放基础五项；高级功能需手动选择方案后才会显示和写入。'
     }</p>`,
     `</div>`,
   );

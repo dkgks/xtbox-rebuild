@@ -12,9 +12,10 @@
 
 import {
   nextSwitchState,
+  allOffFlags,
+  resolveSwitchProfile,
   localSupportsExt,
   localExtFromReserved,
-  DEFAULT_SWITCH_PROFILE,
 } from './data.mjs';
 import { loadFirmwareBytes, verifyFirmware } from './fwbytes.mjs';
 
@@ -270,6 +271,7 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
       n.switches.extFlags = 0;
       n.switches.intentExtFlags = 0;
+      n.switches.profile = 'unknown';
     });
     log(
       `已连接 ${(device && device.name) || '未命名盒子'}${
@@ -317,6 +319,7 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
             n.switches.isVr4 = !!(ver && ver.ok && ver.isVr4);
             n.switches.extFlags = 0;
             n.switches.intentExtFlags = 0;
+            n.switches.profile = 'unknown';
           });
           log(`已重新连上盒子${ver && ver.ok && ver.text ? `，当前固件 ${ver.text}` : ''}`);
           try {
@@ -363,8 +366,13 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       const flags = r.flags & 0xff;
       const status = r.status ? { ...r.status } : null;
       if (status && status.reserved == null) status.reserved = 0;
-      const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
+      const channel = link === 'covert' ? 'covert' : 'legacy';
       const reserved = status && status.reserved != null ? status.reserved : 0;
+      const prev = getState();
+      const profile = resolveSwitchProfile({
+        ...prev,
+        switches: { ...prev.switches, status, channel },
+      });
       const useExt = profile === 'localClone' && localSupportsExt(reserved);
       const extFlags = useExt ? localExtFromReserved(reserved) : 0;
       setState((n) => {
@@ -373,11 +381,14 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
         n.switches.extFlags = extFlags;
         n.switches.intentExtFlags = extFlags;
         n.switches.status = status;
-        n.switches.channel = link === 'covert' ? 'covert' : 'legacy';
+        n.switches.channel = channel;
+        n.switches.profile = profile;
         n.switches.r79Unlocked = !!r.licensed;
       });
       log(
-        `开关状态 0x${flags.toString(16).padStart(2, '0')}（${link === 'covert' ? '隐藏通道' : '旧版通道'}）`,
+        `开关状态 0x${flags.toString(16).padStart(2, '0')}（${link === 'covert' ? '隐藏通道' : '旧版通道'}），高级功能方案：${
+          profile === 'localClone' ? '标准固件' : profile === 'standard' ? 'V3固件' : '未识别'
+        }（reserved=0x${reserved.toString(16).padStart(2, '0').toUpperCase()}）`,
       );
       return { ...r, status, extFlags };
     } finally {
@@ -390,9 +401,9 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
 
   async function writeSwitch(id, on) {
     const sess = requireSession();
-    const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
     // 写前先读取设备最新状态，不拿本地缓存当目标基准
     const before = await readSwitches();
+    const profile = resolveSwitchProfile(getState());
     const cur = before.flags & 0xff;
     const curExt = before.extFlags != null ? before.extFlags : getState().switches.extFlags || 0;
     const reserved = before.status && before.status.reserved != null ? before.status.reserved : 0;
@@ -425,13 +436,13 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
 
   async function allOff() {
     const sess = requireSession();
-    const profile = getState().switches.profile || DEFAULT_SWITCH_PROFILE;
-    // 先读最新 flags：标准固件保留 0x08/0x10/0x80 并清空扩展字节；V3 固件保留 0x08/0x10
+    // 先读最新 flags：标准固件保留 0x08/0x10/0x80 并清空扩展字节；V3 固件保留 0x08/0x10；未识别时只清基础 0x01/0x02/0x04
     const before = await readSwitches();
+    const profile = resolveSwitchProfile(getState());
     const cur = before.flags & 0xff;
     const reserved = before.status && before.status.reserved != null ? before.status.reserved : 0;
     const useExt = profile === 'localClone' && localSupportsExt(reserved);
-    const target = profile === 'localClone' ? cur & 0x98 : cur & 0x18;
+    const target = allOffFlags(profile, cur);
     const targetExt = useExt ? 0 : null;
     await readSettingsOnce();
     await writeSwitchState(sess, target, targetExt, link);
@@ -439,7 +450,9 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
       `已写入全部关闭（${
         profile === 'localClone'
           ? '保留绿灯续行、高速自动暂停与转向灯拨杆类型'
-          : '保留绿灯续行与高速自动暂停'
+          : profile === 'standard'
+            ? '保留绿灯续行与高速自动暂停'
+            : '仅关闭基础开关，未识别的高级位保持原状态'
       }，flags 0x${target.toString(16).padStart(2, '0')}）`,
     );
     const after = await readSwitches();

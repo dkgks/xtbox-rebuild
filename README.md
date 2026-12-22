@@ -65,7 +65,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | 能力 | 说明 |
 | --- | --- |
 | **蓝牙连接** | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
-| **两套功能开关方案** | 开关页可切换「标准固件」（5 基础 + 红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤，默认）与「V3固件」（5 基础 + EAP/召唤，实验性）；按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
+| **两套高级功能开关方案（自动识别 + 手动兜底）** | 基础五项（转向灯变道 / 红绿灯自动启停 / 辅助提醒处理 / 绿灯续行 / 高速自动暂停）为两套固件通用、始终显示，不随方案切换；高级区自动识别：读取到标准固件能力位 `(reserved & 0xA0) == 0x80` 时切到「标准固件」（红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤 + 扩展字节），识别不到时保守只显示基础五项并可手动选择「标准固件」或「V3固件」。V3 固件实际报告 `reserved=0x00`，无法与旧固件正向区分，因此不会自动切到 V3，需手动选择后才显示 EAP/召唤（实验性）。按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
 | **OTA 刷写** | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
 | **内置固件** | **5 个主固件 + 9 个归档固件**（合计 791,348 B）随包分发；主列表只保留 V3 固件和本地克隆 4 个固件，旧固件统一收进「归档固件」入口，每个都过长度 / CRC32 / md5t 三重校验 |
 | **导入本地固件** | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
@@ -78,7 +78,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 <table>
 <tr>
 <td width="25%" align="center"><img src="docs/assets/screenshots/01-连接.jpg" alt="连接"><br><sub><b>连接</b><br>扫描、自动连接、设备信息</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>七项功能位读写，写后回读</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关"><br><sub><b>开关</b><br>基础五项 + 高级开关，写后回读</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件"><br><sub><b>固件</b><br>5 主固件 + 归档 + 本机导入</sub></td>
 <td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="诊断"><br><sub><b>诊断</b><br>中文事件与原始收发分层</sub></td>
 </tr>
@@ -201,7 +201,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 | --- | --- |
 | `BLE_REPLY_REGRESSION` | 应答配对、路由、序列化、断线、过期 token、恰好一次 |
 | `LOG_SUMMARY_REGRESSION` | 日志归并、分层、跟随与暂停（79 例 / 403 断言） |
-| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`（10,742+ 断言） |
+| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`；含自动识别（标准固件能力位 → 标准固件方案）与保守回退（`reserved=0x00` 仅基础五项、不写未知高级位、手动选择与恢复自动）（10,742+ 断言） |
 | `V3_FIRMWARE_REGRESSION` | V3 能力确认：用户声明后按位点亮 EAP/召唤，**不发查询/设置/激活指令**；隐道与 v5 双通道、版本变化、读失败重连、与 OTA 复位互锁（18 例） |
 | `SWITCH_RULES_REGRESSION` | 开关互斥规则；59 例覆盖 135,424 组纯目标态（353,860 断言） |
 | `OPERATION_FEEDBACK_REGRESSION` | 操作结果反馈：回读不符、读失败、旧任务跨会话（4 例） |
@@ -228,6 +228,7 @@ v2.0.27 构建自 `3a651c0`，2.0 (27)。相对 `v2.0.26.3`（`ccb59e8`）的变
 诚实列出来，动手前先看。[已知未修问题](docs/已知未修问题.md) 里有完整清单和追踪链接，这里只挑要紧的：
 
 - **真机未覆盖**：实机签名安装、真机蓝牙连接与刷写效果、iOS 27 及更高版本，都没验证过。所有「已通过」只对应文中写明的构建与模拟器设备，不构成真机结论。
+- **固件类型自动识别只正向识别标准固件**：对内置固件的分析确认 V3 固件状态页 `reserved` 恒为 `0x00`，与旧固件相同，无法可靠区分；按保守策略，V3 固件不会被自动识别，连接后只显示基础五项，需要在高级区手动选择「V3固件」后才显示 EAP/召唤。
 - **帧校验和目前只观察不拦**：`XTFrame.checksumEnforcement` 默认 `.observe` —— 校验和算出来会累计计数并在诊断页显示「接收帧校验和不符」，但**不丢帧**。要翻成 `.enforce` 需要一次真机完整日志且该项为 0（[#2](https://github.com/yige5d/XTBox-refresh/issues/2)）。
 - 其余审查发现已全部收口并关闭：[#1](https://github.com/yige5d/XTBox-refresh/issues/1) OTA 未定义应答、[#3](https://github.com/yige5d/XTBox-refresh/issues/3) push 不跑回归、[#4](https://github.com/yige5d/XTBox-refresh/issues/4) IPA 内固件逐文件哈希、[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只看大小、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试字号未证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 其余卫生项；现只剩上面第 2 条在观察期。
 
