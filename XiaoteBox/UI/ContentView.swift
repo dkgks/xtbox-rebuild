@@ -124,7 +124,7 @@ struct ContentView: View {
     // The source site's card hierarchy is visual only. Every item keeps its own switch ID.
     static let standardSwitchGroups: [SwitchGroup] = [
         .init(main: .init(id: "AP_293", label: "AP 自动变道",
-                          description: "标准 AP 激活期间，打转向灯拨杆到底即可自动变道；开启时会自动关闭 EAP 界面层级注入",
+                          description: "标准 AP 激活期间，打转向灯拨杆到底即可自动变道",
                           localCloneDescription: "标准 AP 激活期间，打转向灯拨杆到底即可自动变道")),
         .init(main: .init(id: "TLSSC_3FD", label: "红绿灯自动启停",
                           description: "AP 激活期间支持红绿灯自动识别启停"),
@@ -141,7 +141,7 @@ struct ContentView: View {
 
     static let additionalSwitches: [SwitchItem] = [
         .init(id: "EAP", label: "EAP 界面层级注入",
-              description: "启用界面层级注入与自动泊车；开启时会自动关闭 AP 自动变道。",
+              description: "启用界面层级注入与自动泊车。",
               experimental: true),
         .init(id: "SUMMON", label: "召唤解锁",
               description: "单独控制召唤解锁，实际效果取决于当前固件与车辆条件。",

@@ -313,8 +313,8 @@ final class FirmwarePopupUITests: XCTestCase {
         try require("V3 firmware profile hides standard firmware advanced cards") {
             !local331.exists && !localBlinker.exists && !localSummon.exists
         }
-        try require("AP and EAP explain reciprocal automatic close") {
-            apAutoClose.exists && eapAutoClose.exists
+        try require("AP and EAP descriptions no longer claim automatic close") {
+            !apAutoClose.exists && !eapAutoClose.exists
         }
         XCTAssertFalse(app.images.matching(identifier: "lightbulb.fill").firstMatch.exists,
                        "The feature notice no longer displays a lightbulb icon")

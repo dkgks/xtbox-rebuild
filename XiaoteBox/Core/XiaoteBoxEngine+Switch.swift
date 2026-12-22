@@ -56,44 +56,16 @@ extension XiaoteBoxEngine {
         return isInverted(key) ? (flags & mask) == 0 : (flags & mask) != 0
     }
 
-    /// Pure bit operations remain independent of device recognition; AP/EAP enables also clear their opposite bit.
+    /// 纯位操作：只改请求位，不联动其它位（AP 与 EAP 可同时开启）。
     static func switchTarget(_ flags: UInt8, _ key: String, on desiredOn: Bool) -> UInt8? {
         guard let mask = flagMask(key) else { return nil }
         return switchTarget(flags, mask: mask, on: desiredOn != isInverted(key))
     }
 
-    private static func hasAPConflict(_ flags: UInt8) -> Bool {
-        let pair = XTO.flag293 | XTO.flagUSRegions
-        return flags & pair == pair
-    }
-
-    /// Mutual exclusion is enforced by closing the opposite bit when either side is enabled.
-    private static func automaticallyClosedAPOrEAP(from oldFlags: UInt8, to target: UInt8) -> String? {
-        let ap = XTO.flag293
-        let eap = XTO.flagUSRegions
-        if oldFlags & eap != 0, target & eap == 0, target & ap != 0 {
-            return "EAP 界面层级注入"
-        }
-        if oldFlags & ap != 0, target & ap == 0, target & eap != 0 {
-            return "AP 自动变道"
-        }
-        return nil
-    }
-
-    /// Setting AP or EAP ON closes the other feature; bulk masks that request both remain invalid.
+    /// 直接位掩码写入：只改掩码内位，不联动其它位。
     static func switchTarget(_ flags: UInt8, mask: UInt8, on: Bool) -> UInt8? {
         guard mask != 0 else { return nil }
-        var target = on ? flags | mask : flags & ~mask
-        let ap = XTO.flag293
-        let eap = XTO.flagUSRegions
-        if on {
-            let opensAP = mask & ap != 0
-            let opensEAP = mask & eap != 0
-            guard !(opensAP && opensEAP) else { return nil }
-            if opensAP { target &= ~eap }
-            if opensEAP { target &= ~ap }
-        }
-        return hasAPConflict(target) ? nil : target
+        return on ? flags | mask : flags & ~mask
     }
 
     /// 全部关闭精确保留 0x08 / 0x10；EAP、召唤及其它位全部清除。
@@ -250,10 +222,6 @@ extension XiaoteBoxEngine {
         return (targetFlags, extFlags)
     }
 
-    private func reportAPConflict() {
-        ble?.log("AP 自动变道与 EAP 互斥：本次请求无效（不可同时开启两项；现有冲突时先关闭一项）")
-    }
-
     // MARK: 逐项识别（界面与用户操作入口共用）
 
     /// 完整 XT40 状态同步后：基础五项始终开放；高级位按生效方案开放。
@@ -376,13 +344,6 @@ extension XiaoteBoxEngine {
         guard let ble, ble.state == .ready, status != nil, !swBusy else {
             return .failure("状态未同步或已有开关操作进行中")
         }
-        if switchProfile == .standard {
-            guard !Self.hasAPConflict(target) else {
-                reportAPConflict()
-                return .failure("AP 与 EAP 不能同时开启；请一次仅开启一项")
-            }
-        }
-        let previousFlags = flags
         let id = UUID()
         let session = connectionID
         writeRequestID = id
@@ -410,16 +371,12 @@ extension XiaoteBoxEngine {
             guard session == connectionID, writeRequestID == id else { return .stale }
             let extMatched = targetExtFlags.map { extFlags == $0 } ?? true
             if flags == target && extMatched {
-                let closureNote = switchProfile == .standard
-                    ? Self.automaticallyClosedAPOrEAP(from: previousFlags, to: target)
-                        .map { "已自动关闭 \($0)；" } ?? ""
-                    : ""
                 let message: String
                 if let targetExtFlags {
-                    message = closureNote + String(format: "回读一致，开关状态已确认（flags=0x%02X，ext=0x%02X）",
-                                                   flags, targetExtFlags)
+                    message = String(format: "回读一致，开关状态已确认（flags=0x%02X，ext=0x%02X）",
+                                     flags, targetExtFlags)
                 } else {
-                    message = closureNote + String(format: "回读一致，开关状态已确认（flags=0x%02X）", flags)
+                    message = String(format: "回读一致，开关状态已确认（flags=0x%02X）", flags)
                 }
                 ble.log(message)
                 return .success(message)
@@ -521,8 +478,7 @@ extension XiaoteBoxEngine {
             return
         }
         guard let target = Self.switchTarget(flags, id, on: desiredOn) else {
-            reportAPConflict()
-            setFeedback(.failure("AP 与 EAP 不能同时开启；请一次仅开启一项"), for: id, session: session)
+            setFeedback(.failure("该开关当前不可写入"), for: id, session: session)
             return
         }
         switch await applySwitches(target) {
@@ -577,10 +533,7 @@ extension XiaoteBoxEngine {
         }
         guard await refreshState(switchSession: session), session == connectionID,
               bit & ~recognizedSwitchMask == 0 else { return }
-        guard let target = Self.switchTarget(flags, mask: bit, on: on) else {
-            reportAPConflict()
-            return
-        }
+        guard let target = Self.switchTarget(flags, mask: bit, on: on) else { return }
         await applySwitches(target)
     }
 }

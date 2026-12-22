@@ -370,7 +370,6 @@ export function render(ctx) {
   parts.push(`<div class="panel" data-testid="switches.content">`);
   if (!ready) parts.push(h.note('请先在「连接」里连上盒子', 'warn'));
   parts.push(headerCard(ctx, ready));
-  parts.push(`<p class="muted" data-testid="switch-basic-note">基础五项为两种固件通用，不随高级功能方案切换。</p>`);
   parts.push(...ctx.switchGroups.map((g) => groupCard(ctx, g, ready)));
   parts.push(extraCard(ctx, ready));
   parts.push(

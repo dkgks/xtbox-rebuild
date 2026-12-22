@@ -3,7 +3,7 @@
 // 两件事：
 //   A. 预检口径：用真实的全部内置固件字节，逐项核对 fw/manifest.json 的声明；
 //   B. 传输适配：用假的 BLE / OTA 走一遍连接、读开关、写开关、全部关闭、刷写、断线，
-//      验证状态机与「反向位 / 互斥 / 读回」这些容易写错的细节。
+//      验证状态机与「反向位 / 位独立性 / 读回」这些容易写错的细节。
 
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -224,7 +224,7 @@ function newStore(extra = {}, depsExtra = {}) {
   ok('写后回读刷新状态', store.getState().switches.flags === call.flags);
 }
 
-// B5. V3 固件方案：开 EAP 与 AP_293 互斥；标准固件方案不暴露 EAP
+// B5. V3 固件方案：开 EAP 不改 AP_293（两者可同时开启）；标准固件方案不暴露 EAP
 {
   const { store, fake } = newStore({ flags: FLAG.AP_293 });
   await store.actions.connect();
@@ -235,7 +235,7 @@ function newStore(extra = {}, depsExtra = {}) {
   store.actions.setSwitchProfile('standard');
   await store.actions.toggleSwitch('EAP', true);
   const call = fake.calls.write[fake.calls.write.length - 1];
-  ok('V3 固件方案开 EAP 同时清 AP_293', (call.flags & FLAG.AP_293) === 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
+  ok('V3 固件方案开 EAP 保留 AP_293', (call.flags & FLAG.AP_293) !== 0 && (call.flags & FLAG.EAP) !== 0, '0x' + call.flags.toString(16));
 }
 
 // B6. 全部关闭：保留 0x08 / 0x10 当前位，不写 0x00
@@ -439,7 +439,7 @@ function newProtocolStore(opts = {}) {
   ok('标准固件全部关闭有对应成功文案', s.switches.lastFeedback && s.switches.lastFeedback.kind === 'ok' && /转向灯拨杆类型/.test(s.switches.lastFeedback.text));
 }
 
-// B8c. 标准固件全部关闭保留 0x98；能力缺失时高级开关不可写；切到 V3 方案恢复 EAP/AP 互斥
+// B8c. 标准固件全部关闭保留 0x98；能力缺失时高级开关不可写；切到 V3 方案后各开关只改自身位
 {
   const { store, fake } = newProtocolStore({ flags: 0xff, reserved: 0x9c, extFlags: 0x03 });
   await store.actions.connect();
@@ -475,7 +475,7 @@ function newProtocolStore(opts = {}) {
   ok('切换到 V3 固件方案', store.actions.setSwitchProfile('standard') === true);
   ok('V3 方案不保留标准固件扩展字节', store.getState().switches.extFlags === 0);
   await store.actions.toggleSwitch('EAP', true);
-  ok('V3 方案开 EAP 清 AP_293', fake.getFlags() === 0x20);
+  ok('V3 方案开 EAP 保留 AP_293', fake.getFlags() === 0x21);
   await store.actions.allOff();
   ok('V3 方案全部关闭保留 0x18 规则', (fake.getFlags() & 0xe7) === 0);
 }

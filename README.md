@@ -203,7 +203,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 | `LOG_SUMMARY_REGRESSION` | 日志归并、分层、跟随与暂停（79 例 / 403 断言） |
 | `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`；含自动识别（标准固件能力位 → 标准固件方案）与保守回退（`reserved=0x00` 仅基础五项、不写未知高级位、手动选择与恢复自动）（10,742+ 断言） |
 | `V3_FIRMWARE_REGRESSION` | V3 能力确认：用户声明后按位点亮 EAP/召唤，**不发查询/设置/激活指令**；隐道与 v5 双通道、版本变化、读失败重连、与 OTA 复位互锁（18 例） |
-| `SWITCH_RULES_REGRESSION` | 开关互斥规则；59 例覆盖 135,424 组纯目标态（353,860 断言） |
+| `SWITCH_RULES_REGRESSION` | 开关位规则（只改目标位，AP/EAP 可同时开启）；59 例覆盖 135,424 组纯目标态（353,860 断言） |
 | `OPERATION_FEEDBACK_REGRESSION` | 操作结果反馈：回读不符、读失败、旧任务跨会话（4 例） |
 | `OTA_REGRESSION` | 包接受/拒绝、**未定义应答**、超时、断线收尾（19 例） |
 | `AUTO_FLASH_CLEANUP_REGRESSION` | 自动刷写收尾：传输代际替换、换设备、延时器失效、失败后重试、普通读取与延时交叠（54 例 / 244 断言） |

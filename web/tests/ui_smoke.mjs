@@ -281,9 +281,8 @@ for (const f of st.firmware.local) {
   else fails.push('仍存在已移除的专属固件确认 UI');
   if (out.switches.includes('data-testid="switch-confirm-card"')) pass += 1;
   else fails.push('标准固件风险开关确认卡未渲染');
-  if (out.switches.includes('data-testid="switch-basic-note"')
-      && out.switches.includes('基础五项为两种固件通用')) pass += 1;
-  else fails.push('基础五项通用说明未渲染');
+  if (!out.switches.includes('基础功能（标准固件') && !out.switches.includes('基础五项为两种固件通用')) pass += 1;
+  else fails.push('基础功能通用说明文案仍被渲染');
   if (outUnknown.switches.includes('无法自动识别固件类型') && outUnknown.switches.includes('reserved=0x00')
       && !outUnknown.switches.includes('feature-switch-TLSSC_331')
       && !outUnknown.switches.includes('feature-switch-EAP')

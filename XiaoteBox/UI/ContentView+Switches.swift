@@ -71,14 +71,6 @@ extension ContentView {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("switches.header-card")
 
-                Text("基础功能（标准固件 / V3固件通用）")
-                    .font(.headline).foregroundStyle(Theme.text)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 4)
-                Text("基础五项为两种固件通用，不随高级功能方案切换。")
-                    .font(.footnote).foregroundStyle(Theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
                 ForEach(Self.standardSwitchGroups) { group in
                     switchCard(group)
                 }
