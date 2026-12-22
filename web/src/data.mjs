@@ -211,7 +211,7 @@ export const LOCAL_SWITCH_GROUPS = [
     additions: [
       {
         id: 'TLSSC_331_NR',
-        label: '↳ 上电免重启补发',
+        label: '上电免重启补发',
         description:
           '下次上电/唤醒时使用缓存数据短窗抢先补发；需先开启上方的「红绿灯防封恢复」才生效；仅用于辅助减少概率，即使开启仍会有几率触发车机重启，无法完全避免',
         inlineTip:
@@ -237,7 +237,7 @@ export const LOCAL_SWITCH_GROUPS = [
     additions: [
       {
         id: 'AB_STALKLESS',
-        label: '↳ 转向灯拨杆类型',
+        label: '转向灯拨杆类型',
         description:
           '请按实际车型选择：有物理转向拨杆（老款 Model 3/Y、焕新 Model Y、Model Y L、加装标准拨杆的焕新 3）选「有拨杆」；原厂方向盘按键转向（无拨杆焕新 Model 3）选「无拨杆」',
         offLabel: '有拨杆',

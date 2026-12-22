@@ -67,6 +67,7 @@ function diagnosticsCard(ctx) {
   const flagRows = [];
   const flags = st.flags != null ? st.flags : state.switches.flags || 0;
   flagRows.push(kv('固件 flags', hex(flags), { mono: true }));
+  flagRows.push(kv('固件 reserved', hex(st.reserved || 0), { mono: true }));
 
   const bits = st.flagsBits || {};
   for (const [key, label] of FLAG_ROWS) {

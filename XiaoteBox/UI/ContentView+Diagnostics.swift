@@ -21,6 +21,7 @@ extension ContentView {
                     detailRow("状态同步", value: engine.status == nil ? "未同步" : "已同步")
                     detailRow("读取通道", value: diagnosticChannelText)
                     detailRow("固件 flags", value: engine.status == nil ? "未读取" : String(format: "0x%02X", engine.flags))
+                    detailRow("固件 reserved", value: engine.status.map { String(format: "0x%02X", $0.reserved) } ?? "未读取")
                     detailRow("3FD 设位计数", value: engine.status.map { "\($0.inj3fdSet)" } ?? "未读取")
                     detailRow("3FD 清位计数", value: engine.status.map { "\($0.inj3fdClear)" } ?? "未读取")
                     Text("计数来自盒子状态页，用于观察回读结果，不代表车辆功能已经通过实车验证。")

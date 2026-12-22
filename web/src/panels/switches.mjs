@@ -51,12 +51,6 @@ function profileOf(state) {
   return currentProfile(state);
 }
 
-function reservedLabel(state) {
-  const reserved = state.switches && state.switches.status && state.switches.status.reserved;
-  const value = reserved != null ? reserved : 0;
-  return `0x${Number(value).toString(16).padStart(2, '0').toUpperCase()}`;
-}
-
 function switchItemForProfile(item, profile) {
   if (profile === 'localClone' && item.localCloneDescription) {
     return { ...item, description: item.localCloneDescription };
@@ -211,15 +205,17 @@ function profileSwitcher(ctx) {
   ].join('');
   let hint;
   if (state.connection.status !== 'ready') {
-    hint = '连接并读取后自动识别固件类型；基础五项通用，此处仅切换高级功能。';
+    hint = '连接并读取后自动识别固件类型。';
+  } else if (sw.isReading && mode !== 'manual') {
+    hint = '正在读取固件信息…';
   } else if (mode === 'manual') {
-    hint = `手动选择：${profileTitle(profile)}（仅影响高级功能；基础五项通用）。`;
+    hint = `手动选择：${profileTitle(profile)}。`;
   } else if (profile === 'localClone') {
-    hint = `已自动识别：标准固件（reserved=${reservedLabel(state)}）。基础五项通用，此处仅切换高级功能。`;
+    hint = '已自动识别：标准固件。';
   } else if (profile === 'standard') {
-    hint = `已自动识别：V3固件（reserved=${reservedLabel(state)}）。基础五项通用，此处仅切换高级功能。`;
+    hint = '已自动识别：V3固件。';
   } else {
-    hint = `无法自动识别固件类型（reserved=${reservedLabel(state)}）。为安全起见仅显示基础五项；请手动选择高级功能方案。`;
+    hint = '无法自动识别固件类型；请手动选择高级功能方案。';
   }
   return `<div class="stack"><div class="btn-row" role="group" aria-label="高级功能方案">${buttons}</div><p class="muted" data-testid="switch-profile-hint">${h.esc(
     hint,
@@ -346,13 +342,10 @@ function extraCard(ctx, ready) {
     title = 'V3固件高级功能';
     const items = ctx.additionalSwitches || [];
     for (const item of items) rows.push(switchRowHtml(ctx, item, ready));
-  } else {
-    rows.push(
-      h.note(
-        '未识别固件类型：为安全起见暂不显示高级开关。请在上方手动选择「标准固件」或「V3固件」；基础五项始终可用。',
-        'warn',
-      ),
-    );
+  } else if (ctx.state.switches.isReading) {
+    rows.push(h.note('正在读取固件信息，读取完成后将自动识别高级功能方案。'));
+  } else if (ctx.state.connection.status === 'ready') {
+    rows.push(h.note('暂不显示高级开关，请在上方手动选择高级功能方案。', 'warn'));
   }
   return h.card({
     title,

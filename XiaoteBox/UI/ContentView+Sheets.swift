@@ -173,7 +173,9 @@ extension ContentView {
             if !archived.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
-                        withAnimation { showArchivedFirmware.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            showArchivedFirmware.toggle()
+                        }
                     } label: {
                         HStack {
                             sectionHeading("归档固件（\(archived.count)）")
