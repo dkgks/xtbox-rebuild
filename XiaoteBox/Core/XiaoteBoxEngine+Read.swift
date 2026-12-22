@@ -39,8 +39,8 @@ extension XiaoteBoxEngine {
         support = .unknown
         channel = .none
         switchSettings = nil
-        manualSwitchProfile = nil
-        switchProfile = .unknown
+        // 手动选择的高级功能方案跨重连保留；自动模式在状态清空后回到未识别。
+        switchProfile = manualSwitchProfile ?? .unknown
         readStage = "等待连接后读取开关状态"
         ble?.covertConfirmed = false
     }
