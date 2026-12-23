@@ -250,7 +250,10 @@ final class FirmwarePopupUITests: XCTestCase {
         capture("switch-header-and-actions")
 
         let content = app.scrollViews["switches.content"]
-        let profilePicker = app.segmentedControls["switch-profile-picker"]
+        let usesVerticalProfileOptions = variant == .ax3
+        let profilePicker: XCUIElement = usesVerticalProfileOptions
+            ? app.buttons["switch-profile-option-auto"]
+            : app.segmentedControls["switch-profile-picker"]
         try reveal(profilePicker, in: content)
         try require("Switch profile picker is reachable") {
             profilePicker.exists && profilePicker.isHittable
@@ -285,11 +288,20 @@ final class FirmwarePopupUITests: XCTestCase {
         capture("switch-unknown-basic-only")
 
         try reveal(profilePicker, in: content)
-        let standardFirmwareOption = profilePicker.buttons["标准固件"]
-        let v3Option = profilePicker.buttons["V3固件"]
-        let autoOption = profilePicker.buttons["自动"]
+        let standardFirmwareOption = usesVerticalProfileOptions
+            ? app.buttons["switch-profile-option-localClone"]
+            : profilePicker.buttons["标准固件"]
+        let v3Option = usesVerticalProfileOptions
+            ? app.buttons["switch-profile-option-standard"]
+            : profilePicker.buttons["V3固件"]
+        let autoOption = usesVerticalProfileOptions
+            ? app.buttons["switch-profile-option-auto"]
+            : profilePicker.buttons["自动"]
         try require("Advanced profile options exist") {
             autoOption.exists && standardFirmwareOption.exists && v3Option.exists
+        }
+        try require("Profile hint keeps raw reserved details out of the switches UI") {
+            self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reserved=")).firstMatch.exists == false
         }
         standardFirmwareOption.tap()
         try reveal(local331, in: content)
@@ -303,7 +315,7 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         capture("switch-standard-firmware")
 
-        try reveal(profilePicker, in: content)
+        try reveal(v3Option, in: content)
         v3Option.tap()
         try reveal(eap, in: content)
         try reveal(summon, in: content)
@@ -313,14 +325,14 @@ final class FirmwarePopupUITests: XCTestCase {
         try require("V3 firmware profile hides standard firmware advanced cards") {
             !local331.exists && !localBlinker.exists && !localSummon.exists
         }
-        try require("AP and EAP explain reciprocal automatic close") {
-            apAutoClose.exists && eapAutoClose.exists
+        try require("AP and EAP descriptions no longer claim automatic close") {
+            !apAutoClose.exists && !eapAutoClose.exists
         }
         XCTAssertFalse(app.images.matching(identifier: "lightbulb.fill").firstMatch.exists,
                        "The feature notice no longer displays a lightbulb icon")
         capture("switch-added-eap-summon")
 
-        try reveal(profilePicker, in: content)
+        try reveal(autoOption, in: content)
         autoOption.tap()
         try reveal(basicAP, in: content)
         try require("Returning to auto detection hides advanced cards while offline") {

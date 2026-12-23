@@ -200,14 +200,15 @@ struct DestructiveButtonStyle: ButtonStyle {
 }
 
 struct RowButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(configuration.isPressed ? Theme.card2.opacity(0.75) : Color.clear))
+                .fill(enabled && configuration.isPressed ? Theme.card2.opacity(0.75) : Color.clear))
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.99 : 1)
+            .opacity(!enabled ? 0.42 : (configuration.isPressed ? 0.72 : 1))
+            .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.99 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

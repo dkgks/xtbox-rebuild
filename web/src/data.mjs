@@ -143,7 +143,7 @@ export const SWITCH_GROUPS = [
       id: 'AP_293',
       label: 'AP 自动变道',
       description:
-        '标准 AP 激活期间，打转向灯拨杆到底即可自动变道；开启时会自动关闭 EAP 界面层级注入',
+        '标准 AP 激活期间，打转向灯拨杆到底即可自动变道',
       localCloneDescription: '标准 AP 激活期间，打转向灯拨杆到底即可自动变道',
     },
     additions: [],
@@ -185,7 +185,7 @@ export const ADDITIONAL_SWITCHES = [
   {
     id: 'EAP',
     label: 'EAP 界面层级注入',
-    description: '启用界面层级注入与自动泊车；开启时会自动关闭 AP 自动变道。',
+    description: '启用界面层级注入与自动泊车。',
     experimental: true,
   },
   {
@@ -211,7 +211,7 @@ export const LOCAL_SWITCH_GROUPS = [
     additions: [
       {
         id: 'TLSSC_331_NR',
-        label: '↳ 上电免重启补发',
+        label: '上电免重启补发',
         description:
           '下次上电/唤醒时使用缓存数据短窗抢先补发；需先开启上方的「红绿灯防封恢复」才生效；仅用于辅助减少概率，即使开启仍会有几率触发车机重启，无法完全避免',
         inlineTip:
@@ -237,7 +237,7 @@ export const LOCAL_SWITCH_GROUPS = [
     additions: [
       {
         id: 'AB_STALKLESS',
-        label: '↳ 转向灯拨杆类型',
+        label: '转向灯拨杆类型',
         description:
           '请按实际车型选择：有物理转向拨杆（老款 Model 3/Y、焕新 Model Y、Model Y L、加装标准拨杆的焕新 3）选「有拨杆」；原厂方向盘按键转向（无拨杆焕新 Model 3）选「无拨杆」',
         offLabel: '有拨杆',
@@ -289,9 +289,6 @@ export function switchItem(profile, id) {
   return allSwitches(profile).find((x) => x.id === id) || null;
 }
 
-/** 互斥规则（V3 固件方案）：开启 EAP 关 AP_293，反之亦然 */
-export const EXCLUSIVE = [['EAP', 'AP_293']];
-
 /** 诊断面板里的 diag / diag2 位名，取自 vendor decodeStatus */
 export const DIAG1 = [
   ['seen399', '收到 0x399'],
@@ -328,7 +325,7 @@ export function firmwareUrl(file) {
 
 /**
  * 按当前方案计算拨动后的 flags / 扩展字节。
- * 标准固件方案（本地克隆）支持扩展字节、依赖联动与 0x80；V3 固件方案保留 AP/EAP 互斥。
+ * 标准固件方案（本地克隆）支持扩展字节、依赖联动与 0x80；V3 固件方案各开关只改自身位。
  * 返回 null 表示依赖条件不满足（例如上电免重启补发需要先开父项）。
  */
 export function nextSwitchState(profile, flags, extFlags, id, on) {
@@ -353,15 +350,7 @@ export function nextSwitchState(profile, flags, extFlags, id, on) {
     const bit = V3_FLAG_MAP[id];
     if (bit == null) throw new Error(`未知开关 ${id}`);
     const invert = id === 'GOG';
-    let next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
-    if (on) {
-      for (const [a, b] of EXCLUSIVE) {
-        const other = id === a ? b : id === b ? a : null;
-        if (!other) continue;
-        const ob = V3_FLAG_MAP[other];
-        if (ob) next = next & ~ob & 0xff;
-      }
-    }
+    const next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
     return { flags: next, extFlags: 0 };
   }
   // 未识别固件类型：只允许基础五项，只改自己的位，不碰未知的高级位。

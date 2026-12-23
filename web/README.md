@@ -44,7 +44,7 @@ web/
 │  ├─ styles/tokens.css    CSS 变量（gen_tokens.py 生成，勿手改）
 │  ├─ styles/base.css      基础样式，颜色全部走 var(--xt-*)
 │  ├─ ui.mjs               小助手：转义 / 卡片 / 按钮 / 状态 / 键值 / 开关行 / 进度 / 输入
-│  ├─ data.mjs             文案与位表：FLAG、开关分组、互斥、诊断字段、固件清单地址
+│  ├─ data.mjs             文案与位表：FLAG、开关分组、诊断字段、固件清单地址
 │  ├─ state.mjs            状态树 + actions + mockTransport（模拟连接 / 读写 / 刷写）
 │  ├─ transport.mjs        真机传输：设备选择 / GATT 会话 / 读版本 / 读写开关 / 刷写事件映射
 │  ├─ fwbytes.mjs          固件字节取用与预检（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）

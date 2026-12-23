@@ -143,8 +143,9 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 最新发布 |
-| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 上一版 |
+| [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28) | `e078795` | run 51237048666 | 1,469,569 B | 最新发布 |
+| [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 上一版 |
+| [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 历史版本 |
 | [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 历史版本 |
 | [`v2.0.26.1`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.1) | `cde4a803` | run 48990736330 | 1,291,180 B | 历史版本 |
 | [`v2.0.26`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26) | `a5e3d324` | run 48939045097 | 1,160,007 B | 首个发布 |
@@ -201,12 +202,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 | --- | --- |
 | `BLE_REPLY_REGRESSION` | 应答配对、路由、序列化、断线、过期 token、恰好一次 |
 | `LOG_SUMMARY_REGRESSION` | 日志归并、分层、跟随与暂停（79 例 / 403 断言） |
-| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`；含自动识别（标准固件能力位 → 标准固件方案）与保守回退（`reserved=0x00` 仅基础五项、不写未知高级位、手动选择与恢复自动）（10,742+ 断言） |
+| `SWITCH_SYNC_REGRESSION` | 开关快照 288 组、位模式全枚举 256 种、回读比对；含标准固件（本地克隆）方案纯目标、依赖、确认门禁、扩展字节与全部关闭 `0x98`；含自动识别（标准固件能力位 → 标准固件方案）与保守回退（`reserved=0x00` 仅基础五项、不写未知高级位、手动选择与恢复自动）（10,745 断言） |
 | `V3_FIRMWARE_REGRESSION` | V3 能力确认：用户声明后按位点亮 EAP/召唤，**不发查询/设置/激活指令**；隐道与 v5 双通道、版本变化、读失败重连、与 OTA 复位互锁（18 例） |
-| `SWITCH_RULES_REGRESSION` | 开关互斥规则；59 例覆盖 135,424 组纯目标态（353,860 断言） |
+| `SWITCH_RULES_REGRESSION` | 开关位规则（只改目标位，AP/EAP 可同时开启）；59 例覆盖 135,424 组纯目标态（273,448 断言） |
 | `OPERATION_FEEDBACK_REGRESSION` | 操作结果反馈：回读不符、读失败、旧任务跨会话（4 例） |
-| `OTA_REGRESSION` | 包接受/拒绝、**未定义应答**、超时、断线收尾（19 例） |
-| `AUTO_FLASH_CLEANUP_REGRESSION` | 自动刷写收尾：传输代际替换、换设备、延时器失效、失败后重试、普通读取与延时交叠（54 例 / 244 断言） |
+| `OTA_REGRESSION` | 包接受/拒绝、**未定义应答**、超时、断线收尾（22 例） |
+| `AUTO_FLASH_CLEANUP_REGRESSION` | 自动刷写收尾：传输代际替换、换设备、延时器失效、失败后重试、普通读取与延时交叠（57 例 / 248 断言） |
 
 </details>
 
@@ -216,12 +217,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-v2.0.27 构建自 `3a651c0`，2.0 (27)。相对 `v2.0.26.3`（`ccb59e8`）的变化：#18 补齐网页版安全门禁、交互细节与可访问性；#19–#23 增加并调整两套开关方案（默认「标准固件」在前、「V3固件」在后，标准固件含 5 个高级开关与扩展字节，移除专属固件确认流程，EAP/召唤标为实验性，网页版同步）；#20 结合本地克隆 OTA 的刷后版本复核、`.recovering` 手动重新确认与危险帧拦截摘要；#24 内置固件精简为 14 个（5 主 + 9 归档，默认 `mcu_1.1.49_dialcompat_egg`，合计 791,348 B）；`3a651c0` 修复归档入口的无障碍标识传播并补齐 UI 断言。
+v2.0.28 构建自 `e078795`，2.0 (28)。相对 `v2.0.27`（`3a651c0`）的变化：高级功能开关方案改为自动识别 + 手动兜底（基础五项固定通用；标准固件能力位自动识别；V3 固件 `reserved=0x00` 按保守策略只显示基础五项并可手动选择）；移除 AP/EAP 互斥；按 Apple Design 审查收口开关页读取状态、提示文案、辅助功能字号按钮、行按钮禁用态、整行切换、减弱动态效果与图标；网页版提示与诊断字段同步。
 
-- **完整 UI 验收** [run 50829885435](https://github.com/yige5d/XTBox-refresh/actions/runs/50829885435)：`3a651c0`，`build` 任务 23 步全过，23 分 28 秒（核心回归 138 s / UI 编译 218 s / UI 本体 906 s / Release 编译 80 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除；含默认彩蛋版与归档展开/收起断言）。产物 1,448,783 字节，即 [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27)。
-- 产物 arm64 未签名，主二进制 3,977,640 字节；14 个内置固件共 791,348 字节与源码逐字节一致。
-- **push 触发的 quick** [run 50826057764](https://github.com/yige5d/XTBox-refresh/actions/runs/50826057764)：`3a651c0`，全过。
-- 上一轮完整验收 [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) [run 50449897148](https://github.com/yige5d/XTBox-refresh/actions/runs/50449897148)：`ccb59e8`，23 步全过，18 分 05 秒。
+- **完整 UI 验收** [run 51237048666](https://github.com/yige5d/XTBox-refresh/actions/runs/51237048666)：`e078795`，`build` 任务 23 步全过，24 分 31 秒（核心回归 149 s / UI 编译 201 s / UI 本体 986 s / Release 编译 71 s）；8 组核心回归 + 4 项 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除；含默认彩蛋版与归档展开/收起断言）。产物 1,469,569 字节，即 [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28)。
+- 产物 arm64 未签名，主二进制 4,095,792 字节；14 个内置固件共 791,348 字节与源码逐字节一致。
+- 首轮 full [run 51228332101](https://github.com/yige5d/XTBox-refresh/actions/runs/51228332101) 在 `8581f67` 因 UI 测试闭包缺少 `self` 编译失败，由 `e078795` 修复后通过；队列期间多次因 macOS runner 容量不足被取消，重跑获得 runner 后成功。
+- 上一轮完整验收 [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) [run 50829885435](https://github.com/yige5d/XTBox-refresh/actions/runs/50829885435)：`3a651c0`，23 步全过，23 分 28 秒。
 
 ## 已知限制
 
