@@ -13,7 +13,7 @@ import {
   BASIC_FLAG_MAP,
   BASIC_FLAG_MASK,
   SWITCH_PROFILES,
-  DEFAULT_SWITCH_PROFILE,
+  UNKNOWN_SWITCH_PROFILE,
   profileTitle,
   detectFirmwareProfile,
   resolveSwitchProfile,
@@ -59,15 +59,6 @@ export function isSwitchBusy(state) {
 }
 
 export function currentProfile(state) {
-  const sw = (state && state.switches) || {};
-  if (sw.profileMode === 'manual') {
-    if (sw.manualProfile === 'localClone' || sw.manualProfile === 'standard') {
-      return sw.manualProfile;
-    }
-    if (sw.profile === 'localClone' || sw.profile === 'standard') return sw.profile;
-  } else if (sw.profileMode == null && (sw.profile === 'localClone' || sw.profile === 'standard')) {
-    return sw.profile;
-  }
   return resolveSwitchProfile(state);
 }
 
@@ -105,7 +96,7 @@ export function isSwitchRecognized(state, id) {
   const profile = currentProfile(state);
   if (profile === 'standard') {
     const bit = V3_FLAG_MAP[id];
-    return !!bit && id !== 'GOG_GATE' && (recognizedSwitchMask(state) & bit) === bit;
+    return !!bit && (recognizedSwitchMask(state) & bit) === bit;
   }
   if (profile === 'localClone') {
     const reserved = sw.status.reserved != null ? sw.status.reserved : 0;
@@ -218,7 +209,7 @@ export function initialState() {
       channel: 'none', // none | v5 | covert | legacy
       profileMode: 'auto', // auto（按固件能力自动识别）| manual（手动选择高级方案）
       manualProfile: null, // null | localClone（标准固件）| standard（V3固件）
-      profile: DEFAULT_SWITCH_PROFILE, // 生效方案：localClone | standard | unknown（未识别）
+      profile: UNKNOWN_SWITCH_PROFILE, // 生效方案：localClone | standard | unknown（未识别）
       extFlags: 0,
       intentExtFlags: 0,
       isVr4: false,
@@ -426,9 +417,6 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.switches.flags = 0;
         n.switches.intentFlags = 0;
         n.switches.channel = 'none';
-        n.switches.profileMode = 'auto';
-        n.switches.manualProfile = null;
-        n.switches.profile = 'unknown';
         n.switches.extFlags = 0;
         n.switches.intentExtFlags = 0;
         n.switches.isReading = false;
@@ -441,6 +429,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         n.switches.lastFeedback = null;
         n.ui.switchConfirm = null;
         n.ui.allOffConfirm = false;
+        syncEffectiveProfile(n);
       });
       log('已断开连接');
     },
@@ -508,7 +497,7 @@ export function createStore({ state, transport, fetchImpl, manifestUrl } = {}) {
         return false;
       }
       const profile = currentProfile(s);
-      const item = switchItem(profile, id) || switchItem(undefined, id);
+      const item = switchItem(profile, id);
       if (profile === 'localClone' && on && item && item.confirmMessage && !(opts && opts.confirmed)) {
         setState((n) => {
           n.ui.switchConfirm = {
@@ -883,7 +872,9 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
       await wait(180);
       let out = null;
       setState((n) => {
-        const reserved = localReservedWithExt(0x88, n.switches.extFlags);
+        const baseReserved = n.switches.status && n.switches.status.reserved != null
+          ? n.switches.status.reserved : 0x88;
+        const reserved = localReservedWithExt(baseReserved, n.switches.extFlags);
         n.switches.status = sampleStatus(n.switches.flags, reserved);
         n.switches.intentFlags = n.switches.flags;
         n.switches.intentExtFlags = n.switches.extFlags;
@@ -903,7 +894,10 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
         n.switches.intentFlags = next.flags;
         n.switches.extFlags = next.extFlags;
         n.switches.intentExtFlags = next.extFlags;
-        const reserved = localReservedWithExt(0x88, next.extFlags);
+        const baseReserved = n.switches.status && n.switches.status.reserved != null
+          ? n.switches.status.reserved : 0x88;
+        const reserved = profile === 'localClone'
+          ? localReservedWithExt(baseReserved, next.extFlags) : baseReserved;
         n.switches.status = sampleStatus(next.flags, reserved);
         syncEffectiveProfile(n);
         result = { ok: true, flags: next.flags, extFlags: next.extFlags };
@@ -916,13 +910,18 @@ export function mockTransport(getState, setState, { speed = 1 } = {}) {
       setState((n) => {
         const profile = currentProfile(n);
         const target = allOffFlags(profile, n.switches.flags);
+        const baseReserved = n.switches.status && n.switches.status.reserved != null
+          ? n.switches.status.reserved : 0x88;
+        const useExt = profile === 'localClone' && localSupportsExt(baseReserved);
+        const reserved = useExt ? localReservedWithExt(baseReserved, 0) : baseReserved;
+        const nextExt = useExt ? 0 : n.switches.extFlags;
         n.switches.flags = target;
         n.switches.intentFlags = target;
-        n.switches.extFlags = 0;
-        n.switches.intentExtFlags = 0;
-        n.switches.status = sampleStatus(target, localReservedWithExt(0x88, 0));
+        n.switches.extFlags = nextExt;
+        n.switches.intentExtFlags = nextExt;
+        n.switches.status = sampleStatus(target, reserved);
         syncEffectiveProfile(n);
-        result = { ok: true, flags: target, extFlags: 0 };
+        result = { ok: true, flags: target, extFlags: nextExt };
       });
       return result;
     },

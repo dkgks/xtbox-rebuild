@@ -4,7 +4,7 @@
 
 **在线地址：<https://yige5d.github.io/XTBox-refresh/>**（GitHub Pages，`main` 上 `web/**` 有改动就自动发布）。
 
-**当前阶段：P4 完成——本地固件真实导入、刷后回读、断线自动重连（P3）已入库，页面已发布。**
+**当前阶段：v2.0.28 已发布，网页版已同步并部署（含方案自动识别、手动兜底与诊断字段）。**
 页面按浏览器能力选传输：支持 Web Bluetooth 就连真机，不支持则退回模拟演示（页头与连接页明示「模拟演示（不连接真机）」）；
 加 `?mock=1` 可强制模拟。**真机尚未实测**——蓝牙链路按原厂库与 App 同代逻辑编排，等有盒子再收。
 P5 已按 App 现状补齐安全门禁与交互细节，并同步 App 的两套高级功能开关方案：基础五项固定通用；高级区自动识别标准固件能力位（`reserved & 0xA0 == 0x80`）后显示标准固件 5 个高级项与扩展字节，识别不到时按保守策略只显示基础五项并允许手动选择「标准固件」或「V3固件」。V3 固件实际报告 `reserved=0x00`，不会自动识别，手动选择后显示 EAP/召唤实验性开关（无专属固件确认流程）。其余包括预检门禁、写失败反馈、刷写离开保护、真实剪贴板复制、日志跟随、诊断扩展折叠、桌面悬浮 Dock 等。
@@ -64,8 +64,8 @@ web/
 │  └─ gen_tokens.py        从 Swift Theme/AppLayout 生成 tokens（支持 --check）
 └─ tests/
    ├─ vectors.mjs          协议向量（node，直接调 vendor 库）
-   ├─ ui_smoke.mjs         界面字符串级验收（node，99 条）
-   ├─ transport.mjs        传输与预检验收（node，111 条；假 BLE/OTA + 14 个真实固件）
+   ├─ ui_smoke.mjs         界面字符串级验收（node，103 条）
+   ├─ transport.mjs        传输与预检验收（node，116 条；假 BLE/OTA + 14 个真实固件）
    └─ p3.mjs               本地固件导入、刷后回读、复制日志验收（node，39 条）
 ```
 
@@ -76,8 +76,8 @@ python3 web/tools/check_web_fw.py      # 固件三方核 + vendor 指纹（CI �
 python3 web/tools/gen_manifest.py --check
 python3 web/tools/gen_tokens.py --check  # 令牌与 Swift Theme 一致
 node web/tests/vectors.mjs             # 49 条协议向量
-node web/tests/ui_smoke.mjs            # 99 条界面验收
-node web/tests/transport.mjs           # 111 条传输与预检验收（无需真机）
+node web/tests/ui_smoke.mjs            # 103 条界面验收
+node web/tests/transport.mjs           # 116 条传输与预检验收（无需真机）
 node web/tests/p3.mjs                  # 39 条本地固件与刷后回读验收
 ```
 
@@ -143,13 +143,13 @@ GOG 反向位（bit3 为 0 时开关显示为开）；刷写进度 42%；诊断�
 - **界面补齐**：连接页新增「刷新状态」、重连/连接中「取消连接」与完整测试须知；诊断页新增校验和策略、写缓冲区未排空、
   上次结果帧 CRC、危险帧拦截与「扩展诊断」折叠；本地固件导入支持 `.bin` / `.fw` / `.img`；进度条改用 `transform` 动画。
 
-## 开关方案自动识别（未发布）
+## 开关方案自动识别（v2.0.28）
 
 - **基础五项固定通用**：转向灯变道 / 红绿灯自动启停 / 辅助提醒处理 / 绿灯续行 / 高速自动暂停始终显示与可写，不随高级功能方案切换。
 - **自动识别**：读取状态后按 `reserved` 能力位识别，`(reserved & 0xA0) == 0x80` 判为标准固件并显示对应高级功能与扩展位；识别不到时返回「未识别」，只显示基础五项，不自动暴露任何高级开关。
 - **保守回退**：V3 固件实际报告 `reserved=0x00`，与旧固件相同，不能正向识别，因此不会自动切到 V3；高级区提供「自动 / 标准固件 / V3固件」手动选择，手动选择只影响高级功能，基础五项不变。
 - **未知方案写入边界**：仅基础项可写，只改自身位；全部关闭只清 `0x01/0x02/0x04`，保留 `0x08/0x10` 与未知高级位 `0x20/0x40/0x80`。
-- 状态字段新增 `profileMode`（`auto | manual`）、`manualProfile`（`null | localClone | standard`），`profile` 增加 `unknown`；新增 `data-testid="switch-profile-auto"`。
+- 状态字段新增 `profileMode`（`auto | manual`）、`manualProfile`（`null | localClone | standard`），`profile` 增加 `unknown`；方案控件使用 `switch-profile-picker` / `switch-profile-option-*`、`switch-profile-hint` 与 `switch-profile-reading`。
 
 ## 还没做的
 

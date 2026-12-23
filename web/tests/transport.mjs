@@ -470,6 +470,28 @@ function newProtocolStore(opts = {}) {
     && store.getState().switches.profile === 'unknown');
 }
 {
+  const { store, fake } = newProtocolStore({ flags: 0xA5, reserved: 0x00 });
+  await store.actions.connect();
+  ok('未识别固件保留未知高级位初始状态', store.getState().switches.profile === 'unknown');
+  await store.actions.allOff();
+  ok('未识别固件全部关闭只清基础位并保留未知高级位',
+    fake.getFlags() === 0xA0 && fake.getReserved() === 0
+    && store.getState().switches.profile === 'unknown', 'flags=0x' + fake.getFlags().toString(16));
+}
+{
+  const { store } = newProtocolStore({ flags: 0x00, reserved: 0x88 });
+  await store.actions.connect();
+  ok('手动选择 V3 高级方案', store.actions.setSwitchProfile('standard') === true
+    && store.getState().switches.profile === 'standard');
+  store.actions.disconnect();
+  ok('断开后保留手动选择', store.getState().switches.profileMode === 'manual'
+    && store.getState().switches.manualProfile === 'standard'
+    && store.getState().switches.profile === 'standard');
+  await store.actions.connect();
+  ok('重新连接后仍保留手动 V3 方案', store.getState().switches.profile === 'standard'
+    && store.getState().switches.manualProfile === 'standard');
+}
+{
   const { store, fake } = newProtocolStore({ flags: 0x01, reserved: 0x88 });
   await store.actions.connect();
   ok('切换到 V3 固件方案', store.actions.setSwitchProfile('standard') === true);

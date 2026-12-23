@@ -87,7 +87,6 @@ const st = initialState();
 st.connection.status = 'ready';
 st.connection.deviceName = 'XiaoteBox-A1';
 st.connection.firmwareVersion = 'MCU_V1.1.49_261105';
-st.switches.profile = 'localClone';
 st.switches.channel = 'v5';
 st.switches.flags = 0x02 | 0x10; // TLSSC_3FD + GOG_GATE，GOG(bit3)=0 → 反向位显示为开
 st.switches.intentFlags = st.switches.flags;
@@ -198,7 +197,13 @@ const stUnknown = {
   ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
 };
 const outUnknown = renderAll(stUnknown);
-const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches, outUnknown.switches].join('\n');
+const stReading = {
+  ...st,
+  switches: { ...st.switches, profileMode: 'auto', manualProfile: null, profile: 'unknown', isReading: true, status: null },
+  ui: { ...st.ui, switchConfirm: null, allOffConfirm: false },
+};
+const outReading = renderAll(stReading);
+const all = [out.connection, out.firmware, out.switches, out.diagnostics, out.sheets, outV3.switches, outUnknown.switches, outReading.switches].join('\n');
 
 // ── 1. Swift 侧标识全覆盖 ─────────────────────────────────────────────
 const STATIC_IDS = [
@@ -233,9 +238,12 @@ const STATIC_IDS = [
   'switch-state-badge',
   'switch-state-refresh',
   'switch-all-off',
-  'switch-profile-auto',
-  'switch-profile-localClone',
-  'switch-profile-standard',
+  'switch-profile-picker',
+  'switch-profile-option-auto',
+  'switch-profile-option-localClone',
+  'switch-profile-option-standard',
+  'switch-profile-hint',
+  'switch-profile-reading',
   'switch-confirm-ok',
   'switch-confirm-cancel',
   'firmware.preflight.notes',
@@ -259,19 +267,19 @@ for (const f of st.firmware.local) {
   must(`firmware.local.delete.${f.name}`, all);
 }
 
-// 方案切换器：标准固件在前，V3固件在后；默认标准固件显示高级功能，V3 固件显示 EAP/召唤（实验性）
+// 方案切换器：自动在前，标准固件、V3固件在后；reserved=0x88 自动识别标准固件，V3 手动方案显示 EAP/召唤（实验性）
 {
-  const iAuto = out.switches.indexOf('data-testid="switch-profile-auto"');
-  const iStd = out.switches.indexOf('data-testid="switch-profile-localClone"');
-  const iV3 = out.switches.indexOf('data-testid="switch-profile-standard"');
+  const iAuto = out.switches.indexOf('data-testid="switch-profile-option-auto"');
+  const iStd = out.switches.indexOf('data-testid="switch-profile-option-localClone"');
+  const iV3 = out.switches.indexOf('data-testid="switch-profile-option-standard"');
   if (iAuto >= 0 && iStd > iAuto && iV3 > iStd) pass += 1;
   else fails.push('高级功能方案切换器顺序错误：自动 → 标准固件 → V3固件');
-  if (out.switches.includes('标准固件高级功能') && out.switches.includes('feature-switch-TLSSC_331')
+  if (out.switches.includes('feature-switch-TLSSC_331')
       && out.switches.includes('feature-switch-AUTO_BLINKER') && out.switches.includes('feature-switch-SUMMON_R79')) pass += 1;
-  else fails.push('默认标准固件方案未渲染高级开关');
+  else fails.push('自动识别的标准固件方案未渲染高级开关');
   if (!out.switches.includes('data-testid="feature-switch-EAP"') && !out.switches.includes('data-testid="feature-switch-SUMMON"')) pass += 1;
   else fails.push('标准固件方案不应渲染 EAP/召唤');
-  if (outV3.switches.includes('V3固件高级功能') && outV3.switches.includes('data-testid="feature-switch-EAP"')
+  if (outV3.switches.includes('data-testid="feature-switch-EAP"')
       && outV3.switches.includes('data-testid="feature-switch-SUMMON"')) pass += 1;
   else fails.push('V3固件方案未渲染 EAP/召唤');
   if (!outV3.switches.includes('feature-switch-TLSSC_331') && !outV3.switches.includes('feature-switch-AUTO_BLINKER')) pass += 1;
@@ -287,8 +295,12 @@ for (const f of st.firmware.local) {
       && !outUnknown.switches.includes('基础五项通用')
       && !outUnknown.switches.includes('feature-switch-TLSSC_331')
       && !outUnknown.switches.includes('feature-switch-EAP')
-      && outUnknown.switches.includes('feature-switch-AP_293')) pass += 1;
+      && outUnknown.switches.includes('feature-switch-AP_293')
+      && outUnknown.switches.includes('固件类型未识别；高级功能需手动选择方案后才会显示和写入。')) pass += 1;
   else fails.push('未识别固件保守回退未只显示基础五项');
+  if (outReading.switches.includes('正在读取固件信息') && outReading.switches.includes('读取完成后将自动识别高级功能方案。')
+      && !outReading.switches.includes('未识别固件类型') && !outReading.switches.includes('固件类型未识别')) pass += 1;
+  else fails.push('读取状态仍误显未识别固件类型');
 }
 
 // 归档入口：主列表不按旧分类展示，归档固件收进「归档固件」入口

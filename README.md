@@ -230,8 +230,8 @@ v2.0.28 构建自 `e078795`，2.0 (28)。相对 `v2.0.27`（`3a651c0`）的变�
 
 - **真机未覆盖**：实机签名安装、真机蓝牙连接与刷写效果、iOS 27 及更高版本，都没验证过。所有「已通过」只对应文中写明的构建与模拟器设备，不构成真机结论。
 - **固件类型自动识别只正向识别标准固件**：对内置固件的分析确认 V3 固件状态页 `reserved` 恒为 `0x00`，与旧固件相同，无法可靠区分；按保守策略，V3 固件不会被自动识别，连接后只显示基础五项，需要在高级区手动选择「V3固件」后才显示 EAP/召唤。
-- **帧校验和目前只观察不拦**：`XTFrame.checksumEnforcement` 默认 `.observe` —— 校验和算出来会累计计数并在诊断页显示「接收帧校验和不符」，但**不丢帧**。要翻成 `.enforce` 需要一次真机完整日志且该项为 0（[#2](https://github.com/yige5d/XTBox-refresh/issues/2)）。
-- 其余审查发现已全部收口并关闭：[#1](https://github.com/yige5d/XTBox-refresh/issues/1) OTA 未定义应答、[#3](https://github.com/yige5d/XTBox-refresh/issues/3) push 不跑回归、[#4](https://github.com/yige5d/XTBox-refresh/issues/4) IPA 内固件逐文件哈希、[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只看大小、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试字号未证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 其余卫生项；现只剩上面第 2 条在观察期。
+- **帧校验和保持观察期**：`XTFrame.checksumEnforcement` 保持 `.observe` —— 校验和不符会累计计数并在诊断页显示「接收帧校验和不符」，但**不丢帧**。已核对原厂镜像站实现：原厂同样按精确长度切帧、不硬丢校验和错误帧；源码中的 `XTFrame.inspect` 已无条件要求精确长度 `6 + len + 1`。若未来拿到真机日志并希望启用 `.enforce`，再单独评估（[#2](https://github.com/yige5d/XTBox-refresh/issues/2)）。
+- 其余审查发现已全部收口并关闭：[#1](https://github.com/yige5d/XTBox-refresh/issues/1) OTA 未定义应答、[#3](https://github.com/yige5d/XTBox-refresh/issues/3) push 不跑回归、[#4](https://github.com/yige5d/XTBox-refresh/issues/4) IPA 内固件逐文件哈希、[#5](https://github.com/yige5d/XTBox-refresh/issues/5) Release 同名资产只看大小、[#6](https://github.com/yige5d/XTBox-refresh/issues/6) UI 测试字号未证明生效、[#7](https://github.com/yige5d/XTBox-refresh/issues/7) 其余卫生项；现只剩上面第 2 条保留观察期（已按上游口径收口）。
 
 ## 授权
 

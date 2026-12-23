@@ -90,7 +90,7 @@ act.logDetail(bool)
 3. **标识必须与 Swift 一致**（`data-testid`），按下表逐条落实，名字一个字符都不能变：
    - connection：`connection.search`、`connection.status`、`connection.content`
    - firmware：`firmware.content`、`firmware.trigger.selection`、`firmware.trigger.preflight`、`firmware.trigger.options`、`firmware.import`、`firmware.result`、`firmware.consent`、`firmware.start`、`firmware.block-reason`、`firmware.warning`
-   - switches：`switches.header-card`、`switches.content`、`switch-state-badge`、`switch-state-refresh`、`switch-all-off`、`switch-profile-auto`、`switch-profile-localClone`、`switch-profile-standard`、`switch-profile-hint`、`switch-confirm-ok`、`switch-confirm-cancel`、`switch-card-<groupId>`、`feature-switch-<id>`
+   - switches：`switches.header-card`、`switches.content`、`switch-state-badge`、`switch-state-refresh`、`switch-all-off`、`switch-profile-picker`、`switch-profile-option-auto`、`switch-profile-option-localClone`、`switch-profile-option-standard`、`switch-profile-hint`、`switch-profile-reading`、`switch-confirm-ok`、`switch-confirm-cancel`、`switch-card-<groupId>`、`feature-switch-<id>`
    - diagnostics：`diagnostics.list`、`log.panel`、`log.panel.header`、`log.mode`、`log.follow`、`log.latest`、`log.export`、`log.copy`、`log.actions`、`log.disclosure`、`log.preview.message`、`log.detail.back`、`uiTest.dynamicTypeSize`
    - 弹层：`firmware.popup.<route>`、`firmware.popup.close.<route>`、`firmware.preflight.notes`、`firmware.retries`、`firmware.gap`、`firmware.local.<文件名>`、`firmware.local.delete.<文件名>`、`firmware.local.delete-result`、`firmware.local.delete.confirm`、`firmware.choice.<固件id>`
 4. **无真机**：一切数据来自 `ctx.state`，不要自己发起 BLE 调用（传输层由 `state.mjs` 提供）。

@@ -75,7 +75,7 @@ extension ContentView {
                     switchCard(group)
                 }
                 additionalSwitchSection
-                if ble.state == .ready {
+                if ble.state == .ready && !engine.isReading {
                     Text(switchFooterNote)
                         .font(.footnote).foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -214,6 +214,7 @@ extension ContentView {
             Text(switchProfileHint)
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("switch-profile-hint")
         }
     }
 

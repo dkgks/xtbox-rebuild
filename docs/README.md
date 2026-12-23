@@ -16,6 +16,9 @@
 | 文档 | 内容 |
 | --- | --- |
 | [版本记录](版本记录.md) | 逐版改动、失败定位、云端耗时对照 |
+| [Agent 配置：Issue tracker](agents/issue-tracker.md) | GitHub Issues 操作约定 |
+| [Agent 配置：Triage labels](agents/triage-labels.md) | 五个 triage 角色与标签映射 |
+| [Agent 配置：Domain docs](agents/domain.md) | single-context 领域文档读取规则 |
 | [已知未修问题](已知未修问题.md) | 静态审查确认存在但未修复的问题、影响与修法，含前置条件 |
 | [UI 适配评审](UI适配评审.md) | iPhone 13 Pro Max 的布局、字号与触控适配评审 |
 

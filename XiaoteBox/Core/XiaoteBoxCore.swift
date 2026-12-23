@@ -103,13 +103,11 @@ enum XTFrame {
         var checksumMatches: Bool { computedChecksum == declaredChecksum }
     }
 
-    /// 校验和策略（对应 docs/已知未修问题.md 第二节的「先观察、再收紧」）：
-    /// - `.observe`：校验和不符只告警放行。用途是拿到真机原始收发记录，确认盒子实际
-    ///   发出的校验和口径与本地一致。
-    /// - `.enforce`：校验和不符的帧直接丢弃。
+    /// 校验和策略（对应 docs/已知未修问题.md 第二节）：
+    /// - `.observe`：校验和不符只告警计数并放行；原厂镜像站实现同样不硬丢校验和错误帧。
+    /// - `.enforce`：校验和不符的帧直接丢弃；仅在后续有真机证据时再评估。
     ///
-    /// 切到 `.enforce` 前必须有一次真机日志证明观察期没有告警，否则可能让现成可用的
-    /// 链路整体失联。切法就是改这一个常量，没有第二处。
+    /// 长度判断不受该策略影响：`inspect` 始终要求精确长度，与原厂 FrameSplitter 一致。
     enum ChecksumEnforcement: Equatable {
         case observe
         case enforce
@@ -154,16 +152,13 @@ enum XTFrame {
         return declared == computedChecksum(of: bytes)
     }
 
-    /// 协议解析入口。观察期只做结构解析，不按策略丢弃帧——策略集中在调用方一处判定，
-    /// 这样才能在不改行为的前提下先观察。切到 `.enforce` 后这里把校验和不符、以及
-    /// 声明长度之后还挂着多余字节的帧一并拒掉（原来长度判断是 `>=`）。
+    /// 协议解析入口。长度始终精确匹配（与原厂 feedRxFrames / FrameSplitter 一致）；
+    /// 校验和策略集中在 `isChecksumVerified`：观察期只解析，`.enforce` 才拒掉不符帧。
     static func inspect(_ bytes: [UInt8]) -> Inspected? {
         guard bytes.count >= 7, bytes[0] == 0x55, bytes[1] == 0xAA else { return nil }
         let len  = Int(bytes[4]) << 8 | Int(bytes[5])
-        guard bytes.count >= 6 + len + 1 else { return nil }
-        if isChecksumVerified {
-            guard bytes.count == 6 + len + 1, checksumMatches(bytes) else { return nil }
-        }
+        guard bytes.count == 6 + len + 1 else { return nil }
+        if isChecksumVerified, !checksumMatches(bytes) { return nil }
         let body = Array(bytes[0..<(6 + len)])
         let sum  = body.reduce(UInt8(0)) { $0 &+ $1 }
         return Inspected(cmd: bytes[2], sub: bytes[3], len: len,

@@ -98,8 +98,9 @@ open(pbx, 'w', encoding='utf-8').write(''.join(out))
 print(f'pbxproj：改了 {touched} 个 App 配置块')
 
 y = open(yml, encoding='utf-8').read()
-y = re.sub(r'^(\s*MARKETING_VERSION:).*$', r'\1 "' + ns + '"', y, flags=re.M)
-y = re.sub(r'^(\s*CURRENT_PROJECT_VERSION:).*$', r'\1 "' + nb + '"', y, flags=re.M)
+# project.yml 里 App target 在前、UI 测试 target 在后；只改 App target 的第一处。
+y = re.sub(r'^(\s*MARKETING_VERSION:).*$', r'\1 "' + ns + '"', y, count=1, flags=re.M)
+y = re.sub(r'^(\s*CURRENT_PROJECT_VERSION:).*$', r'\1 "' + nb + '"', y, count=1, flags=re.M)
 open(yml, 'w', encoding='utf-8').write(y)
 print('三处已写入')
 PY

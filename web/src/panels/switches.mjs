@@ -1,8 +1,4 @@
-// web/src/panels/switches.mjs —— 「辅助功能开关」面板。
-// 移植自 XiaoteBox/UI/ContentView+Switches.swift：
-//   头卡（读取 / 全部关闭）→ 基础开关卡（两套固件通用）→ 高级功能卡（自动识别/手动选择方案）。
-// 数据一律来自 ctx.state；写操作只经 ctx.act。
-
+// web/src/panels/switches.mjs —— 「辅助功能开关」面板；数据来自 ctx.state，写操作经 ctx.act。
 import {
   SWITCH_PROFILES,
   profileTitle,
@@ -34,22 +30,16 @@ const CHANNEL_LABELS = {
 
 const OTA_BUSY_STATES = ['entering', 'flashing', 'verifying', 'rebooting'];
 
-function otaBusy(state) {
-  return !!(state && state.ota && OTA_BUSY_STATES.includes(state.ota.state));
-}
+function otaBusy(state) { return !!(state && state.ota && OTA_BUSY_STATES.includes(state.ota.state)); }
 
 function switchBusy(state) {
   const sw = (state && state.switches) || {};
   return otaBusy(state) || !!sw.isReading || !!sw.pendingSwitch || !!sw.allOffBusy;
 }
 
-function isReady(state) {
-  return state.connection.status === 'ready';
-}
+function isReady(state) { return state.connection.status === 'ready'; }
 
-function profileOf(state) {
-  return currentProfile(state);
-}
+function profileOf(state) { return currentProfile(state); }
 
 function switchItemForProfile(item, profile) {
   if (profile === 'localClone' && item.localCloneDescription) {
@@ -57,7 +47,6 @@ function switchItemForProfile(item, profile) {
   }
   return item;
 }
-
 /** 前置依赖：GOG / GOG_GATE 需要红绿灯自动启停（TLSSC_3FD）已开 */
 function gateClosed(state, itemId, flag) {
   if (itemId !== 'GOG' && itemId !== 'GOG_GATE') return false;
@@ -83,7 +72,6 @@ function stateBadge(h, state) {
   }
   return h.status({ kind, text, testid: 'switch-state-badge' });
 }
-
 /** 单行开关的行内写入反馈（进行中 / 成功 / 失败），只挂在对应的开关行旁 */
 function switchRowFeedback(ctx, item) {
   const h = ctx.h;
@@ -119,7 +107,6 @@ function switchRowFeedback(ctx, item) {
   }
   return '';
 }
-
 /** 单行开关（含实验性徽章、说明、内联提示与能力提示） */
 function switchRowHtml(ctx, item, ready) {
   const h = ctx.h;
@@ -186,7 +173,7 @@ function profileSwitcher(ctx) {
     h.btn({
       label: '自动',
       kind: autoActive ? 'primary' : 'secondary',
-      testid: 'switch-profile-auto',
+      testid: 'switch-profile-option-auto',
       action: 'set-profile',
       disabled,
       extra: `data-profile="auto" aria-pressed="${autoActive ? 'true' : 'false'}"`,
@@ -196,7 +183,7 @@ function profileSwitcher(ctx) {
       return h.btn({
         label: p.title,
         kind: active ? 'primary' : 'secondary',
-        testid: `switch-profile-${p.id}`,
+        testid: `switch-profile-option-${p.id}`,
         action: 'set-profile',
         disabled,
         extra: `data-profile="${p.id}" aria-pressed="${active ? 'true' : 'false'}"`,
@@ -217,7 +204,7 @@ function profileSwitcher(ctx) {
   } else {
     hint = '无法自动识别固件类型；请手动选择高级功能方案。';
   }
-  return `<div class="stack"><div class="btn-row" role="group" aria-label="高级功能方案">${buttons}</div><p class="muted" data-testid="switch-profile-hint">${h.esc(
+  return `<div class="stack"><div class="btn-row" role="group" aria-label="高级功能方案" data-testid="switch-profile-picker">${buttons}</div><p class="muted" data-testid="switch-profile-hint">${h.esc(
     hint,
   )}</p></div>`;
 }
@@ -262,10 +249,11 @@ function headerCard(ctx, ready) {
   const busy = switchBusy(state);
   const canBulk = ready && recognizedSwitchMask(state) !== 0 && !busy;
 
+  const readingAuto = sw.isReading && (sw.profileMode || 'auto') !== 'manual';
   const meta = ready
     ? `<div class="grid">${h.kv('通道', CHANNEL_LABELS[sw.channel] || '未知')}${h.kv(
         '高级方案',
-        profile === 'unknown' ? '未识别' : profileTitle(profile),
+        readingAuto ? '读取中' : profileTitle(profile),
       )}</div>`
     : '';
 
@@ -309,7 +297,6 @@ function headerCard(ctx, ready) {
     busyNotes(ctx),
     allOffConfirm,
   ].join('');
-
   return h.card({ title: '辅助功能开关', testid: 'switches.header-card', body });
 }
 
@@ -328,28 +315,30 @@ function groupCard(ctx, group, ready) {
 
 function extraCard(ctx, ready) {
   const h = ctx.h;
+  const sw = ctx.state.switches;
   const profile = profileOf(ctx.state);
+  const readingAuto = sw.isReading && (sw.profileMode || 'auto') !== 'manual';
   const rows = [];
-  let title = '高级功能（未识别固件类型）';
-  if (profile === 'localClone') {
-    title = '标准固件高级功能';
-    const groups = ctx.localSwitchGroups || [];
-    for (const g of groups) {
+  let title = '高级功能';
+  let testid = 'switch-card-extra';
+  if (readingAuto) {
+    title = '正在读取固件信息';
+    testid = 'switch-profile-reading';
+    rows.push(h.note('读取完成后将自动识别高级功能方案。'));
+  } else if (profile === 'localClone') {
+    for (const g of ctx.localSwitchGroups || []) {
       rows.push(switchRowHtml(ctx, g.main, ready));
       for (const item of g.additions || []) rows.push(switchRowHtml(ctx, item, ready));
     }
   } else if (profile === 'standard') {
-    title = 'V3固件高级功能';
-    const items = ctx.additionalSwitches || [];
-    for (const item of items) rows.push(switchRowHtml(ctx, item, ready));
-  } else if (ctx.state.switches.isReading) {
-    rows.push(h.note('正在读取固件信息，读取完成后将自动识别高级功能方案。'));
-  } else if (ctx.state.connection.status === 'ready') {
+    for (const item of ctx.additionalSwitches || []) rows.push(switchRowHtml(ctx, item, ready));
+  } else if (isReady(ctx.state)) {
+    title = '未识别固件类型';
     rows.push(h.note('暂不显示高级开关，请在上方手动选择高级功能方案。', 'warn'));
   }
   return h.card({
     title,
-    testid: 'switch-card-extra',
+    testid,
     body: profileSwitcher(ctx) + rows.join(''),
   });
 }
@@ -359,22 +348,23 @@ export function render(ctx) {
   const ready = isReady(ctx.state);
   const profile = profileOf(ctx.state);
   const parts = [];
-
   parts.push(`<div class="panel" data-testid="switches.content">`);
   if (!ready) parts.push(h.note('请先在「连接」里连上盒子', 'warn'));
   parts.push(headerCard(ctx, ready));
   parts.push(...ctx.switchGroups.map((g) => groupCard(ctx, g, ready)));
   parts.push(extraCard(ctx, ready));
-  parts.push(
-    `<p class="muted">${
-      profile === 'localClone'
-        ? '标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。'
-        : profile === 'standard'
-          ? 'V3固件高级功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。'
-          : '固件类型未识别时仅开放基础五项；高级功能需手动选择方案后才会显示和写入。'
-    }</p>`,
-    `</div>`,
-  );
+  if (ready && !ctx.state.switches.isReading) {
+    parts.push(
+      `<p class="muted">${
+        profile === 'localClone'
+          ? '标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。'
+          : profile === 'standard'
+            ? 'V3固件高级功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。'
+            : '固件类型未识别；高级功能需手动选择方案后才会显示和写入。'
+      }</p>`,
+    );
+  }
+  parts.push(`</div>`);
   return parts.join('\n');
 }
 
@@ -390,16 +380,16 @@ export function bind(root, ctx) {
       };
     }
   };
-
   for (const el of root.querySelectorAll('[data-switch-id]')) {
     el.onclick = () => {
-      if (el.disabled) return;
+      if (el.disabled || el.dataset.switchDisabled === 'true') return;
       if (typeof act.toggleSwitch !== 'function') return;
-      const next = el.getAttribute('aria-checked') !== 'true';
+      const next = el.dataset.switchNext != null
+        ? el.dataset.switchNext === 'true'
+        : el.getAttribute('aria-checked') !== 'true';
       act.toggleSwitch(el.dataset.switchId, next);
     };
   }
-
   onAction('set-profile', (el) => act.setSwitchProfile && act.setSwitchProfile(el.dataset.profile));
   onAction('refresh', () => act.refreshSwitches && act.refreshSwitches());
   onAction('all-off-request', () => act.requestAllOff && act.requestAllOff());
