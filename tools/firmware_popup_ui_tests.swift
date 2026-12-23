@@ -301,7 +301,7 @@ final class FirmwarePopupUITests: XCTestCase {
             autoOption.exists && standardFirmwareOption.exists && v3Option.exists
         }
         try require("Profile hint keeps raw reserved details out of the switches UI") {
-            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reserved=")).firstMatch.exists == false
+            self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reserved=")).firstMatch.exists == false
         }
         standardFirmwareOption.tap()
         try reveal(local331, in: content)
