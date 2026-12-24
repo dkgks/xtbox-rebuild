@@ -33,7 +33,7 @@ enum Theme {
     static let text = adaptive(0x111827, 0xFFFFFF, highLight: 0x000000, highDark: 0xFFFFFF)
     static let textBody = adaptive(0x344054, 0xD8DDE5, highLight: 0x000000, highDark: 0xFFFFFF)
     static let dim = adaptive(0x667085, 0x858D99, highLight: 0x475467, highDark: 0xCBD5E1)
-    static let accent = adaptive(0x0066FF, 0x0066FF, highLight: 0x0047B3, highDark: 0x66A3FF)
+    static let accent = adaptive(0x0066FF, 0x4D94FF, highLight: 0x0047B3, highDark: 0x99C2FF)
     static let button = Color(red: 0, green: 102 / 255, blue: 1)
     static let ok = adaptive(0x128A4A, 0x1BD26D, highLight: 0x0B6B39, highDark: 0x7DE8A8)
     static let okBg = adaptive(0xE8F7EE, 0x102B1D)
@@ -99,6 +99,58 @@ struct Card<Content: View>: View {
     }
 }
 
+// MARK: - Edge swipe back
+
+/// 重新启用导航栈的原生左边缘右滑返回手势。
+/// SwiftUI 自定义返回按钮会隐藏系统返回键，系统随之禁用 interactivePopGestureRecognizer；
+/// 这里在子页面出现时把它的 delegate 接回来，手势仍由 UIKit 原生交互式转场驱动。
+private final class EdgeSwipeBackDelegate: NSObject, UIGestureRecognizerDelegate {
+    weak var navigationController: UINavigationController?
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let navigationController else { return false }
+        return navigationController.viewControllers.count > 1
+            && navigationController.transitionCoordinator == nil
+    }
+}
+
+final class EdgeSwipeBackHost: UIViewController {
+    private let gestureDelegate = EdgeSwipeBackDelegate()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        DispatchQueue.main.async { [weak self] in self?.attach() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        attach()
+    }
+
+    func attach() {
+        guard let navigationController else { return }
+        gestureDelegate.navigationController = navigationController
+        navigationController.interactivePopGestureRecognizer?.delegate = gestureDelegate
+        navigationController.interactivePopGestureRecognizer?.isEnabled = true
+    }
+}
+
+struct EdgeSwipeBackEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> EdgeSwipeBackHost {
+        EdgeSwipeBackHost()
+    }
+
+    func updateUIViewController(_ uiViewController: EdgeSwipeBackHost, context: Context) {
+        DispatchQueue.main.async { [weak uiViewController] in uiViewController?.attach() }
+    }
+}
+
 /// 子页面统一外壳：深色背景、内联标题、自定义返回按钮与统一的返回标识。
 struct DetailPage<Content: View>: View {
     let title: String
@@ -129,6 +181,7 @@ struct DetailPage<Content: View>: View {
         }
         .accessibilityIdentifier(backIdentifier))
         .tint(Theme.accent)
+        .background(EdgeSwipeBackEnabler())
     }
 }
 

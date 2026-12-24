@@ -30,7 +30,8 @@ extension ContentView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
                         Text("辅助功能，设置")
-                            .font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+                            .font(.system(.title, design: .rounded).weight(.bold))
+                            .foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
@@ -399,7 +400,7 @@ extension ContentView {
                     Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
                         requestSwitchToggle(item, from: value, to: requested)
                     }))
-                    .labelsHidden().tint(Theme.accent)
+                    .labelsHidden().tint(Theme.button)
                     .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
                     .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
                     .accessibilityLabel(item.label)
@@ -426,7 +427,7 @@ extension ContentView {
         .foregroundStyle(selected ? Color.white : Theme.textBody)
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
-        .background(Capsule().fill(selected ? Theme.accent : Theme.card2))
+        .background(Capsule().fill(selected ? Theme.button : Theme.card2))
         .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
         .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
         .accessibilityLabel("\(item.label)：\(label)")

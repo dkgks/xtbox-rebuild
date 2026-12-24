@@ -14,8 +14,8 @@ extension ContentView {
             VStack(spacing: 16) {
                 firmwareVersionBanner
                 firmwareSummary
-                firmwareOperations
                 flashWarning
+                firmwareOperations
             }
             .padding(.horizontal, AppLayout.pageInset)
             .padding(.top, 16)
@@ -35,8 +35,8 @@ extension ContentView {
         let version = ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion
         return Card(title: "设备当前固件", badge: connected ? "已连接" : "未连接") {
             Text(version)
-                .font(.system(size: 28, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.text)
+                .font(.system(.title, design: .rounded).weight(.bold))
+                .foregroundStyle(connected ? Theme.text : Theme.dim)
                 .minimumScaleFactor(0.7)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -132,7 +132,7 @@ extension ContentView {
                     .font(.callout).foregroundStyle(Theme.textBody)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .tint(Theme.accent).disabled(otaBusy)
+            .tint(Theme.button).disabled(otaBusy)
             .accessibilityIdentifier("firmware.consent")
             Button { Task { await engine.flash() } } label: {
                 HStack(spacing: 8) {

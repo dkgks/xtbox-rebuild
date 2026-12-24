@@ -36,7 +36,7 @@ extension ContentView {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Xiaote Box")
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
+                            .font(.system(.largeTitle, design: .rounded).weight(.bold))
                             .foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                         Text("智能控制中心")
@@ -87,6 +87,7 @@ extension ContentView {
                     .foregroundStyle(Theme.dim.opacity(0.5))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, AppLayout.pageInset)
             .padding(.top, 20)
@@ -104,42 +105,60 @@ extension ContentView {
                 homeInfoRow("设备", value: ble.deviceName.isEmpty ? "—" : ble.deviceName)
                 homeInfoRow("当前固件", value: ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion)
             }
-            Button { ble.startScan() } label: {
-                HStack(spacing: 8) {
-                    if connectionBusy { ProgressView().tint(.white) }
-                    Text(connectionBusy ? ble.state.text : "搜索并自动连接")
+            if ble.state == .ready {
+                adaptiveActions {
+                    Button("断开连接") { ble.disconnect() }
+                        .disabled(otaBusy)
+                        .accessibilityIdentifier("connection.disconnect")
+                    Button(engine.isReading ? "正在刷新…" : "刷新状态") {
+                        Task { await engine.readState() }
+                    }
+                    .disabled(deviceOperationBusy || otaBusy)
+                    .accessibilityIdentifier("connection.refresh")
                 }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(connectionBusy || ble.state == .ready || otaBusy)
-            .accessibilityIdentifier("connection.search")
-            if ble.state == .unauthorized {
-                Button("打开系统设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }.buttonStyle(SecondaryButtonStyle())
-            }
-            adaptiveActions {
-                Button(connectionBusy ? "取消连接" : "断开连接") { ble.disconnect() }
-                    .disabled((ble.state != .ready && !connectionBusy) || otaBusy)
-                    .accessibilityIdentifier("connection.disconnect")
-                Button(engine.isReading ? "正在刷新…" : "刷新状态") {
-                    Task { await engine.readState() }
+            } else {
+                Button { ble.startScan() } label: {
+                    HStack(spacing: 8) {
+                        if connectionBusy { ProgressView().tint(.white) }
+                        Text(connectionBusy ? ble.state.text : "搜索并自动连接")
+                    }
                 }
-                .disabled(ble.state != .ready || deviceOperationBusy || otaBusy)
-                .accessibilityIdentifier("connection.refresh")
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(connectionBusy || otaBusy)
+                .accessibilityIdentifier("connection.search")
+                if ble.state == .unauthorized {
+                    Button("打开系统设置") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }.buttonStyle(SecondaryButtonStyle())
+                }
+                if connectionBusy {
+                    Button("取消连接") { ble.disconnect() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("connection.cancel")
+                }
             }
             feedbackView(engine.stateFeedback, identifier: "connection.feedback")
         }
         .accessibilityIdentifier("connection.content")
     }
 
+    @ViewBuilder
     private func homeInfoRow(_ title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title).font(.footnote).foregroundStyle(Theme.dim)
-            Spacer(minLength: 8)
-            Text(value).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                .multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.footnote).foregroundStyle(Theme.dim)
+                Text(value).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(title).font(.footnote).foregroundStyle(Theme.dim)
+                Spacer(minLength: 8)
+                Text(value).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -198,7 +217,7 @@ extension ContentView {
     var settingsSection: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Card(title: "功能") {
+                Card(title: "诊断") {
                     NavigationLink(destination: diagnosticsPage) {
                         HStack(spacing: 12) {
                             Image(systemName: "waveform.path.ecg")

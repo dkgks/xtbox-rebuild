@@ -232,6 +232,10 @@ struct ContentView: View {
             }
             .accessibilityIdentifier("log.detail.back"))
             .navigationBarHidden(false)
+            .background(EdgeSwipeBackEnabler())
+            .onDisappear {
+                if logDetailPresented { closeRuntimeLog() }
+            }
     }
 
     var otaBusy: Bool {
