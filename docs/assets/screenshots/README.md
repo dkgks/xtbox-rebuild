@@ -4,27 +4,33 @@ README 顶部与「界面一览」用的 5 张图，全部取自真实运行，�
 
 | 文件 | 界面 | 来源 |
 | --- | --- | --- |
-| `01-连接.jpg` | 连接页 | run 50449897148 · `firmware-default-tab-连接` |
-| `02-开关.jpg` | 开关页 | run 50449897148 · `firmware-default-switch-header-and-actions` |
-| `03-固件.jpg` | 固件页 | run 50449897148 · `firmware-default-firmware-final` |
-| `04-诊断.jpg` | 诊断页 | run 50449897148 · `firmware-default-diagnostics-log-summary` |
-| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 50449897148 · `firmware-default-popup-preflight` |
+| `01-连接.jpg` | 首页 | run 51640709338 · `firmware-default-home` |
+| `02-开关.jpg` | 开关设置页 | run 51640709338 · `firmware-default-switch-header-and-actions` |
+| `03-固件.jpg` | 固件升级页 | run 51640709338 · `firmware-default-firmware-geometry` |
+| `04-诊断.jpg` | 设备诊断页 | run 51640709338 · `firmware-default-diagnostics-log-entry` |
+| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 51640709338 · `firmware-default-popup-preflight` |
 
-全部五张于 v2.0.26.3 出包时整批重取，跑的是同一次构建的同一批附件，不混用不同 run 的图。
-这轮 `02` 反映「全部关闭」按钮已与「读取当前开关」等宽；`04` 的诊断页「扩展诊断」默认折叠；
-`05` 使用解锁版固件的完整长说明，展示预检与说明全文。其余界面结构未变，整批重取是为了与同一 run 的状态栏时间一致。
+全部五张于 v2.0.29 出包时整批重取，来自同一次 `full` 构建的同一批附件，不混用不同 run 的图。
+这轮对应首页 + 子页面导航、参考小程序视觉、诊断与运行日志入口拆分、开关页标题「辅助功能开关」和刷写警告前置。
 
 ## 生成方式
 
-原始附件在 `xiaote-box-firmware-ui-regression` artifact 的 `ui-attachments/firmware-ui/` 下，
+原始附件在 `xiaote-box-firmware-ui-regression` artifact 的 `firmware-ui.xcresult` 下，
 来自 `FirmwarePopupUITests/testDefaultBuild26FirmwareAndLogs()`，设备 iPhone 13 Pro Max / iOS 18.5。
 
+从 xcresult 的 `Attachments` 表按名称取 `xcResultKitPayloadRefId`，对应 `Data/data.<payload>` 为 zstd 压缩 PNG：
+
 ```bash
-vips resize "<原始附件>.png" /tmp/_t.jpg 0.4984                      # 1284 → 640 宽
-vips jpegsave /tmp/_t.jpg "<目标>.jpg" --Q 88 --strip --optimize-coding
+zstd -d -c "Data/data.<payload>" > /tmp/shot.png
+python3 - <<'PY'
+from PIL import Image
+im = Image.open('/tmp/shot.png')
+im.resize((640, round(im.height * 640 / im.width)), Image.LANCZOS)\
+  .convert('RGB').save('docs/assets/screenshots/01-连接.jpg', quality=88, optimize=True)
+PY
 ```
 
-1284×2778 缩到 640×1385，5 张合计约 386 KB。**只做缩放与压缩，不裁剪、不修图、不改任何界面元素。**
+1284×2778 缩到 640×1385，5 张合计约 492 KB。**只做缩放与压缩，不裁剪、不修图、不改任何界面元素。**
 
 ## 两点自觉说明
 
