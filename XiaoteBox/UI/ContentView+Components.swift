@@ -185,6 +185,39 @@ struct DetailPage<Content: View>: View {
     }
 }
 
+/// 运行日志页外壳：统一返回按钮、左边缘滑动返回、进入/离开时的日志状态整理。
+struct RuntimeLogPageContainer<Content: View>: View {
+    let onAppearAction: () -> Void
+    let onBack: () -> Void
+    private let content: () -> Content
+    @Environment(\.presentationMode) private var presentationMode
+
+    init(onAppearAction: @escaping () -> Void,
+         onBack: @escaping () -> Void,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.onAppearAction = onAppearAction
+        self.onBack = onBack
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+            .navigationBarTitle("运行日志", displayMode: .inline)
+            .navigationBarBackButtonHidden(true)
+            .navigationBarHidden(false)
+            .navigationBarItems(leading: Button {
+                onBack()
+                presentationMode.wrappedValue.dismiss()
+            } label: {
+                Label("返回", systemImage: "chevron.left")
+            }
+            .accessibilityIdentifier("log.detail.back"))
+            .background(EdgeSwipeBackEnabler())
+            .onAppear(perform: onAppearAction)
+            .onDisappear(perform: onBack)
+    }
+}
+
 struct DismissToPreviousButton: View {
     let title: String
     @Environment(\.presentationMode) private var presentationMode

@@ -23,11 +23,6 @@ extension ContentView {
         }
         .background(Theme.bg.ignoresSafeArea())
         .accessibilityIdentifier("firmware.content")
-        .background(
-            NavigationLink(destination: runtimeLogPage, isActive: $logDetailPresented) { EmptyView() }
-                .hidden()
-                .accessibilityHidden(true)
-        )
     }
 
     private var firmwareVersionBanner: some View {
@@ -158,23 +153,13 @@ extension ContentView {
     }
 
     private func runtimeLogShortcut(_ title: String, identifier: String) -> some View {
-        Button {
-            showRuntimeLogsFromContext()
-        } label: {
+        NavigationLink(destination: runtimeLogPage) {
             Label(title, systemImage: "list.bullet.rectangle")
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .buttonStyle(RowButtonStyle())
         .foregroundStyle(Theme.accent)
         .accessibilityIdentifier(identifier)
-    }
-
-    private func showRuntimeLogsFromContext() {
-        hasCopiedLog = false
-        followLog = true
-        logExplicitPause = false
-        logUserDragging = false
-        logDetailPresented = true
     }
 
     private var flashWarning: some View {

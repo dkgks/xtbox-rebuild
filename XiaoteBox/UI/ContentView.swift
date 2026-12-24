@@ -218,24 +218,14 @@ struct ContentView: View {
     }
 
     var runtimeLogPage: some View {
-        logPanel(active: true)
-            .padding(.horizontal, AppLayout.pageInset)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationBarTitle("运行日志", displayMode: .inline)
-            .navigationBarBackButtonHidden(true)
-            .navigationBarItems(leading: Button {
-                closeRuntimeLog()
-            } label: {
-                Label("返回", systemImage: "chevron.left")
-            }
-            .accessibilityIdentifier("log.detail.back"))
-            .navigationBarHidden(false)
-            .background(EdgeSwipeBackEnabler())
-            .onDisappear {
-                if logDetailPresented { closeRuntimeLog() }
-            }
+        RuntimeLogPageContainer(onAppearAction: prepareRuntimeLogForPresentation,
+                                onBack: closeRuntimeLog) {
+            logPanel(active: true)
+                .padding(.horizontal, AppLayout.pageInset)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .background(Theme.bg.ignoresSafeArea())
+        }
     }
 
     var otaBusy: Bool {

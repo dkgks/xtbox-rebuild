@@ -78,8 +78,8 @@ extension ContentView {
                              subtitle: "辅助功能与高级开关", symbol: "switch.2") { switchesPage }
                     homeLink(identifier: "home.open.firmware", title: "固件升级",
                              subtitle: "选择固件、预检与刷写", symbol: "arrow.down.circle") { firmwarePage }
-                    homeLink(identifier: "home.open.diagnostics", title: "诊断与日志",
-                             subtitle: "查看设备回报与运行记录", symbol: "waveform.path.ecg") { diagnosticsPage }
+                    homeLink(identifier: "home.open.diagnostics", title: "设备诊断",
+                             subtitle: "查看设备回报与诊断信息", symbol: "waveform.path.ecg") { diagnosticsPage }
                 }
 
                 Text("xiaote hub")
@@ -219,22 +219,18 @@ extension ContentView {
             VStack(spacing: 16) {
                 Card(title: "诊断") {
                     NavigationLink(destination: diagnosticsPage) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "waveform.path.ecg")
-                                .font(.body.weight(.medium)).foregroundStyle(Theme.accent)
-                                .frame(width: 32, height: 32)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("诊断与日志").font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                                Text("设备回报、计数器与运行日志").font(.footnote).foregroundStyle(Theme.dim)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                                .foregroundStyle(Theme.dim).accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
+                        settingsRowLabel(symbol: "waveform.path.ecg", title: "诊断信息",
+                                         subtitle: "设备回报、计数器与通信通道")
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("settings.open.diagnostics")
+                    Divider().overlay(Theme.line)
+                    NavigationLink(destination: runtimeLogPage) {
+                        settingsRowLabel(symbol: "list.bullet.rectangle", title: "运行日志",
+                                         subtitle: "关键事件与原始记录")
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("settings.open.logs")
                 }
 
                 Card(title: "关于与版本") {
@@ -259,6 +255,23 @@ extension ContentView {
         }
         .background(Theme.bg.ignoresSafeArea())
         .accessibilityIdentifier("settings.content")
+    }
+
+    private func settingsRowLabel(symbol: String, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium)).foregroundStyle(Theme.accent)
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                Text(subtitle).font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.dim).accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
     }
 
     // MARK: - Shared helpers

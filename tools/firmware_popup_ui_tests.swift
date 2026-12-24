@@ -250,8 +250,10 @@ final class FirmwarePopupUITests: XCTestCase {
         let settingsEntry = app.buttons["home.open.settings"]
         try require("Home settings entry is reachable after returning") { settingsEntry.exists && settingsEntry.isHittable }
         settingsEntry.tap()
-        try require("Settings detail page opens from Home", timeout: 20) {
+        try require("Settings detail page opens from Home with separate diagnostics and log rows", timeout: 20) {
             self.app.descendants(matching: .any).matching(identifier: "settings.content").firstMatch.exists
+                && self.app.buttons["settings.open.diagnostics"].exists
+                && self.app.buttons["settings.open.logs"].exists
         }
         capture("settings")
         let settingsBack = app.buttons["settings.back"]
@@ -579,25 +581,18 @@ final class FirmwarePopupUITests: XCTestCase {
 
         let diagnosticsList = app.descendants(matching: .any)
             .matching(identifier: "diagnostics.list").firstMatch
-        let disclosure = app.descendants(matching: .any)
-            .matching(identifier: "log.disclosure").firstMatch
-        try reveal(disclosure, in: diagnosticsList)
-        let summaryTitle = app.staticTexts["运行日志"]
-        try require("Diagnostics exposes the runtime-log summary card and readable summary text") {
-            let label = disclosure.label
-            let message = label.components(separatedBy: "，最新：").last ?? ""
-            return diagnosticsList.exists && summaryTitle.exists
-                && disclosure.exists && disclosure.isHittable
-                && label.hasPrefix("运行日志，最新：")
-                && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && (disclosure.value as? String)?.contains("关键事件") == true
+        let logEntry = app.descendants(matching: .any)
+            .matching(identifier: "diagnostics.open.logs").firstMatch
+        try reveal(logEntry, in: diagnosticsList)
+        try require("Diagnostics exposes a compact runtime-log entry without an inline log card") {
+            diagnosticsList.exists && logEntry.exists && logEntry.isHittable
+                && logEntry.label.contains("运行日志")
+                && !self.app.descendants(matching: .any)
+                    .matching(identifier: "log.disclosure").firstMatch.exists
         }
-        try require("The real firmware selection event appears in the Diagnostics summary") {
-            disclosure.label.contains("最新：") && disclosure.label.contains("选择")
-        }
-        capture("diagnostics-log-summary")
+        capture("diagnostics-log-entry")
 
-        disclosure.tap()
+        logEntry.tap()
         let panel = logPanel()
         let back = app.buttons["log.detail.back"]
         try require("The summary opens the independent runtime-log page", timeout: 20) {
@@ -667,18 +662,16 @@ final class FirmwarePopupUITests: XCTestCase {
         try exerciseLogActions()
         capture("log-actions")
 
-        try require("The detail page exposes its explicit Diagnostics back action") {
+        try require("The detail page exposes its explicit back action") {
             back.exists && back.isHittable
         }
         back.tap()
-        try require("log.detail.back returns to Diagnostics and restores its summary card", timeout: 20) {
+        try require("log.detail.back returns to Diagnostics and restores its log entry", timeout: 20) {
             !self.logPanel().exists && !back.exists
                 && diagnosticsList.exists
-                && disclosure.exists && disclosure.isHittable
-                && summaryTitle.exists
-                && disclosure.label.contains("最新：")
+                && logEntry.exists && logEntry.isHittable
         }
-        capture("diagnostics-log-summary-restored")
+        capture("diagnostics-log-entry-restored")
     }
 
     // MARK: Stable element helpers
