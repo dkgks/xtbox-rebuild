@@ -213,7 +213,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 触发线
 
-出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md` 或 `docs/**` 的提交不触发构建（仍跑 Preflight）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
+出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md`、`docs/**` 或 `web/**` 的提交不触发 App quick 构建（仍跑 Preflight；网页版由 Pages 部署）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
 
 ### 最近一次验收
 
