@@ -87,11 +87,11 @@ final class FirmwarePopupUITests: XCTestCase {
 
         try verifyDynamicTypeSizeApplied("large", requested: "UICTContentSizeCategoryL")
 
-        let firmwareTab = app.tabBars.buttons["固件"]
-        try require("固件 tab remains tappable for the local-file flow", timeout: 30) {
-            firmwareTab.exists && firmwareTab.isHittable
+        let firmwareEntry = app.buttons["home.open.firmware"]
+        try require("Home exposes firmware entry for local-file flow", timeout: 30) {
+            firmwareEntry.exists && firmwareEntry.isHittable
         }
-        firmwareTab.tap()
+        firmwareEntry.tap()
         try waitForFirmwareContent()
 
         let seeded = "ui-test-local.bin"
@@ -189,10 +189,12 @@ final class FirmwarePopupUITests: XCTestCase {
         // 先证明「请求的字号真的生效」，再做界面断言：否则大字号的几何检查可能其实跑在默认字号下。
         try verifyDynamicTypeSizeApplied(typeSizeName, requested: contentSize)
 
-        try verifyNativeTabBarAndCaptureAllPages()
-        let firmwareTab = app.tabBars.buttons["固件"]
-        try require("固件 tab remains tappable") { firmwareTab.exists && firmwareTab.isHittable }
-        firmwareTab.tap()
+        try verifyHomeAndCaptureAllPages()
+        let firmwareEntry = app.buttons["home.open.firmware"]
+        try require("Home firmware entry remains tappable") {
+            firmwareEntry.exists && firmwareEntry.isHittable
+        }
+        firmwareEntry.tap()
         try waitForFirmwareContent()
 
         try verifyFirmwareGeometry()
@@ -200,12 +202,19 @@ final class FirmwarePopupUITests: XCTestCase {
         try exercisePersistentFlashOptions()
         try verifyRuntimeLogFlow()
 
-        // Runtime-log verification ends on Diagnostics.  Return to Firmware before reopening
-        // its preflight sheet; otherwise the firmware-content scroll container is absent.
-        try require("Firmware tab remains reachable after the Diagnostics log flow") {
-            firmwareTab.exists && firmwareTab.isHittable
+        // Runtime-log verification ends on Diagnostics. Navigate back Home -> Firmware
+        // before reopening its preflight sheet.
+        let diagnosticsBack = app.buttons["diagnostics.back"]
+        try require("Diagnostics returns to Settings") { diagnosticsBack.exists && diagnosticsBack.isHittable }
+        diagnosticsBack.tap()
+        let settingsBack = app.buttons["settings.back"]
+        try require("Settings returns to Home") { settingsBack.exists && settingsBack.isHittable }
+        settingsBack.tap()
+        let firmwareEntryAgain = app.buttons["home.open.firmware"]
+        try require("Firmware entry remains reachable after the Diagnostics log flow", timeout: 20) {
+            firmwareEntryAgain.exists && firmwareEntryAgain.isHittable
         }
-        firmwareTab.tap()
+        firmwareEntryAgain.tap()
         try waitForFirmwareContent()
 
         // A closed log must never strand the real firmware controls or its sheets.
@@ -216,17 +225,39 @@ final class FirmwarePopupUITests: XCTestCase {
 
     // MARK: Navigation and screenshots
 
-    private func verifyNativeTabBarAndCaptureAllPages() throws {
-        let titles = ["连接", "固件", "开关", "诊断"]
-        for title in titles {
-            let tab = app.tabBars.buttons[title]
-            try require("Native TabView exposes tappable tab \(title)", timeout: 30) {
-                tab.exists && tab.isHittable
-            }
-            tab.tap()
-            capture("tab-\(title)")
-            if title == "开关" { try verifySwitchesPage() }
+    private func verifyHomeAndCaptureAllPages() throws {
+        let home = app.descendants(matching: .any)
+            .matching(identifier: "home.content").firstMatch
+        try require("Home is the root page with connection entry", timeout: 30) {
+            home.exists && home.isHittable
+                && self.app.buttons["home.open.switches"].exists
+                && self.app.buttons["home.open.firmware"].exists
+                && self.app.buttons["home.open.settings"].exists
+                && self.app.buttons["connection.search"].exists
         }
+        capture("home")
+        let switchesEntry = app.buttons["home.open.switches"]
+        switchesEntry.tap()
+        try require("Switches detail page opens from Home", timeout: 20) {
+            self.app.scrollViews["switches.content"].exists
+        }
+        try verifySwitchesPage()
+        let switchesBack = app.buttons["switches.back"]
+        try require("Switches detail page exposes back navigation") {
+            switchesBack.exists && switchesBack.isHittable
+        }
+        switchesBack.tap()
+        let settingsEntry = app.buttons["home.open.settings"]
+        try require("Home settings entry is reachable after returning") { settingsEntry.exists && settingsEntry.isHittable }
+        settingsEntry.tap()
+        try require("Settings detail page opens from Home", timeout: 20) {
+            self.app.descendants(matching: .any).matching(identifier: "settings.content").firstMatch.exists
+        }
+        capture("settings")
+        let settingsBack = app.buttons["settings.back"]
+        try require("Settings exposes back navigation") { settingsBack.exists && settingsBack.isHittable }
+        settingsBack.tap()
+        try require("Home is restored after Settings back") { home.exists }
     }
 
     private func verifySwitchesPage() throws {
@@ -348,33 +379,19 @@ final class FirmwarePopupUITests: XCTestCase {
     private func verifyFirmwareGeometry() throws {
         let content = firmwareContent()
         let selection = app.buttons["firmware.trigger.selection"]
+        let deviceVersion = app.descendants(matching: .any)
+            .matching(identifier: "firmware.device-version").firstMatch
         let warning = app.descendants(matching: .any).matching(identifier: "firmware.warning").firstMatch
         let window = app.windows.firstMatch.frame
-        try require("Firmware summary and warning are instantiated") {
-            selection.exists && warning.exists && content.exists && window.width > 0 && window.height > 0
+        try require("Firmware version banner, selection and warning are instantiated") {
+            deviceVersion.exists && selection.exists && warning.exists && content.exists
+                && window.width > 0 && window.height > 0
         }
+        try reveal(selection, in: content)
         XCTAssertGreaterThanOrEqual(selection.frame.height, 44,
                                     "The summary trigger keeps a comfortable hit region")
+        try reveal(warning, in: content)
         XCTAssertGreaterThan(warning.frame.height, 0)
-
-        // The standard layout has a fixed summary above the operations ScrollView.  We only
-        // compare its measured frame when the actual window meets that layout's regular-size
-        // gate; compact and AX layouts intentionally place the summary inside firmware.content.
-        let regularWindow = window.width >= 350 && window.height >= 650 && variant == .default
-        if regularWindow && selection.isHittable && content.isHittable {
-            let before = selection.frame
-            content.swipeUp(velocity: .slow)
-            content.swipeDown(velocity: .slow)
-            let after = selection.frame
-            XCTAssertEqual(after.minY, before.minY, accuracy: 2,
-                           "Regular firmware summary stays fixed while operations scroll")
-            XCTAssertEqual(after.height, before.height, accuracy: 2)
-        } else {
-            // Never assert zero ScrollViews: compact and accessibility layouts use this real
-            // container for the complete page, including the warning and log preview.
-            try reveal(selection, in: content)
-            XCTAssertTrue(selection.exists && selection.frame.height > 0)
-        }
         capture("firmware-geometry")
     }
 
@@ -544,11 +561,21 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         capture("firmware-no-runtime-log-drawer")
 
-        let diagnosticsTab = app.tabBars.buttons["诊断"]
-        try require("Diagnostics tab is available from Firmware") {
-            diagnosticsTab.exists && diagnosticsTab.isHittable
+        let firmwareBack = app.buttons["firmware.back"]
+        try require("Firmware detail exposes back navigation") {
+            firmwareBack.exists && firmwareBack.isHittable
         }
-        diagnosticsTab.tap()
+        firmwareBack.tap()
+        let settingsEntry = app.buttons["home.open.settings"]
+        try require("Settings entry is reachable from Home") {
+            settingsEntry.exists && settingsEntry.isHittable
+        }
+        settingsEntry.tap()
+        let diagnosticsEntry = app.buttons["settings.open.diagnostics"]
+        try require("Settings exposes diagnostics entry") {
+            diagnosticsEntry.exists && diagnosticsEntry.isHittable
+        }
+        diagnosticsEntry.tap()
 
         let diagnosticsList = app.descendants(matching: .any)
             .matching(identifier: "diagnostics.list").firstMatch

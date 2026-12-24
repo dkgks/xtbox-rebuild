@@ -23,14 +23,14 @@ extension ContentView {
                     Card(title: "先连接盒子") {
                         Text("连接并同步状态后，可以查看和调整已识别的功能。灰色横线表示状态未知。")
                             .font(.callout).foregroundStyle(Theme.textBody)
-                        Button("前往连接") { tab = .link }.buttonStyle(PrimaryButtonStyle())
+                        DismissToPreviousButton(title: "返回首页连接")
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
-                        Text("辅助功能开关")
-                            .font(.title3.weight(.bold)).foregroundStyle(Theme.text)
+                        Text("辅助功能，设置")
+                            .font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
@@ -67,7 +67,9 @@ extension ContentView {
                 }
                 .padding(AppLayout.cardInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+                .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
+                    .stroke(Theme.line.opacity(0.55), lineWidth: 1))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("switches.header-card")
 
@@ -314,7 +316,9 @@ extension ContentView {
         }
         .padding(AppLayout.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+        .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
+            .stroke(Theme.line.opacity(0.55), lineWidth: 1))
         .accessibilityIdentifier("switch-card-\(group.id)")
     }
 
@@ -383,22 +387,26 @@ extension ContentView {
                         .accessibilityHidden(true)
                 }
                 if let offLabel = item.offLabel, let onLabel = item.onLabel {
-                    Text(value ? onLabel : offLabel)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.textBody)
-                        .frame(minWidth: 48, alignment: .trailing)
-                        .accessibilityHidden(true)
+                    HStack(spacing: 8) {
+                        switchPillButton(item, label: offLabel, selected: !value,
+                                         requested: false, value: value)
+                        switchPillButton(item, label: onLabel, selected: value,
+                                         requested: true, value: value)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("feature-switch-\(item.id)")
+                } else {
+                    Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
+                        requestSwitchToggle(item, from: value, to: requested)
+                    }))
+                    .labelsHidden().tint(Theme.accent)
+                    .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+                    .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
+                    .accessibilityLabel(item.label)
+                    .accessibilityHint("仅修改此项，结果以盒子回读为准")
+                    .accessibilityValue(switchAccessibilityValue(item, value: value))
+                    .accessibilityIdentifier("feature-switch-\(item.id)")
                 }
-                Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
-                    requestSwitchToggle(item, from: value, to: requested)
-                }))
-                .labelsHidden().tint(Theme.accent)
-                .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
-                .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
-                .accessibilityLabel(item.label)
-                .accessibilityHint("仅修改此项，结果以盒子回读为准")
-                .accessibilityValue(switchAccessibilityValue(item, value: value))
-                .accessibilityIdentifier("feature-switch-\(item.id)")
             }
         } else {
             Text("—").font(.body.weight(.medium)).foregroundStyle(Theme.dim)
@@ -407,6 +415,22 @@ extension ContentView {
                 .accessibilityLabel("\(item.label)，状态未知")
                 .accessibilityIdentifier("feature-switch-\(item.id)")
         }
+    }
+
+    private func switchPillButton(_ item: SwitchItem, label: String, selected: Bool,
+                                  requested: Bool, value: Bool) -> some View {
+        Button(label) {
+            requestSwitchToggle(item, from: value, to: requested)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(selected ? Color.white : Theme.textBody)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(selected ? Theme.accent : Theme.card2))
+        .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
+        .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+        .accessibilityLabel("\(item.label)：\(label)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func requestSwitchToggle(_ item: SwitchItem, from value: Bool, to requested: Bool) {

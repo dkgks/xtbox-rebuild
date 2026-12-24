@@ -25,28 +25,31 @@ enum Theme {
         })
     }
 
-    static let bg = adaptive(0xF2F4F7, 0x0B0F14)
-    static let card = adaptive(0xFFFFFF, 0x131A22)
-    static let card2 = adaptive(0xE9EEF5, 0x1A2532)
-    static let line = adaptive(0xD9E0E9, 0x344359, highLight: 0x7B8797, highDark: 0x8092AA)
-    static let text = adaptive(0x16202B, 0xE6EDF3, highLight: 0x000000, highDark: 0xFFFFFF)
-    static let textBody = adaptive(0x243447, 0xCAD6E3, highLight: 0x000000, highDark: 0xFFFFFF)
-    static let dim = adaptive(0x536173, 0x9EADBF, highLight: 0x344155, highDark: 0xCBD5E1)
-    static let accent = adaptive(0x1D4ED8, 0x60A5FA, highLight: 0x123BB4, highDark: 0x93C5FD)
-    static let button = Color(red: 37 / 255, green: 99 / 255, blue: 235 / 255)
-    static let ok = adaptive(0x176A35, 0x4ADE80)
-    static let okBg = adaptive(0xEAF7EE, 0x102B1D)
-    static let warn = adaptive(0x855000, 0xFBBF24)
+    // 参考 xiaote hub 深色视觉：黑底、深灰卡片、#0066FF 强调；浅色保留等价对照。
+    static let bg = adaptive(0xF4F6FA, 0x000000, highLight: 0xFFFFFF, highDark: 0x000000)
+    static let card = adaptive(0xFFFFFF, 0x222325, highLight: 0xFFFFFF, highDark: 0x222325)
+    static let card2 = adaptive(0xEEF1F6, 0x1A1B1D, highLight: 0xE6EAF1, highDark: 0x1A1B1D)
+    static let line = adaptive(0xDCE2EB, 0x2F343D, highLight: 0x8A94A6, highDark: 0x8092AA)
+    static let text = adaptive(0x111827, 0xFFFFFF, highLight: 0x000000, highDark: 0xFFFFFF)
+    static let textBody = adaptive(0x344054, 0xD8DDE5, highLight: 0x000000, highDark: 0xFFFFFF)
+    static let dim = adaptive(0x667085, 0x858D99, highLight: 0x475467, highDark: 0xCBD5E1)
+    static let accent = adaptive(0x0066FF, 0x0066FF, highLight: 0x0047B3, highDark: 0x66A3FF)
+    static let button = Color(red: 0, green: 102 / 255, blue: 1)
+    static let ok = adaptive(0x128A4A, 0x1BD26D, highLight: 0x0B6B39, highDark: 0x7DE8A8)
+    static let okBg = adaptive(0xE8F7EE, 0x102B1D)
+    static let warn = adaptive(0x9A6700, 0xFBBF24, highLight: 0x7A5200, highDark: 0xFFD866)
     static let warnBg = adaptive(0xFFF4D6, 0x30230E)
-    static let err = adaptive(0xB42318, 0xFF8A80)
+    static let err = adaptive(0xC62828, 0xFF5A5F, highLight: 0xA01818, highDark: 0xFF9A9D)
     static let errBg = adaptive(0xFFF0EE, 0x341B1B)
 }
 
 enum AppLayout {
-    static let pageInset: CGFloat = 16
+    static let pageInset: CGFloat = 20
     static let cardInset: CGFloat = 16
     static let maximumWidth: CGFloat = 720
     static let minimumHitSize: CGFloat = 44
+    static let cardRadius: CGFloat = 20
+    static let controlRadius: CGFloat = 24
 }
 
 struct Card<Content: View>: View {
@@ -76,7 +79,9 @@ struct Card<Content: View>: View {
         }
         .padding(AppLayout.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+        .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
+            .stroke(Theme.line.opacity(0.55), lineWidth: 1))
     }
 
     private var heading: some View {
@@ -91,6 +96,48 @@ struct Card<Content: View>: View {
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// 子页面统一外壳：深色背景、内联标题、自定义返回按钮与统一的返回标识。
+struct DetailPage<Content: View>: View {
+    let title: String
+    let backIdentifier: String
+    private let content: () -> Content
+    @Environment(\.presentationMode) private var presentationMode
+
+    init(title: String, backIdentifier: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.backIdentifier = backIdentifier
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            content()
+                .frame(maxWidth: AppLayout.maximumWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .navigationBarTitle(title, displayMode: .inline)
+        .navigationBarHidden(false)
+        .navigationBarBackButtonHidden(true)
+        .navigationBarItems(leading: Button {
+            presentationMode.wrappedValue.dismiss()
+        } label: {
+            Label("返回", systemImage: "chevron.left")
+        }
+        .accessibilityIdentifier(backIdentifier))
+        .tint(Theme.accent)
+    }
+}
+
+struct DismissToPreviousButton: View {
+    let title: String
+    @Environment(\.presentationMode) private var presentationMode
+    var body: some View {
+        Button(title) { presentationMode.wrappedValue.dismiss() }
+            .buttonStyle(PrimaryButtonStyle())
     }
 }
 
@@ -148,7 +195,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.white : Theme.dim)
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 14).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: AppLayout.controlRadius, style: .continuous)
                 .fill(enabled ? Theme.button.opacity(configuration.isPressed ? 0.86 : 1) : Theme.card2))
             .opacity(configuration.isPressed ? 0.94 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -168,7 +215,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Theme.accent : Theme.dim)
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: AppLayout.controlRadius, style: .continuous)
                 .fill(configuration.isPressed && enabled ? Theme.line.opacity(0.7) : Theme.card2))
             .opacity(configuration.isPressed ? 0.86 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -188,9 +235,9 @@ struct DestructiveButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Theme.err : Theme.dim)
             .frame(maxWidth: .infinity, minHeight: AppLayout.minimumHitSize)
             .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: AppLayout.controlRadius, style: .continuous)
                 .fill(enabled ? (configuration.isPressed ? Theme.err.opacity(0.16) : Theme.errBg) : Theme.card2))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: AppLayout.controlRadius, style: .continuous)
                 .stroke(enabled ? Theme.err.opacity(0.42) : Theme.line, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.9 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -204,7 +251,7 @@ struct RowButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(enabled && configuration.isPressed ? Theme.card2.opacity(0.75) : Color.clear))
             .contentShape(Rectangle())
             .opacity(!enabled ? 0.42 : (configuration.isPressed ? 0.72 : 1))
@@ -265,18 +312,18 @@ struct LogTailPositionKey: PreferenceKey {
 struct ContentView_Previews: PreviewProvider {
     static var previews: some View {
         Group {
-            ContentView(initialTab: .firmware)
+            ContentView()
                 .preferredColorScheme(.light)
                 .previewDevice(PreviewDevice(rawValue: "iPhone 13 Pro Max"))
-                .previewDisplayName("build26 · 浅色固件")
-            ContentView(initialTab: .switches)
+                .previewDisplayName("build26 · 浅色首页")
+            ContentView()
                 .preferredColorScheme(.dark)
                 .previewDevice(PreviewDevice(rawValue: "iPhone SE (3rd generation)"))
-                .previewDisplayName("build26 · 小屏开关")
-            ContentView(initialTab: .firmware)
+                .previewDisplayName("build26 · 小屏首页")
+            ContentView()
                 .environment(\.dynamicTypeSize, .accessibility3)
                 .previewDevice(PreviewDevice(rawValue: "iPhone 13 Pro Max"))
-                .previewDisplayName("build26 · 辅助功能字号")
+                .previewDisplayName("build26 · 首页辅助功能字号")
         }
     }
 }

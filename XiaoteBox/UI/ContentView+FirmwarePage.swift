@@ -1,7 +1,6 @@
 //
 //  ContentView+FirmwarePage.swift
-//  小特盒子2.0 · build26
-//  分区：固件页（当前固件 / 刷写准备 / 刷写须知 / 阻断原因）。
+//  小特盒子2.0 · 固件升级页（参考 otaList：设备版本 Banner + 待刷固件 + 刷写准备）
 //
 
 import SwiftUI
@@ -11,34 +10,47 @@ extension ContentView {
     // MARK: - Firmware page
 
     var firmwareSection: some View {
-        GeometryReader { geometry in
-            let compact = typeSize >= .xxxLarge || geometry.size.height < 650 || geometry.size.width < 350
-            VStack(spacing: 12) {
-                if compact {
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            firmwareSummary
-                            firmwareOperations
-                            flashWarning
-                        }
-                        .padding(.bottom, 8)
-                    }
-                    .accessibilityIdentifier("firmware.content")
-                } else {
-                    firmwareSummary
-                    ScrollView { firmwareOperations.padding(.bottom, 8) }
-                        .accessibilityIdentifier("firmware.content")
-                    flashWarning
-                }
+        ScrollView {
+            VStack(spacing: 16) {
+                firmwareVersionBanner
+                firmwareSummary
+                firmwareOperations
+                flashWarning
             }
-            .padding(.horizontal, AppLayout.pageInset).padding(.bottom, 12)
+            .padding(.horizontal, AppLayout.pageInset)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .accessibilityIdentifier("firmware.content")
+        .background(
+            NavigationLink(destination: runtimeLogPage, isActive: $logDetailPresented) { EmptyView() }
+                .hidden()
+                .accessibilityHidden(true)
+        )
+    }
+
+    private var firmwareVersionBanner: some View {
+        let connected = ble.state == .ready
+        let version = ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion
+        return Card(title: "设备当前固件", badge: connected ? "已连接" : "未连接") {
+            Text(version)
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.text)
+                .minimumScaleFactor(0.7)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firmware.device-version")
+            Text(connected ? "Xiaote Box · 已从盒子读取" : "连接盒子后读取当前固件版本")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var firmwareSummary: some View {
         let firmware = engine.selectedFirmware
         let result = firmware.map { preflight($0) } ?? FwPreflight()
-        return Card(title: "当前固件", badge: firmware == nil ? nil : result.verdict) {
+        return Card(title: "待刷固件", badge: firmware == nil ? nil : result.verdict) {
             Button { scanLocalFirmware(); localDeleteMessage = ""; present(.selection) } label: {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -58,7 +70,7 @@ extension ContentView {
             }
             .buttonStyle(RowButtonStyle())
             .disabled(otaBusy)
-            .accessibilityLabel(firmware.map { "当前固件：\($0.url?.lastPathComponent ?? $0.id)，\(fwRowText($0).title)" } ?? "选择固件")
+            .accessibilityLabel(firmware.map { "待刷固件：\($0.url?.lastPathComponent ?? $0.id)，\(fwRowText($0).title)" } ?? "选择固件")
             .accessibilityHint("打开内置固件和本机文件列表")
             .accessibilityIdentifier("firmware.trigger.selection")
         }
@@ -141,6 +153,7 @@ extension ContentView {
             }
             Text("刷写时保持前台。完成后盒子会重启并短暂断开，App 将自动重连并刷新状态。")
                 .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -161,13 +174,7 @@ extension ContentView {
         followLog = true
         logExplicitPause = false
         logUserDragging = false
-        if tab == .log {
-            logScrollRequest += 1
-            logDetailPresented = true
-        } else {
-            openLogAfterTabChange = true
-            tab = .log
-        }
+        logDetailPresented = true
     }
 
     private var flashWarning: some View {
@@ -176,6 +183,10 @@ extension ContentView {
             .font(.footnote).foregroundStyle(Theme.warn)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.warnBg))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Theme.warn.opacity(0.28), lineWidth: 1))
             .accessibilityIdentifier("firmware.warning")
     }
 
@@ -213,7 +224,7 @@ extension ContentView {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.accent).accessibilityHidden(true)
+                .foregroundStyle(Theme.dim).accessibilityHidden(true)
         }
         .frame(minHeight: 44)
     }

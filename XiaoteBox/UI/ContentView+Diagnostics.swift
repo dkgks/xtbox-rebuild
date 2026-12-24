@@ -60,9 +60,17 @@ extension ContentView {
                 }
                 logDisclosure
             }
-            .padding(.horizontal, AppLayout.pageInset).padding(.bottom, 20)
+            .padding(.horizontal, AppLayout.pageInset)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
         }
+        .background(Theme.bg.ignoresSafeArea())
         .accessibilityIdentifier("diagnostics.list")
+        .background(
+            NavigationLink(destination: runtimeLogPage, isActive: $logDetailPresented) { EmptyView() }
+                .hidden()
+                .accessibilityHidden(true)
+        )
     }
 
     private var diagnosticChannelText: String {
