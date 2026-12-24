@@ -204,7 +204,7 @@ extension ContentView {
     }
 
     var diagnosticsPage: some View {
-        DetailPage(title: "诊断与日志", backIdentifier: "diagnostics.back") { diagnosticsSection }
+        DetailPage(title: "设备诊断", backIdentifier: "diagnostics.back") { diagnosticsSection }
     }
 
     var settingsPage: some View {
