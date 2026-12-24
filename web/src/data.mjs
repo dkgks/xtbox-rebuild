@@ -56,7 +56,7 @@ export const SWITCH_PROFILES = [
   { id: 'localClone', title: '标准固件' },
   { id: 'standard', title: 'V3固件' },
 ];
-export const DEFAULT_SWITCH_PROFILE = 'unknown';
+export const UNKNOWN_SWITCH_PROFILE = 'unknown';
 
 export function profileTitle(profile) {
   if (profile === 'unknown' || profile == null) return '未识别';
@@ -323,6 +323,13 @@ export function firmwareUrl(file) {
   return new URL('../fw/' + file, import.meta.url).href;
 }
 
+function toggleFlag(base, bit, id, on) {
+  const invert = id === 'GOG';
+  return on
+    ? (invert ? base & ~bit : base | bit) & 0xff
+    : (invert ? base | bit : base & ~bit) & 0xff;
+}
+
 /**
  * 按当前方案计算拨动后的 flags / 扩展字节。
  * 标准固件方案（本地克隆）支持扩展字节、依赖联动与 0x80；V3 固件方案各开关只改自身位。
@@ -340,27 +347,19 @@ export function nextSwitchState(profile, flags, extFlags, id, on) {
     const bit = LOCAL_FLAG_MAP[id];
     if (bit == null) throw new Error(`未知开关 ${id}`);
     if (on && id === 'TLSSC_331_NR' && !(base & LOCAL_FLAG_MAP.TLSSC_331)) return null;
-    let next = on
-      ? (id === 'GOG' ? base & ~bit : base | bit) & 0xff
-      : (id === 'GOG' ? base | bit : base & ~bit) & 0xff;
+    let next = toggleFlag(base, bit, id, on);
     if (!on && id === 'TLSSC_331') next = next & ~LOCAL_FLAG_MAP.TLSSC_331_NR & 0xff;
     return { flags: next, extFlags: extBase };
   }
   if (profile === 'standard') {
     const bit = V3_FLAG_MAP[id];
     if (bit == null) throw new Error(`未知开关 ${id}`);
-    const invert = id === 'GOG';
-    const next = on ? (invert ? base & ~bit : base | bit) & 0xff : (invert ? base | bit : base & ~bit) & 0xff;
-    return { flags: next, extFlags: 0 };
+    return { flags: toggleFlag(base, bit, id, on), extFlags: 0 };
   }
   // 未识别固件类型：只允许基础五项，只改自己的位，不碰未知的高级位。
   const bit = BASIC_FLAG_MAP[id];
   if (bit == null) throw new Error(`当前未识别固件类型，不能写入 ${id}`);
-  const invert = id === 'GOG';
-  const next = on
-    ? (invert ? base & ~bit : base | bit) & 0xff
-    : (invert ? base | bit : base & ~bit) & 0xff;
-  return { flags: next, extFlags: extBase };
+  return { flags: toggleFlag(base, bit, id, on), extFlags: extBase };
 }
 
 /** 全部关闭目标：基础模式位 0x08/0x10 始终保留；0x80 仅 V3 方案会清 */

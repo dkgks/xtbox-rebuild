@@ -278,6 +278,19 @@ extension XiaoteBoxEngine {
     }
 
     /// 手动选择高级功能方案（仅影响高级区，基础五项通用）；清掉反馈与瞬态状态。
+    private func finishProfileChange(log message: String) {
+        switchFeedback = [:]
+        bulkSwitchFeedback = .idle
+        if let st = status {
+            extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
+                ? st.localCloneExtFlags : 0
+        } else {
+            extFlags = 0
+        }
+        intentExtFlags = extFlags
+        ble?.log(message)
+    }
+
     @discardableResult
     func setSwitchProfile(_ profile: SwitchProfile) -> Bool {
         guard profile != .unknown else { return useAutoSwitchProfile() }
@@ -285,18 +298,7 @@ extension XiaoteBoxEngine {
         let changed = manualSwitchProfile != profile || switchProfile != profile
         manualSwitchProfile = profile
         recomputeSwitchProfile()
-        if changed {
-            switchFeedback = [:]
-            bulkSwitchFeedback = .idle
-            if let st = status {
-                extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
-                    ? st.localCloneExtFlags : 0
-            } else {
-                extFlags = 0
-            }
-            intentExtFlags = extFlags
-            ble?.log("高级功能方案手动选择为：\(profile.title)")
-        }
+        if changed { finishProfileChange(log: "高级功能方案手动选择为：\(profile.title)") }
         return true
     }
 
@@ -307,18 +309,7 @@ extension XiaoteBoxEngine {
         let changed = manualSwitchProfile != nil
         manualSwitchProfile = nil
         recomputeSwitchProfile()
-        if changed {
-            switchFeedback = [:]
-            bulkSwitchFeedback = .idle
-            if let st = status {
-                extFlags = switchProfile == .localClone && Self.localCloneSupportsExt(st)
-                    ? st.localCloneExtFlags : 0
-            } else {
-                extFlags = 0
-            }
-            intentExtFlags = extFlags
-            ble?.log("高级功能方案恢复自动识别：\(switchProfile.title)")
-        }
+        if changed { finishProfileChange(log: "高级功能方案恢复自动识别：\(switchProfile.title)") }
         return true
     }
 

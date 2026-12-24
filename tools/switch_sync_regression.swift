@@ -1670,6 +1670,7 @@ struct SwitchSyncRegression {
             try check(!XTFrame.checksumMatches(bad), "corrupted checksum accepted by predicate")
             let extra = good + [0x00]
             try check(!XTFrame.lengthIsExact(extra), "trailing byte accepted as exact length")
+            try check(XTFrame.inspect(extra) == nil, "inspect accepted trailing byte in observe mode")
             // 观察期：必须照旧切出来并保留帧，只是标记不符。
             let demux = XTRxDemux()
             let observed = demux.feed(bad)

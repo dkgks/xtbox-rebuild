@@ -16,6 +16,7 @@ import {
   resolveSwitchProfile,
   localSupportsExt,
   localExtFromReserved,
+  profileTitle,
 } from './data.mjs';
 import { loadFirmwareBytes, verifyFirmware } from './fwbytes.mjs';
 
@@ -386,9 +387,9 @@ export function createBleTransport(getState, setState, log = () => {}, deps = {}
         n.switches.r79Unlocked = !!r.licensed;
       });
       log(
-        `开关状态 0x${flags.toString(16).padStart(2, '0')}（${link === 'covert' ? '隐藏通道' : '旧版通道'}），高级功能方案：${
-          profile === 'localClone' ? '标准固件' : profile === 'standard' ? 'V3固件' : '未识别'
-        }（reserved=0x${reserved.toString(16).padStart(2, '0').toUpperCase()}）`,
+        `开关状态 0x${flags.toString(16).padStart(2, '0')}（${link === 'covert' ? '隐藏通道' : '旧版通道'}），高级功能方案：${profileTitle(
+          profile,
+        )}（reserved=0x${reserved.toString(16).padStart(2, '0').toUpperCase()}）`,
       );
       return { ...r, status, extFlags };
     } finally {

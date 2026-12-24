@@ -54,7 +54,9 @@ export function switchRow({ item, checked, disabled, testid, busy = false }) {
       ? `<span class="switch-row__desc">当前：${esc(checked ? item.onLabel : item.offLabel)}</span>`
       : '';
   return `<div class="switch-row">
-    <div class="switch-row__text">
+    <div class="switch-row__text" data-switch-id="${esc(item.id)}" data-switch-next="${
+      checked ? 'false' : 'true'
+    }"${disabled ? ' data-switch-disabled="true"' : ''}>
       <span class="switch-row__label">${esc(item.label)}</span>
       <span class="switch-row__desc">${esc(item.description)}</span>
       ${value}
