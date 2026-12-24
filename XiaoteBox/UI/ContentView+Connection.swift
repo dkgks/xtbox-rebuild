@@ -139,7 +139,6 @@ extension ContentView {
             }
             feedbackView(engine.stateFeedback, identifier: "connection.feedback")
         }
-        .accessibilityIdentifier("connection.content")
     }
 
     @ViewBuilder
