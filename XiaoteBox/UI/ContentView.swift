@@ -26,27 +26,6 @@ import UIKit
 // MARK: - App
 
 struct ContentView: View {
-    enum DockTab: String, CaseIterable, Identifiable {
-        case link, firmware, switches, log
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .link: return "连接"
-            case .firmware: return "固件"
-            case .switches: return "开关"
-            case .log: return "诊断"
-            }
-        }
-        var icon: String {
-            switch self {
-            case .link: return "dot.radiowaves.left.and.right"
-            case .firmware: return "arrow.down.circle"
-            case .switches: return "switch.2"
-            case .log: return "waveform.path.ecg"
-            }
-        }
-    }
-
     enum SheetRoute: String, Identifiable {
         case selection, preflight, options, file, share
         var id: String { rawValue }
@@ -83,7 +62,6 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @StateObject var ble = XiaoteBoxBLE()
     @StateObject var engine = XiaoteBoxEngine()
-    @State var tab: DockTab
     @State private var didLoad = false
     @State var sheet: SheetRoute?
     @State var pendingSheet: SheetRoute?
@@ -107,7 +85,6 @@ struct ContentView: View {
     @State var localRiskMessage = ""
     @State var showExtendedDiagnostics = false
     @State var logDetailPresented = false
-    @State var openLogAfterTabChange = false
     @State var followLog = true
     @State var logScrollRequest = 0
     @State var logUserDragging = false
@@ -177,15 +154,15 @@ struct ContentView: View {
             confirmMessage: "开启不限距离召唤后，仍需车辆本身具备召唤功能并全程保持目视监督。\n限封闭场地使用，确认开启吗？"))
     ]
 
-    init(initialTab: DockTab = .link) { _tab = State(initialValue: initialTab) }
-
     var body: some View {
-        TabView(selection: $tab) {
-            page(.link) { linkSection }.tabItem { Label("连接", systemImage: DockTab.link.icon) }.tag(DockTab.link)
-            page(.firmware) { firmwareSection }.tabItem { Label("固件", systemImage: DockTab.firmware.icon) }.tag(DockTab.firmware)
-            page(.switches) { switchesSection }.tabItem { Label("开关", systemImage: DockTab.switches.icon) }.tag(DockTab.switches)
-            page(.log) { diagnosticsSection }.tabItem { Label("诊断", systemImage: DockTab.log.icon) }.tag(DockTab.log)
+        NavigationView {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                homeSection
+            }
+            .navigationBarHidden(true)
         }
+        .navigationViewStyle(.stack)
         .tint(Theme.accent)
         .overlay(alignment: .topLeading) { uiTestTypeSizeProbe }
         .onAppear {
@@ -198,16 +175,6 @@ struct ContentView: View {
             seedLocalFirmwareForUITest()
             #endif
             scanLocalFirmware()
-        }
-        .onChange(of: tab) { newTab in
-            if newTab == .log && openLogAfterTabChange {
-                openLogAfterTabChange = false
-                logDetailPresented = true
-            }
-            sheet = nil
-            pendingSheet = nil
-            showAllOffConfirmation = false
-            showLocalRiskConfirmation = false
         }
         .onChange(of: engine.switchProfile) { _ in
             showAllOffConfirmation = false
@@ -250,96 +217,17 @@ struct ContentView: View {
         } message: { Text(logExportErrorMessage) }
     }
 
-    @ViewBuilder
-    func page<Content: View>(_ current: DockTab,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        if current == .log {
-            NavigationView {
-                ZStack {
-                    VStack(spacing: 0) {
-                        pageHeader(current)
-                        content()
-                            .frame(maxWidth: AppLayout.maximumWidth)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    }
-                    .navigationBarTitle("诊断", displayMode: .inline)
-                    .navigationBarHidden(true)
-                    NavigationLink(destination: runtimeLogPage, isActive: $logDetailPresented) {
-                        EmptyView()
-                    }
-                    .hidden()
-                    .accessibilityHidden(true)
-                }
+    var runtimeLogPage: some View {
+        RuntimeLogPageContainer(onAppearAction: prepareRuntimeLogForPresentation,
+                                onBack: closeRuntimeLog) {
+            logPanel(active: true)
+                .padding(.horizontal, AppLayout.pageInset)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
                 .background(Theme.bg.ignoresSafeArea())
-            }
-            .navigationViewStyle(.stack)
-        } else {
-            VStack(spacing: 0) {
-                pageHeader(current)
-                content()
-                    .frame(maxWidth: AppLayout.maximumWidth)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-            .background(Theme.bg.ignoresSafeArea())
         }
     }
 
-    private var runtimeLogPage: some View {
-        logPanel(active: true)
-            .padding(.horizontal, AppLayout.pageInset)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationBarTitle("运行日志", displayMode: .inline)
-            .navigationBarBackButtonHidden(true)
-            .navigationBarItems(leading: Button {
-                closeRuntimeLog()
-            } label: {
-                Label("诊断", systemImage: "chevron.left")
-            }
-            .accessibilityIdentifier("log.detail.back"))
-            .navigationBarHidden(false)
-    }
-
-    private func pageHeader(_ current: DockTab) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(current.title).font(.title2.bold()).foregroundStyle(Theme.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text("Xiaote Box 2.0").font(.caption).foregroundStyle(Theme.dim)
-            }
-            ZStack(alignment: .leading) {
-                StatusLabel(text: ble.state.text, symbol: connectionSymbol, color: connectionColor)
-                    .id(ble.state.text)
-                    .transition(.opacity)
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: ble.state.text)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("connection.status")
-        }
-        .padding(.horizontal, AppLayout.pageInset)
-        .padding(.top, 12).padding(.bottom, 12)
-        .frame(maxWidth: AppLayout.maximumWidth, alignment: .leading)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var connectionSymbol: String {
-        switch ble.state {
-        case .ready: return "checkmark.circle.fill"
-        case .scanning, .connecting, .discovering: return "antenna.radiowaves.left.and.right"
-        case .idle: return "circle.dotted"
-        default: return "exclamationmark.triangle.fill"
-        }
-    }
-    private var connectionColor: Color {
-        switch ble.state {
-        case .ready: return Theme.ok
-        case .scanning, .connecting, .discovering: return Theme.accent
-        case .idle: return Theme.dim
-        default: return Theme.err
-        }
-    }
     var otaBusy: Bool {
         switch engine.otaState {
         case .enteringOTA, .flashing, .verifying, .rebooting: return true

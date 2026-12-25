@@ -12,51 +12,7 @@ extension ContentView {
 
     private var extremeLogType: Bool { typeSize >= .accessibility4 }
 
-    var logDisclosure: some View {
-        let latest = ble.logStore.entries.last
-        let count = ble.logStore.entries.count
-        let message = latest?.message ?? "连接盒子后，这里会记录连接、操作结果和异常。"
-        return Card(title: "运行日志", badge: count == 0 ? "暂无记录" : "\(count) 条") {
-            Button {
-                openRuntimeLogFromDiagnostic()
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let latest {
-                            Text(latest.timeText).font(.caption.monospacedDigit()).foregroundStyle(Theme.dim)
-                            Label(latest.level.rawValue, systemImage: logLevelStyle(latest.level).symbol)
-                                .font(.caption).foregroundStyle(logLevelStyle(latest.level).color)
-                            if latest.repetitions > 1 {
-                                Text("×\(latest.repetitions)").font(.caption).foregroundStyle(Theme.dim)
-                            }
-                        } else {
-                            Text("最近事件").font(.footnote).foregroundStyle(Theme.dim)
-                        }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 4) {
-                            Text("查看")
-                            Image(systemName: "chevron.right")
-                        }
-                        .font(.footnote.weight(.medium)).foregroundStyle(Theme.accent)
-                    }
-                    Text(message).font(.callout).foregroundStyle(Theme.textBody)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("log.preview.message")
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            .buttonStyle(RowButtonStyle())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("运行日志，最新：\(message)")
-            .accessibilityValue("关键事件 \(count) 条，查看全部")
-            .accessibilityHint("打开完整运行日志")
-            .accessibilityIdentifier("log.disclosure")
-        }
-    }
-
-    private func openRuntimeLogFromDiagnostic() {
+    func prepareRuntimeLogForPresentation() {
         hasCopiedLog = false
         followLog = true
         logExplicitPause = false
@@ -158,7 +114,7 @@ extension ContentView {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("log.panel")
         .accessibilityAction(.escape) { closeRuntimeLog() }
-        .onAppear { if active { logScrollRequest += 1 } }
+        .onAppear { if active { logDetailPresented = true; logScrollRequest += 1 } }
         .onChange(of: active) { visible in
             if visible { logScrollRequest += 1 }
         }

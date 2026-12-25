@@ -43,11 +43,11 @@ import urllib.request
 
 OWNER = "yige5d"
 REPO = "XTBox-refresh"
-TAG = "v2.0.28"
+TAG = "v2.0.29"
 TAG_MESSAGE = "Xiaote Box 2.0 (28) — 已验证未签名 IPA"
 # tag 指向「产生这个 IPA 的那次构建」的 head_sha，而不是当前 main 的 head。
 # main 之后的提交只改了文档（账号链接），不影响二进制。
-TARGET_SHA = "e0787951221ae068f7f173be0eb4854e597fe07a"
+TARGET_SHA = "822eb57e76635e7ef61aee16b24c006af5d67c4c"
 
 ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
@@ -138,8 +138,15 @@ PACKAGES = {
         "run": 51_237_048_666,
         "name": "Xiaote Box 2.0 (28) — 未签名 IPA",
     },
+    "v2.0.29": {
+        "size": 1_518_596,
+        "sha256": "cd200fc57c89edd771027aa0417c299cd5bc8755f16b29a599ebb43e7d74b0de",
+        "sha": "822eb57e76635e7ef61aee16b24c006af5d67c4c",
+        "run": 51_640_709_338,
+        "name": "Xiaote Box 2.0 (29) — 未签名 IPA",
+    },
 }
-_DEFAULT_PKG = PACKAGES["v2.0.28"]
+_DEFAULT_PKG = PACKAGES["v2.0.29"]
 
 EXPECTED_SIZE = _DEFAULT_PKG["size"]
 EXPECTED_SHA256 = _DEFAULT_PKG["sha256"]
@@ -685,6 +692,18 @@ def check_local_ipa(path: str, skip: bool) -> tuple[int, str]:
 # 重建包相对上一个包的实质变化。只写行为差异，不写重构与文档流水。
 # 空/缺省表示「只是重打包，行为与上一版一致」。
 _CHANGES_SINCE_PREVIOUS = {
+    "v2.0.29": """\
+**这是 `v2.0.28` 之后的正式版本 `2.0 (29)`，重点按参考小程序重做 App 界面，并把诊断与运行日志入口拆开。**
+
+| 改动 | 影响 |
+| --- | --- |
+| 首页 + 子页面导航 | 移除底部四 Tab，改为首页根页面 + 开关设置 / 固件升级 / 设备诊断 / 设置子页；日志页保持独立，并恢复左边缘右滑返回 |
+| 参考视觉落地 | 浅深自适应：深色黑底、`#222325` 卡片、`#0066FF` 强调，浅色等价；大圆角卡片、胶囊按钮、SF Symbols / 系统字体 |
+| 开关页 | 标题改为「辅助功能开关」；普通开关使用深色 Toggle，`AB_STALKLESS` 改为「有拨杆 / 无拨杆」双选项胶囊 |
+| 固件页 | 明确区分「设备当前固件」（从盒子读取）与「待刷固件」（已选文件）；刷写警告前置到刷写操作区之前 |
+| 诊断与日志分离 | 设置页拆成「诊断信息」「运行日志」两行；诊断页按盒子回报 / 通信通道 / App 本地记录 / 扩展诊断分组，底部只留简洁的「查看运行日志」入口 |
+| 辅助功能与细节 | Dynamic Type 固定字号修复；深色强调色对比度提升；辅助功能字号下信息行改为上下排列；双选项胶囊保持 44pt 点击高度 |
+""",
     "v2.0.28": """\
 **这是 `v2.0.27` 之后的正式版本 `2.0 (28)`，重点更新高级功能开关方案的自动识别与界面收口。**
 
@@ -738,10 +757,17 @@ def _body_for(tag: str, pkg: dict) -> str:
     if tag == "v2.0.26":
         return RELEASE_BODY
     first_tag = next(iter(PACKAGES))
-    if tag in ("v2.0.27", "v2.0.28"):
-        version = "28" if tag == "v2.0.28" else "27"
-        previous = "v2.0.27" if tag == "v2.0.28" else "v2.0.26.3"
+    if tag in ("v2.0.27", "v2.0.28", "v2.0.29"):
+        version = "29" if tag == "v2.0.29" else ("28" if tag == "v2.0.28" else "27")
+        previous = "v2.0.28" if tag == "v2.0.29" else ("v2.0.27" if tag == "v2.0.28" else "v2.0.26.3")
         changes = _CHANGES_SINCE_PREVIOUS.get(tag, "")
+        firmware_note = ""
+        if tag == "v2.0.29":
+            firmware_note = (
+                "## 固件来源说明\n\n"
+                "内置固件文件来自**网络公开收集**，不是本工程原创作品，也未获得厂商授权或背书；"
+                "仅限自有设备学习、测试与刷写，请勿再分发、打包或商业使用。\n\n"
+            )
         return (
             f"Xiaote Box **2.0 ({version})** 正式 Release。附件是**未签名 IPA**，"
             "来自一次完整回归全部通过的构建。\n\n"
@@ -755,14 +781,15 @@ def _body_for(tag: str, pkg: dict) -> str:
             "| 最低系统 | iOS / iPadOS 15.0 |\n"
             "| 架构 | arm64（`UIDeviceFamily` = [1, 2]，iPhone + iPad） |\n"
             "| 签名 | **未签名**（需自行签名安装） |\n"
-            "| 内置固件 | **14 个，合计 791,348 B**（5 个主固件 + 9 个归档固件） |\n\n"
+            "| 内置固件 | **14 个，合计 791,348 B**（5 个主固件 + 9 个归档固件，来自网络公开收集） |\n\n"
             f"## 相对 {previous} 的主要变化\n\n"
             + changes + "\n"
             "## 构建来源\n\n| 项 | 值 |\n| --- | --- |\n"
             "| 工作流 | `Build unsigned IPA`（`workflow_dispatch`，`build_mode=full`） |\n"
             f"| Run | [{pkg['run']}](https://github.com/{OWNER}/{REPO}/actions/runs/{pkg['run']}) — success |\n"
             f"| head_sha | `{pkg['sha']}` |\n\n"
-            "## 安装（未签名，需自己签）\n\n"
+            + firmware_note
+            + "## 安装（未签名，需自己签）\n\n"
             "安装方式、未覆盖项与边界声明与首个正式版一致，见 "
             f"[`{first_tag}`](https://github.com/{OWNER}/{REPO}/releases/tag/{first_tag})。\n"
         )
