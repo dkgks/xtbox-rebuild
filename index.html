@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Xiaote Box 2.0 · 网页版</title>
+    <meta name="description" content="小特盒子 2.0 网页版：连接盒子、读取开关状态、刷写固件。" />
+    <link rel="stylesheet" href="./src/styles/tokens.css" />
+    <link rel="stylesheet" href="./src/styles/base.css" />
+  </head>
+  <body>
+    <div id="app">
+      <noscript>需要启用 JavaScript 才能使用。</noscript>
+    </div>
+    <!-- 三个原厂协议库（字节不改）：普通脚本先执行，模块脚本随后才跑，所以全局已有 -->
+    <script src="./vendor/xtbox-protocol.js"></script>
+    <script src="./vendor/ota.js"></script>
+    <script src="./vendor/ble-web.js"></script>
+    <script type="module" src="./src/app.mjs"></script>
+  </body>
+</html>
