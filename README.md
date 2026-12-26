@@ -124,7 +124,6 @@ flowchart LR
 ├─ .gitattributes              固件 .bin 等按二进制处理，杜绝 eol 归一改坏字节
 ├─ docs/                       安装使用、文档索引、参考
 ├─ docs/build-log/             逐版设计与修复记录（归档，回溯用）
-├─ web/                        浏览器版：原厂协议库 + 11 固件 + 协议向量（不参与 Xcode 构建）
 └─ .github/workflows/          quick / full 出包流程 + 月度哨兵 + 秒级 preflight
 ```
 
@@ -217,7 +216,7 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 触发线
 
-出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md`、`docs/**` 或 `web/**` 的提交不触发 App quick 构建（仍跑 Preflight；网页版由 Pages 部署）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
+出包流程挂了两条触发线：`workflow_dispatch`（手动，`build_mode` 选 quick / full）和 `schedule`（每月 1 号 03:00 UTC 空跑一次 quick 哨兵）。哨兵只验证工具链和流程还在跑，不发布产物；concurrency 组里带上了 `event_name`，所以哨兵运行不会把正在跑的手动出包取消掉。此外 `push` 与 `pull_request` 都会跑核心回归与秒级 preflight；只改 `**.md` 或 `docs/**` 的提交不触发 App quick 构建（仍跑 Preflight）。发版只走本地 `scripts/publish-release.py`，工作流里没有发版 job。
 
 ### 最近一次验收
 
@@ -251,7 +250,6 @@ v2.0.29 构建自 `822eb57`，2.0 (29)。相对 `v2.0.28`（`e078795`）的变�
 ## 文档
 
 - [文档索引](docs/README.md) —— 全部文档一览
-- [网页版刷写台](web/README.md) —— 浏览器版方案、原厂协议库来源与当前状态（在线地址 <https://yige5d.github.io/XTBox-refresh/>）
 - [安装与使用](docs/安装与使用.md) · [GitHub Actions](docs/GitHub-Actions-从零开始.md) · [没有 Mac 怎么编译](docs/没有Mac怎么编译.md)
 - [版本记录](docs/版本记录.md) —— 逐版改动、失败定位与耗时对照
 - [发版清单](docs/发版清单.md) —— 六步流程，发版前照这个走

@@ -58,50 +58,6 @@ jobs:
           # 这里只守住源码侧：数量、总字节、以及每个文件都与 catalog 一致
           # （上一步 check_bundled_firmware.py 已逐文件校验长度 / CRC32 / md5t）。
 
-      - name: Web firmware manifest matches catalog
-        run: |
-          set -euo pipefail
-          # web/fw 的 14 个 .bin 必须与 Resources/Firmware 同字节，
-          # size / CRC32 / md5t 与 Swift 目录及 web/fw/manifest.json 三方一致；
-          # 顺带核 vendor/ 三个原厂协议库的 sha256 没被改动。
-          python3 web/tools/check_web_fw.py
-
-      - name: Web protocol vectors
-        run: |
-          set -euo pipefail
-          # 直接调 web/vendor 原厂协议库算 49 条向量：
-          # 帧构造 / 隐道 / 授权帧 / CRC32（12 固件）/ 状态页解码 / 拆帧器 / 版本判定。
-          node --version
-          node web/tests/vectors.mjs
-
-      - name: Web tokens match Swift Theme
-        run: |
-          set -euo pipefail
-          # web/src/styles/tokens.css 与 tokens.json 必须与 Swift 的 Theme/AppLayout 一致；
-          # 只比对，不改文件（--check 不一致就非零退出）。
-          python3 web/tools/gen_tokens.py --check
-
-      - name: Web UI smoke
-        run: |
-          set -euo pipefail
-          # 界面字符串级验收：46 个 data-testid、base.css 无字面色值、
-          # GOG 反向位、刷写进度、诊断原始帧、未连接禁用态、block-reason 消失条件。
-          node web/tests/ui_smoke.mjs
-
-      - name: Web transport and preflight
-        run: |
-          set -euo pipefail
-          # 传输层：14 个真实固件的预检口径（大小 / 0x258 / 完整性值 / CRC32 / SHA-256）
-          # + 假 BLE/OTA 走连接、读开关、写开关（反向位与位独立性）、全部关闭、刷写事件、断线重连。
-          node web/tests/transport.mjs
-
-      - name: Web local firmware and post-flash readback
-        run: |
-          set -euo pipefail
-          # P3：本地 .bin 真读字节（大小 / CRC32 / 完整性值 / 预检 / 刷写），
-          # 刷后回读版本与开关，以及真机模式下内置清单也会加载。
-          node web/tests/p3.mjs
-
       - name: No secrets or internal material in tracked files
         run: |
           set -euo pipefail
