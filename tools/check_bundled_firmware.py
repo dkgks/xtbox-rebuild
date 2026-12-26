@@ -2,10 +2,9 @@
 # -*- coding: utf-8 -*-
 """check_bundled_firmware.py —— 校验 App 内置固件与内置目录代码是否一致
 
-做三件事：
+做两件事：
   1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 14 条元数据
   2. 按官方口径重算 XiaoteBox/Resources/Firmware/*.bin 的 CRC32 / md5t / 长度
-  3. 与工作台清单 web/fw/manifest.json（可选）三方对齐
 
 CRC32 口径（与 XTCrc32.swift、官方 crc32.js 一致）：
     表 0xEDB88320；从偏移 256 起、按 256 字节分块；无初始取反、无末尾取反
@@ -14,15 +13,12 @@ md5t：把 0x25A..0x269 这 16 字节清零后取整包 MD5，再取 hex[8:24] �
 
 用法：
     python3 tools/check_bundled_firmware.py
-    python3 tools/check_bundled_firmware.py --manifest /path/to/manifest.json
 退出码 0 = 全部一致。
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import os
 import re
 import sys
@@ -83,10 +79,6 @@ def parse_catalog(path: str) -> list[dict]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", default=None, help="工作台 web/fw/manifest.json，可选")
-    args = ap.parse_args()
-
     if not os.path.exists(CATALOG):
         print(f"找不到 {CATALOG}")
         return 2
@@ -95,11 +87,6 @@ def main() -> int:
 
     bad = 0
     total = 0
-    manifest = {}
-    if args.manifest and os.path.exists(args.manifest):
-        m = json.load(open(args.manifest, encoding="utf-8"))
-        manifest = {s["id"]: s for s in m.get("saved", [])}
-        print(f"对照清单：{len(manifest)} 条")
 
     for rec in items:
         fwd = os.path.join(FW_DIR, rec["file"])
@@ -118,10 +105,6 @@ def main() -> int:
             problems.append(f"CRC 清单 {rec['crcHex']} / 实测 {crc}")
         if mt != rec["md5t"]:
             problems.append(f"md5t 清单 {rec['md5t']} / 实测 {mt}")
-        if rec["id"] in manifest:
-            s = manifest[rec["id"]]
-            if s["size"] != len(data) or s["crcHex"] != crc or s["md5t"] != mt:
-                problems.append("与工作台清单不一致")
         if problems:
             bad += 1
             print(f"  ✗ {rec['file']}： " + "；".join(problems))

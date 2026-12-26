@@ -4,7 +4,7 @@
 //
 //  内置固件目录：14 个 .bin 随 App 一起打包（Resources/Firmware/，folder reference 复制进 bundle）。
 //  主列表 5 个（V3 固件 + 本地克隆 4 个），其余 9 个标记为归档，仅从「归档固件」入口进入。
-//  元数据与 web/fw/manifest.json 逐项一致，
+//  元数据与内置固件清单逐项一致，
 //  CRC32 口径见 XTCrc32（从偏移 256 起算），md5t 取固件头 0x25A..0x269 的 16 个 ASCII 字符。
 //  自检：App 启动读入后会比对 size / crcHex / md5t，不一致会在日志里报警。
 //

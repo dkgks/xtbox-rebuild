@@ -125,7 +125,7 @@ struct ContentView: View {
               experimental: true)
     ]
 
-    /// 标准固件方案（本地克隆网页版）的高级开关集（字段与 `data/adv_ui.json` 对齐）。
+    /// 标准固件方案（本地克隆方案）的高级开关集。
     static let localCloneSwitchGroups: [SwitchGroup] = [
         .init(main: .init(
             id: "TLSSC_331", label: "红绿灯防封恢复",
