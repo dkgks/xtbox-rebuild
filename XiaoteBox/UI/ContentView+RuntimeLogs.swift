@@ -27,7 +27,7 @@ extension ContentView {
         logUserDragging = false
     }
 
-    func logPanel(active: Bool) -> some View {
+    func logPanel() -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -95,7 +95,7 @@ extension ContentView {
                 ProgressView(value: engine.otaProgress).tint(Theme.accent)
                     .accessibilityLabel("固件刷写进度")
             }
-            logTimeline(active: active).frame(minHeight: 60, maxHeight: .infinity)
+            logTimeline().frame(minHeight: 60, maxHeight: .infinity)
             if !extremeLogType {
                 adaptiveActions {
                     Button { exportLog() } label: { Label("导出", systemImage: "square.and.arrow.up") }
@@ -114,13 +114,13 @@ extension ContentView {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("log.panel")
         .accessibilityAction(.escape) { closeRuntimeLog() }
-        .onAppear { if active { logDetailPresented = true; logScrollRequest += 1 } }
-        .onChange(of: active) { visible in
-            if visible { logScrollRequest += 1 }
+        .onAppear {
+            logDetailPresented = true
+            logScrollRequest += 1
         }
     }
 
-    private func logTimeline(active: Bool) -> some View {
+    private func logTimeline() -> some View {
         let diagnosticLines = logMode == .detailed ? Array(ble.logStore.diagnosticLines.suffix(200)) : []
         return GeometryReader { viewport in
             ScrollViewReader { reader in
@@ -164,19 +164,17 @@ extension ContentView {
                         if logTailVisible { followLog = true }
                     })
                 .onPreferenceChange(LogTailPositionKey.self) { position in
-                    guard active else { return }
                     logTailVisible = position >= 0 && position <= viewport.size.height + 12
                     if logTailVisible && !logUserDragging && !logExplicitPause { followLog = true }
                 }
-                .onAppear { if active { scrollLogToTail(reader) } }
+                .onAppear { scrollLogToTail(reader) }
                 .onChange(of: ble.logStore.summaryRevision) { _ in
-                    if active && logMode == .summary { scrollLogToTail(reader) }
+                    if logMode == .summary { scrollLogToTail(reader) }
                 }
                 .onChange(of: ble.logStore.diagnosticLines.last) { _ in
-                    if active && logMode == .detailed { scrollLogToTail(reader) }
+                    if logMode == .detailed { scrollLogToTail(reader) }
                 }
-                .onChange(of: logScrollRequest) { _ in if active { scrollLogToTail(reader) } }
-                .onChange(of: active) { visible in if visible { scrollLogToTail(reader) } }
+                .onChange(of: logScrollRequest) { _ in scrollLogToTail(reader) }
             }
         }
     }

@@ -110,9 +110,7 @@ extension ContentView {
             }
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-                .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+            .cardSurface()
         }
         .buttonStyle(RowButtonStyle())
         .accessibilityLabel("查看运行日志，关键事件 \(count) 条")

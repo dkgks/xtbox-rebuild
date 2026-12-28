@@ -7,21 +7,45 @@ import SwiftUI
 import Foundation
 import UIKit
 
+private struct ConnectionPresentation {
+    let symbol: String
+    let color: Color
+    let hint: String
+}
+
 extension ContentView {
     // MARK: - Home
 
-    private var linkHint: String {
+    private var connectionPresentation: ConnectionPresentation {
         switch ble.state {
-        case .scanning: return "正在搜索附近的盒子，将自动连接第一个匹配设备。"
-        case .connecting, .discovering: return "正在准备通信，请保持 App 在前台。"
-        case .ready: return "开关改动即时写入盒子，并自动回读核对。更换盒子前请先断开。"
-        case .bluetoothOff: return "请先在系统设置中打开蓝牙，再重新搜索。"
-        case .unauthorized: return "蓝牙权限未开启，请前往系统设置允许本 App 使用蓝牙。"
-        case .unsupported: return "此设备不支持蓝牙低功耗，请换一台支持 BLE 的设备。"
-        case .failed(let message): return "\(message)。请确认盒子已上电、未被其他手机占用，再重新搜索。"
-        case .idle: return "给盒子通电并靠近手机，点击搜索即可自动连接。附近有多个盒子时，请仅给目标盒子通电。"
+        case .scanning:
+            return ConnectionPresentation(symbol: "antenna.radiowaves.left.and.right", color: Theme.accent,
+                                          hint: "正在搜索附近的盒子，将自动连接第一个匹配设备。")
+        case .connecting, .discovering:
+            return ConnectionPresentation(symbol: "antenna.radiowaves.left.and.right", color: Theme.accent,
+                                          hint: "正在准备通信，请保持 App 在前台。")
+        case .ready:
+            return ConnectionPresentation(symbol: "checkmark.circle.fill", color: Theme.ok,
+                                          hint: "开关改动即时写入盒子，并自动回读核对。更换盒子前请先断开。")
+        case .bluetoothOff:
+            return ConnectionPresentation(symbol: "exclamationmark.triangle.fill", color: Theme.err,
+                                          hint: "请先在系统设置中打开蓝牙，再重新搜索。")
+        case .unauthorized:
+            return ConnectionPresentation(symbol: "exclamationmark.triangle.fill", color: Theme.err,
+                                          hint: "蓝牙权限未开启，请前往系统设置允许本 App 使用蓝牙。")
+        case .unsupported:
+            return ConnectionPresentation(symbol: "exclamationmark.triangle.fill", color: Theme.err,
+                                          hint: "此设备不支持蓝牙低功耗，请换一台支持 BLE 的设备。")
+        case .failed(let message):
+            return ConnectionPresentation(symbol: "exclamationmark.triangle.fill", color: Theme.err,
+                                          hint: "\(message)。请确认盒子已上电、未被其他手机占用，再重新搜索。")
+        case .idle:
+            return ConnectionPresentation(symbol: "circle.dotted", color: Theme.dim,
+                                          hint: "给盒子通电并靠近手机，点击搜索即可自动连接。附近有多个盒子时，请仅给目标盒子通电。")
         }
     }
+
+    private var linkHint: String { connectionPresentation.hint }
 
     private var appVersionText: String {
         let info = Bundle.main.infoDictionary
@@ -102,10 +126,8 @@ extension ContentView {
             Text(linkHint).font(.callout).foregroundStyle(Theme.textBody)
                 .fixedSize(horizontal: false, vertical: true)
             if ble.state == .ready {
-                homeInfoRow("设备", value: ble.deviceName.isEmpty ? "—" : ble.deviceName)
-                homeInfoRow("当前固件", value: ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion)
-            }
-            if ble.state == .ready {
+                infoRow("设备", value: ble.deviceName.isEmpty ? "—" : ble.deviceName)
+                infoRow("当前固件", value: ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion)
                 adaptiveActions {
                     Button("断开连接") { ble.disconnect() }
                         .disabled(otaBusy)
@@ -142,7 +164,7 @@ extension ContentView {
     }
 
     @ViewBuilder
-    private func homeInfoRow(_ title: String, value: String) -> some View {
+    private func infoRow(_ title: String, value: String) -> some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.footnote).foregroundStyle(Theme.dim)
@@ -185,9 +207,7 @@ extension ContentView {
             }
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-                .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+            .cardSurface()
         }
         .buttonStyle(RowButtonStyle())
         .accessibilityIdentifier(identifier)
@@ -233,11 +253,11 @@ extension ContentView {
                 }
 
                 Card(title: "关于与版本") {
-                    homeInfoRow("App", value: "Xiaote Box")
-                    homeInfoRow("版本", value: appVersionText)
-                    homeInfoRow("设备", value: ble.state == .ready
+                    infoRow("App", value: "Xiaote Box")
+                    infoRow("版本", value: appVersionText)
+                    infoRow("设备", value: ble.state == .ready
                         ? (ble.deviceName.isEmpty ? "—" : ble.deviceName) : "未连接")
-                    homeInfoRow("设备固件", value: ble.state == .ready
+                    infoRow("设备固件", value: ble.state == .ready
                         ? (ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion) : "未读取")
                 }
 
@@ -275,24 +295,8 @@ extension ContentView {
 
     // MARK: - Shared helpers
 
-
-    var connectionSymbol: String {
-        switch ble.state {
-        case .ready: return "checkmark.circle.fill"
-        case .scanning, .connecting, .discovering: return "antenna.radiowaves.left.and.right"
-        case .idle: return "circle.dotted"
-        default: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    var connectionColor: Color {
-        switch ble.state {
-        case .ready: return Theme.ok
-        case .scanning, .connecting, .discovering: return Theme.accent
-        case .idle: return Theme.dim
-        default: return Theme.err
-        }
-    }
+    var connectionSymbol: String { connectionPresentation.symbol }
+    var connectionColor: Color { connectionPresentation.color }
 
     private var safetyDetails: some View {
         VStack(alignment: .leading, spacing: 16) {
