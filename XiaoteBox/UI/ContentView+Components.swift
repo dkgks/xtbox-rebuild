@@ -116,6 +116,8 @@ private final class EdgeSwipeBackDelegate: NSObject, UIGestureRecognizerDelegate
 
 final class EdgeSwipeBackHost: UIViewController {
     private let gestureDelegate = EdgeSwipeBackDelegate()
+    private weak var attachedRecognizer: UIGestureRecognizer?
+    private var previousDelegate: UIGestureRecognizerDelegate?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -133,11 +135,29 @@ final class EdgeSwipeBackHost: UIViewController {
         attach()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        detach()
+    }
+
     func attach() {
-        guard let navigationController else { return }
+        guard let navigationController,
+              let recognizer = navigationController.interactivePopGestureRecognizer else { return }
+        if attachedRecognizer !== recognizer {
+            previousDelegate = recognizer.delegate
+            attachedRecognizer = recognizer
+        }
         gestureDelegate.navigationController = navigationController
-        navigationController.interactivePopGestureRecognizer?.delegate = gestureDelegate
-        navigationController.interactivePopGestureRecognizer?.isEnabled = true
+        recognizer.delegate = gestureDelegate
+        recognizer.isEnabled = true
+    }
+
+    private func detach() {
+        guard let recognizer = attachedRecognizer,
+              (recognizer.delegate as AnyObject?) === gestureDelegate else { return }
+        recognizer.delegate = previousDelegate
+        attachedRecognizer = nil
+        previousDelegate = nil
     }
 }
 
