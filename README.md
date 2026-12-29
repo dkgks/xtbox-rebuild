@@ -29,7 +29,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
   <img src="docs/assets/screenshots/04-诊断.jpg" width="23%" alt="设备诊断">
 </p>
 
-<p align="center"><sub>首页 · 开关设置 · 固件升级 · 设备诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/51640709338">run 51640709338</a></sub></p>
+<p align="center"><sub>首页 · 开关设置 · 固件升级 · 设备诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/52446288315">run 52446288315</a></sub></p>
 
 ---
 
@@ -145,8 +145,9 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) | `822eb57` | run 51640709338 | 1,518,596 B | 最新发布（UI 重做） |
-| [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28) | `e078795` | run 51237048666 | 1,469,569 B | 上一版 |
+| [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30) | `7f23277` | run 52446288315 | 1,512,263 B | 最新发布（返回修复与可访问性） |
+| [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) | `822eb57` | run 51640709338 | 1,518,596 B | 上一版（UI 重做） |
+| [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28) | `e078795` | run 51237048666 | 1,469,569 B | 历史版本 |
 | [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 历史版本 |
 | [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 历史版本 |
 | [`v2.0.26.2`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.2) | `42cfac7a` | run 49489757377 | 1,299,264 B | 历史版本 |
@@ -220,12 +221,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-v2.0.29 构建自 `822eb57`，2.0 (29)。相对 `v2.0.28`（`e078795`）的变化：按参考小程序将导航改为首页 + 子页面（开关设置 / 固件升级 / 设备诊断 / 设置），浅深自适应主题与 Dynamic Type 缩放；诊断与运行日志入口拆分；恢复左边缘右滑返回；固件页区分「设备当前固件」与「待刷固件」并前置刷写警告；设置页加入诊断信息、运行日志与版本信息。
+v2.0.30 构建自 `7f23277`，2.0 (30)。相对 `v2.0.29`（`822eb57`）的变化：修复子页面左边缘右滑返回离开详情页后的手势代理恢复；`AB_STALKLESS` 双选项胶囊补读屏值、禁用态与半透明视觉；设备诊断「盒子回报」移除与「通信通道」重复的读取通道行；收敛卡片、导航壳、连接状态展示等重复代码；仓库移除网页版、Pages 与本地网页工作区，仅保留 iOS App 与发布。
 
-- **完整 UI 验收** [run 51640709338](https://github.com/yige5d/XTBox-refresh/actions/runs/51640709338)：`822eb57`，`build` 任务 24 分 22 秒（核心回归 136 s / UI 编译 186 s / UI 本体 1008 s / Release 编译 68 s）；8 组核心回归 + 4 项模拟器 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）全部通过。产物 1,518,596 B，即 [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29)。
-- 产物 arm64 未签名，主二进制 4,467,464 B；14 个内置固件共 791,348 B 与源码逐字节一致。
-- 首轮 full [run 51623278388](https://github.com/yige5d/XTBox-refresh/actions/runs/51623278388) 在 `3ae717d` 因连接卡容器标识传播覆盖 `connection.search` 导致 UI 失败，由 `edccc3b` 移除容器标识后通过；最终 `822eb57` 将诊断页标题统一为「设备诊断」后再次通过。期间多次因 macOS runner 容量不足被取消并重跑。
-- 上一轮完整验收 [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28) [run 51237048666](https://github.com/yige5d/XTBox-refresh/actions/runs/51237048666)：`e078795`，24 分 31 秒，产物 1,469,569 B。
+- **完整 UI 验收** [run 52446288315](https://github.com/yige5d/XTBox-refresh/actions/runs/52446288315)：`7f23277`，`build` 任务 24 分 29 秒（核心回归 149 s / UI 编译 237 s / UI 本体 929 s / Release 编译 85 s）；8 组核心回归 + 4 项模拟器 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）全部通过。产物 1,512,263 B，即 [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30)。
+- 产物 arm64 未签名，主二进制 4,383,632 B；14 个内置固件共 791,348 B 与源码逐字节一致。
+- 期间多次因 macOS runner 容量不足被取消并重跑；README 截图已由本 run 整批重取（`docs/assets/screenshots/README.md`）。
+- 上一轮完整验收 [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) [run 51640709338](https://github.com/yige5d/XTBox-refresh/actions/runs/51640709338)：`822eb57`，24 分 22 秒，产物 1,518,596 B。
 
 ## 已知限制
 

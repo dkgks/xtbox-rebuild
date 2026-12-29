@@ -10,6 +10,11 @@
 - 涉及 Swift 逻辑的改动，必须在 PR 里等 CI 绿了才算数
 - 真机相关的结论（BLE 连接、实际刷写）只能由有设备的人出日志
 
+**macOS runner 容量取消**：`build` job 在排队约 15 分钟后可能被 GitHub 取消，此时没有任何步骤
+执行，注解为 `The job was not acquired by Runner of type hosted even after multiple attempts`。
+这不是代码失败，直接 `gh run rerun <run-id>`；公共仓库 runner 忙时可能连续取消多次。手动跑
+`full` 时建议先推特性分支，再 `gh workflow run build-unsigned-ipa.yml --ref <分支> -f build_mode=full`。
+
 如果你有完整的 Xcode 环境，可以直接本地跑 `scripts/make-ipa.sh`，比云端快得多。
 
 ## 提交前必须过的两道
@@ -33,7 +38,20 @@ CI 里的 `Preflight` 工作流会在每次 push 和 PR 上自动跑这两项，
 scripts/bump-version.sh 2.1 27   # 同时改三处，写前备份到 .version-backup-<时间戳>/
 ```
 
-手改漏一处，CI 第一步就会失败。
+手改漏一处，CI 第一步就会失败。发新版本时 `scripts/publish-release.py` 顶部的 `TAG` /
+`TAG_MESSAGE` / `TARGET_SHA` / `_DEFAULT_PKG` 和 `_CHANGES_SINCE_PREVIOUS` 也要一起改——
+预检只校验三处版本号，不会发现脚本里残留的旧标签文案（v2.0.29 发版时 `TAG_MESSAGE` 就漏过一次）。
+
+## SwiftUI 踩过的坑
+
+- **容器上的 `accessibilityIdentifier` 会传播并覆盖子控件标识**：不要把标识加在包着按钮的
+  容器上（`connection.content` 曾覆盖 `connection.search`，导致 UI 用例找不到按钮）；根页面标识
+  改挂在 ScrollView / 最外层并避开交互子控件（如 `home.content`）。
+- **自定义返回按钮会禁用原生左边缘右滑返回**：`EdgeSwipeBackHost` 在出现时接管
+  `interactivePopGestureRecognizer.delegate`，离开详情页时必须在 `viewWillDisappear` 恢复原
+  delegate，否则 delegate 弱引用释放后手势仍启用，可能卡住根页面导航栈。
+- **双选项胶囊不再是 `Toggle`**：`AB_STALKLESS` 的标识 `feature-switch-AB_STALKLESS` 挂在容器上，
+  UI 测试查询的是按钮/容器而非 `app.switches[...]`，改结构时同步改断言。
 
 ## 改固件要重算镜像头
 

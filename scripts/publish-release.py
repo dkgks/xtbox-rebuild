@@ -43,11 +43,11 @@ import urllib.request
 
 OWNER = "yige5d"
 REPO = "XTBox-refresh"
-TAG = "v2.0.29"
-TAG_MESSAGE = "Xiaote Box 2.0 (29) — 已验证未签名 IPA"
+TAG = "v2.0.30"
+TAG_MESSAGE = "Xiaote Box 2.0 (30) — 已验证未签名 IPA"
 # tag 指向「产生这个 IPA 的那次构建」的 head_sha，而不是当前 main 的 head。
 # main 之后的提交只改了文档（账号链接），不影响二进制。
-TARGET_SHA = "822eb57e76635e7ef61aee16b24c006af5d67c4c"
+TARGET_SHA = "7f232778eb287652e4387e5e07f3bc9868596aa0"
 
 ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
@@ -145,8 +145,15 @@ PACKAGES = {
         "run": 51_640_709_338,
         "name": "Xiaote Box 2.0 (29) — 未签名 IPA",
     },
+    "v2.0.30": {
+        "size": 1_512_263,
+        "sha256": "0d2ab5b324086bb1eca976725fc26b3ac1f600af21866f944e6c241175edefc1",
+        "sha": "7f232778eb287652e4387e5e07f3bc9868596aa0",
+        "run": 52_446_288_315,
+        "name": "Xiaote Box 2.0 (30) — 未签名 IPA",
+    },
 }
-_DEFAULT_PKG = PACKAGES["v2.0.29"]
+_DEFAULT_PKG = PACKAGES["v2.0.30"]
 
 EXPECTED_SIZE = _DEFAULT_PKG["size"]
 EXPECTED_SHA256 = _DEFAULT_PKG["sha256"]
@@ -692,6 +699,16 @@ def check_local_ipa(path: str, skip: bool) -> tuple[int, str]:
 # 重建包相对上一个包的实质变化。只写行为差异，不写重构与文档流水。
 # 空/缺省表示「只是重打包，行为与上一版一致」。
 _CHANGES_SINCE_PREVIOUS = {
+    "v2.0.30": """\
+**这是 `v2.0.29` 之后的正式版本 `2.0 (30)`，集中修复代码审查发现的问题，并完成 App-only 仓库整理。**
+
+| 改动 | 影响 |
+| --- | --- |
+| 边缘滑动返回 | 离开详情页时恢复系统手势代理，避免返回首页后导航栈卡住 |
+| 开关可访问性 | `AB_STALKLESS` 双选项胶囊补读屏值、禁用态与半透明视觉；容器标识保留 `feature-switch-AB_STALKLESS` |
+| 诊断页 | 移除「盒子回报」中与「通信通道」重复的读取通道行 |
+| 仓库整理 | 移除网页版、Pages 与独立网页工作区；当前仓库仅保留 iOS App 与发布（App 内功能不受影响） |
+""",
     "v2.0.29": """\
 **这是 `v2.0.28` 之后的正式版本 `2.0 (29)`，重点按参考小程序重做 App 界面，并把诊断与运行日志入口拆开。**
 
@@ -753,16 +770,21 @@ Core 协议、BLE 与 OTA 行为与 `v2.0.26.2` 一致。
 
 
 def _body_for(tag: str, pkg: dict) -> str:
-    """发布正文。v2.0.26 用写好的完整正文；v2.0.27/v2.0.28/v2.0.29 为正式版本；后来的 rN 用事实表格 + 指向完整正文。"""
+    """发布正文。v2.0.26 用写好的完整正文；v2.0.27–v2.0.30 为正式版本；后来的 rN 用事实表格 + 指向完整正文。"""
     if tag == "v2.0.26":
         return RELEASE_BODY
     first_tag = next(iter(PACKAGES))
-    if tag in ("v2.0.27", "v2.0.28", "v2.0.29"):
-        version = "29" if tag == "v2.0.29" else ("28" if tag == "v2.0.28" else "27")
-        previous = "v2.0.28" if tag == "v2.0.29" else ("v2.0.27" if tag == "v2.0.28" else "v2.0.26.3")
+    if tag in ("v2.0.27", "v2.0.28", "v2.0.29", "v2.0.30"):
+        version = tag.rsplit(".", 1)[-1]
+        previous = {
+            "v2.0.27": "v2.0.26.3",
+            "v2.0.28": "v2.0.27",
+            "v2.0.29": "v2.0.28",
+            "v2.0.30": "v2.0.29",
+        }[tag]
         changes = _CHANGES_SINCE_PREVIOUS.get(tag, "")
         firmware_note = ""
-        if tag == "v2.0.29":
+        if tag in ("v2.0.29", "v2.0.30"):
             firmware_note = (
                 "## 固件来源说明\n\n"
                 "内置固件文件来自**网络公开收集**，不是本工程原创作品，也未获得厂商授权或背书；"
