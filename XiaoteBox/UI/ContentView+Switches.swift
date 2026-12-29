@@ -68,9 +68,7 @@ extension ContentView {
                 }
                 .padding(AppLayout.cardInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-                    .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+                .cardSurface()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("switches.header-card")
 
@@ -317,9 +315,7 @@ extension ContentView {
         }
         .padding(AppLayout.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-            .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+        .cardSurface()
         .accessibilityIdentifier("switch-card-\(group.id)")
     }
 
@@ -389,19 +385,19 @@ extension ContentView {
                 }
                 if let offLabel = item.offLabel, let onLabel = item.onLabel {
                     HStack(spacing: 8) {
-                        switchPillButton(item, label: offLabel, selected: !value,
-                                         requested: false, value: value)
-                        switchPillButton(item, label: onLabel, selected: value,
-                                         requested: true, value: value)
+                        switchPillButton(item, label: offLabel, requested: false, value: value)
+                        switchPillButton(item, label: onLabel, requested: true, value: value)
                     }
+                    .disabled(!switchEditable)
                     .accessibilityElement(children: .contain)
+                    .accessibilityValue(switchAccessibilityValue(item, value: value))
                     .accessibilityIdentifier("feature-switch-\(item.id)")
                 } else {
                     Toggle(item.label, isOn: Binding(get: { value }, set: { requested in
                         requestSwitchToggle(item, from: value, to: requested)
                     }))
                     .labelsHidden().tint(Theme.button)
-                    .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+                    .disabled(!switchEditable)
                     .frame(minWidth: 52, minHeight: AppLayout.minimumHitSize)
                     .accessibilityLabel(item.label)
                     .accessibilityHint("仅修改此项，结果以盒子回读为准")
@@ -418,9 +414,14 @@ extension ContentView {
         }
     }
 
-    private func switchPillButton(_ item: SwitchItem, label: String, selected: Bool,
+    private var switchEditable: Bool {
+        engine.canEditRecognizedSwitches && !deviceOperationBusy && !otaBusy
+    }
+
+    private func switchPillButton(_ item: SwitchItem, label: String,
                                   requested: Bool, value: Bool) -> some View {
-        Button(label) {
+        let selected = requested == value
+        return Button(label) {
             requestSwitchToggle(item, from: value, to: requested)
         }
         .font(.footnote.weight(.semibold))
@@ -429,7 +430,8 @@ extension ContentView {
         .frame(minHeight: 44)
         .background(Capsule().fill(selected ? Theme.button : Theme.card2))
         .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
-        .disabled(!engine.canEditRecognizedSwitches || deviceOperationBusy || otaBusy)
+        .opacity(switchEditable ? 1 : 0.45)
+        .disabled(!switchEditable)
         .accessibilityLabel("\(item.label)：\(label)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

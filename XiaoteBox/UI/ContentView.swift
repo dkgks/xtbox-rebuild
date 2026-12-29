@@ -220,11 +220,10 @@ struct ContentView: View {
     var runtimeLogPage: some View {
         RuntimeLogPageContainer(onAppearAction: prepareRuntimeLogForPresentation,
                                 onBack: closeRuntimeLog) {
-            logPanel(active: true)
+            logPanel()
                 .padding(.horizontal, AppLayout.pageInset)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
-                .background(Theme.bg.ignoresSafeArea())
         }
     }
 

@@ -20,7 +20,6 @@ extension ContentView {
                         .fixedSize(horizontal: false, vertical: true)
                     diagnosticRow("连接状态", value: ble.state.text)
                     diagnosticRow("状态同步", value: engine.status == nil ? "未同步" : "已同步")
-                    diagnosticRow("读取通道", value: diagnosticChannelText)
                     diagnosticRow("固件 flags", value: engine.status == nil ? "未读取" : String(format: "0x%02X", engine.flags))
                     diagnosticRow("固件 reserved", value: engine.status.map { String(format: "0x%02X", $0.reserved) } ?? "未读取")
                     diagnosticRow("3FD 设位计数", value: engine.status.map { "\($0.inj3fdSet)" } ?? "未读取")
@@ -111,9 +110,7 @@ extension ContentView {
             }
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-                .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+            .cardSurface()
         }
         .buttonStyle(RowButtonStyle())
         .accessibilityLabel("查看运行日志，关键事件 \(count) 条")

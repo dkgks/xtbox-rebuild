@@ -4,14 +4,14 @@ README 顶部与「界面一览」用的 5 张图，全部取自真实运行，�
 
 | 文件 | 界面 | 来源 |
 | --- | --- | --- |
-| `01-连接.jpg` | 首页 | run 51640709338 · `firmware-default-home` |
-| `02-开关.jpg` | 开关设置页 | run 51640709338 · `firmware-default-switch-header-and-actions` |
-| `03-固件.jpg` | 固件升级页 | run 51640709338 · `firmware-default-firmware-geometry` |
-| `04-诊断.jpg` | 设备诊断页 | run 51640709338 · `firmware-default-diagnostics-log-entry` |
-| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 51640709338 · `firmware-default-popup-preflight` |
+| `01-连接.jpg` | 首页 | run 52446288315 · `firmware-default-home` |
+| `02-开关.jpg` | 开关设置页 | run 52446288315 · `firmware-default-switch-header-and-actions` |
+| `03-固件.jpg` | 固件升级页 | run 52446288315 · `firmware-default-firmware-geometry` |
+| `04-诊断.jpg` | 设备诊断页 | run 52446288315 · `firmware-default-diagnostics-log-entry` |
+| `05-刷写预检.jpg` | 预检与固件说明浮层 | run 52446288315 · `firmware-default-popup-preflight` |
 
-全部五张于 v2.0.29 出包时整批重取，来自同一次 `full` 构建的同一批附件，不混用不同 run 的图。
-这轮对应首页 + 子页面导航、参考小程序视觉、诊断与运行日志入口拆分、开关页标题「辅助功能开关」和刷写警告前置。
+全部五张于 v2.0.30 出包时整批重取，来自同一次 `full` 构建的同一批附件，不混用不同 run 的图。
+这轮对应代码审查整改后的界面：设备诊断「盒子回报」移除与「通信通道」重复的读取通道行，其余视觉与 v2.0.29 一致。
 
 ## 生成方式
 
@@ -30,7 +30,7 @@ im.resize((640, round(im.height * 640 / im.width)), Image.LANCZOS)\
 PY
 ```
 
-1284×2778 缩到 640×1385，5 张合计约 492 KB。**只做缩放与压缩，不裁剪、不修图、不改任何界面元素。**
+1284×2778 缩到 640×1385，5 张合计约 489 KB（489,287 B）。**只做缩放与压缩，不裁剪、不修图、不改任何界面元素。**
 
 ## 两点自觉说明
 

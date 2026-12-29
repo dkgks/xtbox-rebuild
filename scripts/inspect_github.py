@@ -355,13 +355,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # ── Actions: latest per workflow name + event ───────────────────────
     runs = runs_raw.get("workflow_runs", []) if isinstance(runs_raw, dict) else []
-    nonpages = [
-        r for r in runs
-        if "Pages" not in str(r.get("name", ""))
-        and "pages build" not in str(r.get("name", "")).lower()
-    ]
     groups: dict[tuple[str, str], list[dict]] = {}
-    for r in nonpages:
+    for r in runs:
         groups.setdefault((str(r.get("name", "")), str(r.get("event", ""))), []).append(r)
 
     ci_latest: dict[str, dict] = {}

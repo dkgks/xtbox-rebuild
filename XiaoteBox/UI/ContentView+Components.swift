@@ -79,9 +79,7 @@ struct Card<Content: View>: View {
         }
         .padding(AppLayout.cardInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
-            .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+        .cardSurface()
     }
 
     private var heading: some View {
@@ -96,6 +94,21 @@ struct Card<Content: View>: View {
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+private struct CardSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: AppLayout.cardRadius, style: .continuous)
+                .stroke(Theme.line.opacity(0.55), lineWidth: 1))
+    }
+}
+
+extension View {
+    func cardSurface() -> some View {
+        modifier(CardSurface())
     }
 }
 
@@ -116,6 +129,8 @@ private final class EdgeSwipeBackDelegate: NSObject, UIGestureRecognizerDelegate
 
 final class EdgeSwipeBackHost: UIViewController {
     private let gestureDelegate = EdgeSwipeBackDelegate()
+    private weak var attachedRecognizer: UIGestureRecognizer?
+    private var previousDelegate: UIGestureRecognizerDelegate?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -133,11 +148,29 @@ final class EdgeSwipeBackHost: UIViewController {
         attach()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        detach()
+    }
+
     func attach() {
-        guard let navigationController else { return }
+        guard let navigationController,
+              let recognizer = navigationController.interactivePopGestureRecognizer else { return }
+        if attachedRecognizer !== recognizer {
+            previousDelegate = recognizer.delegate
+            attachedRecognizer = recognizer
+        }
         gestureDelegate.navigationController = navigationController
-        navigationController.interactivePopGestureRecognizer?.delegate = gestureDelegate
-        navigationController.interactivePopGestureRecognizer?.isEnabled = true
+        recognizer.delegate = gestureDelegate
+        recognizer.isEnabled = true
+    }
+
+    private func detach() {
+        guard let recognizer = attachedRecognizer,
+              (recognizer.delegate as AnyObject?) === gestureDelegate else { return }
+        recognizer.delegate = previousDelegate
+        attachedRecognizer = nil
+        previousDelegate = nil
     }
 }
 
@@ -155,12 +188,15 @@ struct EdgeSwipeBackEnabler: UIViewControllerRepresentable {
 struct DetailPage<Content: View>: View {
     let title: String
     let backIdentifier: String
+    private let onBack: (() -> Void)?
     private let content: () -> Content
     @Environment(\.presentationMode) private var presentationMode
 
-    init(title: String, backIdentifier: String, @ViewBuilder content: @escaping () -> Content) {
+    init(title: String, backIdentifier: String, onBack: (() -> Void)? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
         self.title = title
         self.backIdentifier = backIdentifier
+        self.onBack = onBack
         self.content = content
     }
 
@@ -175,6 +211,7 @@ struct DetailPage<Content: View>: View {
         .navigationBarHidden(false)
         .navigationBarBackButtonHidden(true)
         .navigationBarItems(leading: Button {
+            onBack?()
             presentationMode.wrappedValue.dismiss()
         } label: {
             Label("返回", systemImage: "chevron.left")
@@ -185,12 +222,11 @@ struct DetailPage<Content: View>: View {
     }
 }
 
-/// 运行日志页外壳：统一返回按钮、左边缘滑动返回、进入/离开时的日志状态整理。
+/// 运行日志页外壳：复用子页面导航壳，并在进入/离开时整理日志状态。
 struct RuntimeLogPageContainer<Content: View>: View {
     let onAppearAction: () -> Void
     let onBack: () -> Void
     private let content: () -> Content
-    @Environment(\.presentationMode) private var presentationMode
 
     init(onAppearAction: @escaping () -> Void,
          onBack: @escaping () -> Void,
@@ -201,20 +237,11 @@ struct RuntimeLogPageContainer<Content: View>: View {
     }
 
     var body: some View {
-        content()
-            .navigationBarTitle("运行日志", displayMode: .inline)
-            .navigationBarBackButtonHidden(true)
-            .navigationBarHidden(false)
-            .navigationBarItems(leading: Button {
-                onBack()
-                presentationMode.wrappedValue.dismiss()
-            } label: {
-                Label("返回", systemImage: "chevron.left")
-            }
-            .accessibilityIdentifier("log.detail.back"))
-            .background(EdgeSwipeBackEnabler())
-            .onAppear(perform: onAppearAction)
-            .onDisappear(perform: onBack)
+        DetailPage(title: "运行日志", backIdentifier: "log.detail.back", onBack: onBack) {
+            content()
+        }
+        .onAppear(perform: onAppearAction)
+        .onDisappear(perform: onBack)
     }
 }
 
