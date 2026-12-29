@@ -364,7 +364,7 @@ extension ContentView {
     @ViewBuilder
     private func dialFirmwareDetails(current: String, meta: XTDialFirmwareMeta?, latest: Bool) -> some View {
         if let meta {
-            dialInfoRow("内置固件", value: "\(meta.title) \(meta.version)")
+            dialInfoRow("内置固件", value: "\(meta.variant.title) \(meta.version)")
             if latest {
                 StatusLabel(text: "当前表盘版本已与内置固件一致", symbol: "checkmark.circle.fill", color: Theme.ok)
                     .accessibilityIdentifier("firmware.dial.status")
@@ -407,7 +407,7 @@ extension ContentView {
             try fm.copyItem(at: source, to: dest)
             shareURL = dest
             present(.share)
-            ble.log("已准备圆形表盘固件：\(meta.title) \(meta.version) → update.bin")
+            ble.log("已准备圆形表盘固件：\(meta.variant.title) \(meta.version) → update.bin")
         } catch {
             shareURL = nil
             if sheet == .share { sheet = nil }
