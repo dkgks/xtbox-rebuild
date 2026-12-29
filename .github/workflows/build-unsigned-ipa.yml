@@ -423,6 +423,25 @@ jobs:
           cat /tmp/fw_pkg.txt
           echo "✅ 14 个内置固件已随 App 打包，且逐文件校验一致"
 
+          DIAL=check/Payload/XiaoteBox.app/DialFirmware
+          if [ ! -d "$DIAL" ]; then
+            echo "::error::圆形表盘固件目录没进包：$DIAL 不存在"
+            exit 1
+          fi
+          DN=$(ls -1 "$DIAL"/*.bin | wc -l | tr -d ' ')
+          DBYTES=$(cat "$DIAL"/*.bin | wc -c | tr -d ' ')
+          echo "包内圆形表盘固件：$DN 个 / $DBYTES 字节"
+          if [ "$DN" != "2" ]; then echo "::error::圆形表盘固件数量应为 2，实际 $DN"; exit 1; fi
+          if [ "$DBYTES" != "11707280" ]; then echo "::error::圆形表盘固件总字节应为 11707280，实际 $DBYTES"; exit 1; fi
+          DSRC=XiaoteBox/Resources/DialFirmware
+          ( cd "$DSRC" && shasum -a 256 *.bin ) > /tmp/dial_src.txt
+          ( cd "$DIAL" && shasum -a 256 *.bin ) > /tmp/dial_pkg.txt
+          if ! diff -u /tmp/dial_src.txt /tmp/dial_pkg.txt; then
+            echo "::error::包内圆形表盘固件与源码不一致"
+            exit 1
+          fi
+          echo "✅ 2 个圆形表盘固件已随 App 打包，且逐文件校验一致"
+
       - name: Verify app size
         if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}
         id: verify_size

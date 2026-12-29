@@ -16,6 +16,7 @@ extension ContentView {
                 firmwareSummary
                 flashWarning
                 firmwareOperations
+                dialFirmwareCard
             }
             .padding(.horizontal, AppLayout.pageInset)
             .padding(.top, 16)
@@ -23,6 +24,10 @@ extension ContentView {
         }
         .background(Theme.bg.ignoresSafeArea())
         .accessibilityIdentifier("firmware.content")
+        .task(id: ble.state) {
+            guard ble.state == .ready else { return }
+            await engine.readDialFirmwareVersion()
+        }
     }
 
     private var firmwareVersionBanner: some View {
@@ -212,5 +217,203 @@ extension ContentView {
                 .foregroundStyle(Theme.dim).accessibilityHidden(true)
         }
         .frame(minHeight: 44)
+    }
+
+    // MARK: - 圆形表盘 UI 固件（离线）
+
+    var dialAutoVariant: XTDialVariant? {
+        XTDialFirmwareCatalog.variant(forVersion: engine.dialFirmwareVersion)
+    }
+
+    var dialActiveVariant: XTDialVariant? {
+        dialAutoVariant ?? dialSelectedVariant
+    }
+
+    private var dialFirmwareCard: some View {
+        let current = engine.dialFirmwareVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let auto = dialAutoVariant
+        let active = dialActiveVariant
+        let meta = active.flatMap { XTDialFirmwareCatalog.meta(for: $0) }
+        let latest = meta.map { !current.isEmpty && current == $0.version } ?? false
+        return Card(title: "圆形表盘", badge: dialBadge(current: current, meta: meta, latest: latest)) {
+            dialVersionRow(current: current)
+            if let message = dialMessageText(current: current) {
+                Text(message).font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firmware.dial.message")
+            }
+            if let auto {
+                dialInfoRow("表盘型号", value: "\(auto.title)（\(auto.rawValue)）")
+            } else if !(engine.isReadingDialVersion && current.isEmpty) {
+                dialVariantSelector(current: current)
+            }
+            Divider().overlay(Theme.line)
+            dialFirmwareDetails(current: current, meta: meta, latest: latest)
+            Text("将内置固件保存或分享为 update.bin 后，按圆形仪表盘的手动更新方式（U 盘）安装。本页不会通过蓝牙刷写表盘。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firmware.dial.note")
+            Button { prepareDialFirmwareShare() } label: {
+                Label("保存 / 分享 update.bin", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(active == nil)
+            .accessibilityIdentifier("firmware.dial.share")
+        }
+    }
+
+    private func dialBadge(current: String, meta: XTDialFirmwareMeta?, latest: Bool) -> String {
+        if engine.isReadingDialVersion && current.isEmpty { return "读取中" }
+        guard meta != nil else { return current.isEmpty ? "未读取" : "待选择" }
+        if current.isEmpty { return "待读取" }
+        return latest ? "已是最新" : "可更新"
+    }
+
+    private func dialMessageText(current: String) -> String? {
+        if !engine.isReadingDialVersion && !engine.dialFirmwareMessage.isEmpty {
+            return engine.dialFirmwareMessage
+        }
+        if current.isEmpty && ble.state != .ready {
+            return "连接盒子后可读取表盘版本"
+        }
+        return nil
+    }
+
+    private func dialVersionRow(current: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("当前表盘版本").font(.footnote).foregroundStyle(Theme.dim)
+                Text(engine.isReadingDialVersion ? "读取中…" : (current.isEmpty ? "未读取" : current))
+                    .font(.body.monospaced())
+                    .foregroundStyle(current.isEmpty ? Theme.dim : Theme.textBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firmware.dial.version")
+            }
+            Spacer(minLength: 0)
+            if engine.isReadingDialVersion {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            } else {
+                Button {
+                    Task { await engine.readDialFirmwareVersion() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundStyle(Theme.accent)
+                .disabled(ble.state != .ready || otaBusy)
+                .accessibilityLabel("读取表盘版本")
+                .accessibilityIdentifier("firmware.dial.refresh")
+            }
+        }
+    }
+
+    private func dialVariantSelector(current: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(current.isEmpty ? "未读取到表盘版本，请选择表盘型号："
+                                 : "无法从版本识别型号，请选择表盘型号：")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                dialVariantButton(.huarui)
+                dialVariantButton(.hancai)
+            }
+        }
+    }
+
+    private func dialVariantButton(_ variant: XTDialVariant) -> some View {
+        let selected = dialActiveVariant == variant
+        return Button {
+            dialSelectedVariant = variant
+            AppHaptics.selection()
+        } label: {
+            Text("\(variant.title)（\(variant.rawValue)）")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? Color.white : Theme.textBody)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Capsule().fill(selected ? Theme.button : Theme.card2))
+                .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(variant.title)（\(variant.rawValue)版）")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("firmware.dial.variant.\(variant.rawValue)")
+    }
+
+    @ViewBuilder
+    private func dialInfoRow(_ title: String, value: String) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.footnote).foregroundStyle(Theme.dim)
+                Text(value).font(.callout.monospaced()).foregroundStyle(Theme.textBody)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(title).font(.footnote).foregroundStyle(Theme.dim)
+                Spacer(minLength: 8)
+                Text(value).font(.callout.monospaced()).foregroundStyle(Theme.textBody)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dialFirmwareDetails(current: String, meta: XTDialFirmwareMeta?, latest: Bool) -> some View {
+        if let meta {
+            dialInfoRow("内置固件", value: "\(meta.title) \(meta.version)")
+            if latest {
+                StatusLabel(text: "当前表盘版本已与内置固件一致", symbol: "checkmark.circle.fill", color: Theme.ok)
+                    .accessibilityIdentifier("firmware.dial.status")
+            } else if !current.isEmpty {
+                StatusLabel(text: "可更新至 \(meta.version)", symbol: "arrow.down.circle.fill", color: Theme.accent)
+                    .accessibilityIdentifier("firmware.dial.status")
+            } else {
+                StatusLabel(text: "将保存所选型号对应的内置固件", symbol: "info.circle", color: Theme.dim)
+                    .accessibilityIdentifier("firmware.dial.status")
+            }
+        } else {
+            Text("未读取到表盘版本时，请先选择华锐或瀚彩，再保存对应的 update.bin。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firmware.dial.status")
+        }
+    }
+
+    func prepareDialFirmwareShare() {
+        guard let variant = dialActiveVariant,
+              let meta = XTDialFirmwareCatalog.meta(for: variant),
+              let source = XTDialFirmwareCatalog.fileURL(for: meta) else {
+            dialShareErrorMessage = "找不到内置的圆形表盘固件，请重新安装 App 或检查安装包。"
+            showDialShareError = true
+            return
+        }
+        let fm = FileManager.default
+        let attrs = try? fm.attributesOfItem(atPath: source.path)
+        let sourceSize = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        guard sourceSize == meta.size else {
+            dialShareErrorMessage = "内置表盘固件长度不符（清单 \(meta.size) B，实际 \(sourceSize) B）。"
+            showDialShareError = true
+            return
+        }
+        let dir = fm.temporaryDirectory.appendingPathComponent("DialFirmware", isDirectory: true)
+        let dest = dir.appendingPathComponent("update.bin")
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.copyItem(at: source, to: dest)
+            shareURL = dest
+            present(.share)
+            ble.log("已准备圆形表盘固件：\(meta.title) \(meta.version) → update.bin")
+        } catch {
+            shareURL = nil
+            if sheet == .share { sheet = nil }
+            ble.log("圆形表盘固件准备失败：\(error.localizedDescription)")
+            dialShareErrorMessage = "表盘固件未写入临时文件，请检查手机可用存储空间后重试。\n\(error.localizedDescription)"
+            showDialShareError = true
+        }
     }
 }

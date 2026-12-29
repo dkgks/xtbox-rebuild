@@ -24,6 +24,8 @@ extension XiaoteBoxEngine {
         switchFeedback = [:]
         stateFeedback = .idle
         bulkSwitchFeedback = .idle
+        dialFirmwareVersion = ""
+        dialFirmwareMessage = ""
         clearSwitchSnapshot()
     }
 

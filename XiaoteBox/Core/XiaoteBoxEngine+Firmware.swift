@@ -71,6 +71,94 @@ extension XiaoteBoxEngine {
         ble?.log("  \(fw.size) 字节 · CRC \(fw.crcHex) · md5t \(fw.md5t)")
     }
 
+    // MARK: - 圆形表盘 UI 固件
+
+    private func dialIsCurrent(session: UUID, generation: UUID, on transport: XiaoteBoxBLE) -> Bool {
+        ble === transport && connectionID == session && transport.state == .ready
+            && transport.connectionGeneration == generation && !Task.isCancelled
+    }
+
+    private func dialVersionText(_ bytes: [UInt8]) -> String {
+        let printable = bytes.filter { (0x20...0x7E).contains($0) }
+        return String(bytes: printable, encoding: .ascii)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// 新表盘协议：0xB0/0x04 查询，0xB0/0x05 返回 ASCII 版本串。
+    private func queryDialVersionNew(on transport: XiaoteBoxBLE) async -> String? {
+        do {
+            let payload = try await transport.request(frame: XTFrame.build(0xB0, 0x04, []),
+                                                       expect: [(0xB0, 0x05)],
+                                                       timeoutMs: 2000)
+            let text = dialVersionText(payload)
+            return text.isEmpty ? nil : text
+        } catch {
+            return nil
+        }
+    }
+
+    /// 旧表盘协议：0xFE/0x00 内嵌 [0x2E, dataType, len, ...value, checksum]，dataType 135 查版本。
+    private func queryDialVersionOld(on transport: XiaoteBoxBLE) async -> String? {
+        let dataType: UInt8 = 135
+        let value: [UInt8] = [0, 0]
+        let inner: [UInt8] = [dataType, UInt8(value.count)] + value
+        let sum = inner.reduce(0) { ($0 + Int($1)) & 0xFF }
+        let checksum = UInt8((255 ^ sum) & 0xFF)
+        let frame = XTFrame.build(0xFE, 0x00, [0x2E] + inner + [checksum])
+        do {
+            let payload = try await transport.request(frame: frame,
+                                                      expect: [(0xFE, 0x00)],
+                                                      timeoutMs: 2000)
+            guard payload.count >= 4 else { return nil }
+            let replyType = payload[1]
+            guard replyType == dataType else { return nil }
+            var body = Array(payload.dropFirst(3))
+            if replyType != 247, !body.isEmpty { body.removeLast() }
+            let text = dialVersionText(body)
+            return text.isEmpty ? nil : text
+        } catch {
+            return nil
+        }
+    }
+
+    /// 依次尝试新、旧表盘协议读取当前表盘 UI 固件版本；失败时保留空版本让界面提供手动型号选择。
+    @discardableResult
+    func readDialFirmwareVersion() async -> String? {
+        guard let transport = ble, transport.state == .ready else {
+            dialFirmwareMessage = "连接盒子后可读取表盘版本"
+            return nil
+        }
+        if otaState == .enteringOTA || otaState == .flashing
+            || otaState == .verifying || otaState == .rebooting {
+            dialFirmwareMessage = "正在刷写盒子，暂不读取表盘版本"
+            return nil
+        }
+        if isReadingDialVersion { return nil }
+        isReadingDialVersion = true
+        dialFirmwareMessage = "正在读取表盘版本…"
+        let session = connectionID
+        let generation = transport.connectionGeneration
+        defer { isReadingDialVersion = false }
+
+        var version: String?
+        if let found = await queryDialVersionNew(on: transport), !found.isEmpty {
+            version = found
+        } else if let found = await queryDialVersionOld(on: transport), !found.isEmpty {
+            version = found
+        }
+        guard dialIsCurrent(session: session, generation: generation, on: transport) else { return nil }
+        if let version {
+            dialFirmwareVersion = version
+            dialFirmwareMessage = ""
+            transport.log("圆形表盘版本：\(version)")
+            return version
+        }
+        dialFirmwareVersion = ""
+        dialFirmwareMessage = "未读取到表盘版本，请手动选择型号"
+        transport.log("圆形表盘版本读取失败：请确认圆形表盘已通电并在范围内")
+        return nil
+    }
+
     static func firmware(fromFile url: URL, data: Data) -> Firmware {
         let bytes = [UInt8](data)
         let name = url.deletingPathExtension().lastPathComponent

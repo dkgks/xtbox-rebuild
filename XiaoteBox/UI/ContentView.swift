@@ -73,6 +73,9 @@ struct ContentView: View {
     @State var showLocalDeleteError = false
     @State var preflightCache: [String: FwPreflight] = [:]
     @State var shareURL: URL?
+    @State var dialSelectedVariant: XTDialVariant?
+    @State var dialShareErrorMessage = ""
+    @State var showDialShareError = false
     @State var importErrorMessage = ""
     @State var showImportError = false
     @State var logExportErrorMessage = ""
@@ -215,6 +218,9 @@ struct ContentView: View {
         .alert("日志导出失败", isPresented: $showLogExportError) {
             Button("知道了", role: .cancel) {}
         } message: { Text(logExportErrorMessage) }
+        .alert("表盘固件准备失败", isPresented: $showDialShareError) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text(dialShareErrorMessage) }
     }
 
     var runtimeLogPage: some View {

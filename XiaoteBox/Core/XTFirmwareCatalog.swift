@@ -204,3 +204,91 @@ enum XTFirmwareCatalog {
         return [UInt8](d)
     }
 }
+
+// MARK: - 圆形表盘 UI 固件（离线内置）
+
+enum XTDialVariant: String, CaseIterable, Identifiable {
+    case huarui = "A"
+    case hancai = "B"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .huarui: return "华锐"
+        case .hancai: return "瀚彩"
+        }
+    }
+
+    var code: String {
+        switch self {
+        case .huarui: return "HUARN"
+        case .hancai: return "HANCN"
+        }
+    }
+}
+
+struct XTDialFirmwareMeta {
+    let variant: XTDialVariant
+    let file: String
+    let version: String
+    let size: Int
+    let sha256: String
+    let note: String
+}
+
+enum XTDialFirmwareCatalog {
+
+    /// bundle 内的圆形表盘固件目录名（与工程里 Resources/DialFirmware 对应）
+    static let bundleFolder = "DialFirmware"
+
+    /// 固件来自官方云端配置的 A（HUARN）/ B（HANCN）两条记录，随 App 离线打包。
+    static let all: [XTDialFirmwareMeta] = [
+        XTDialFirmwareMeta(
+            variant: .huarui,
+            file: "dial_huarui_HUARN_20250612.bin",
+            version: "HUARN_20250612",
+            size: 5_853_472,
+            sha256: "39d457538cb395d8c97ddd3eaa2fb19f88c4e8bfd54ca3bef8dcdda4c2310f86",
+            note: "新增手机仪表盘协议支持"
+        ),
+        XTDialFirmwareMeta(
+            variant: .hancai,
+            file: "dial_hancai_HANCN_20250612.bin",
+            version: "HANCN_20250612",
+            size: 5_853_808,
+            sha256: "fe601f1be7e2fc3606f728b8ac8793d1b65cedcb7dc07d915a691f2cae8c729f",
+            note: "新增手机仪表盘协议支持"
+        )
+    ]
+
+    static func meta(for variant: XTDialVariant) -> XTDialFirmwareMeta? {
+        all.first { $0.variant == variant }
+    }
+
+    /// 参考官方 otaList：版本串包含 HUAR → A（华锐），包含 HANC → B（瀚彩）。
+    static func variant(forVersion version: String) -> XTDialVariant? {
+        let value = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.contains("HUAR") { return .huarui }
+        if value.contains("HANC") { return .hancai }
+        return nil
+    }
+
+    /// 找 bundle 里的圆形表盘固件文件（folder reference 或拍平到根目录都兼容）。
+    static func fileURL(for meta: XTDialFirmwareMeta) -> URL? {
+        let bundle = Bundle.main
+        let name = (meta.file as NSString).deletingPathExtension
+        let candidates: [URL?] = [
+            bundle.url(forResource: name, withExtension: "bin", subdirectory: bundleFolder),
+            bundle.url(forResource: meta.file, withExtension: nil, subdirectory: bundleFolder),
+            bundle.url(forResource: name, withExtension: "bin"),
+            bundle.url(forResource: meta.file, withExtension: nil),
+            bundle.bundleURL.appendingPathComponent(bundleFolder).appendingPathComponent(meta.file)
+        ]
+        for c in candidates {
+            guard let c else { continue }
+            if FileManager.default.fileExists(atPath: c.path) { return c }
+        }
+        return nil
+    }
+}
