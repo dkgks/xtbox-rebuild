@@ -51,7 +51,7 @@ extension ContentView {
                         }
                     }
 
-                    Text("写入结果以盒子回读为准；附加设置分别保存，切换时仅修改当前项。")
+                    Text("读取状态后再调整开关；写入结果以小特盒子回读为准；附加设置分别保存，切换时仅修改当前项。")
                         .font(.footnote).foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                     feedbackView(engine.stateFeedback, identifier: "switch-state-feedback")
@@ -112,7 +112,7 @@ extension ContentView {
 
     private var switchProfileHint: String {
         if ble.state != .ready {
-            return "连接并读取后自动识别固件类型。"
+            return "连接并读取后自动识别固件类型；也可直接手动选择方案。"
         }
         if let manual = engine.manualSwitchProfile {
             return "手动选择：\(manual.title)。"
@@ -228,10 +228,6 @@ extension ContentView {
                             EmptyView()
                         }
                     }
-                    Text("附加设置分别保存，切换时仅修改当前项。")
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
                 }
                 .padding(.horizontal, AppLayout.pageInset)
                 .padding(.top, 16)
@@ -392,13 +388,7 @@ extension ContentView {
         return Button(label) {
             requestSwitchToggle(item, from: value, to: requested)
         }
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(selected ? Color.white : Theme.textBody)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Capsule().fill(selected ? Theme.button : Theme.card2))
-        .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
-        .opacity(switchEditable ? 1 : 0.45)
+        .pillStyle(selected: selected, enabled: switchEditable)
         .disabled(!switchEditable)
         .accessibilityLabel("\(item.label)：\(label)")
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -73,15 +73,17 @@ extension XiaoteBoxEngine {
 
     // MARK: - 圆形表盘 UI 固件
 
-    private func dialIsCurrent(session: UUID, generation: UUID, on transport: XiaoteBoxBLE) -> Bool {
-        ble === transport && connectionID == session && transport.state == .ready
-            && transport.connectionGeneration == generation && !Task.isCancelled
-    }
-
     private func dialVersionText(_ bytes: [UInt8]) -> String {
         let printable = bytes.filter { (0x20...0x7E).contains($0) }
-        return String(bytes: printable, encoding: .ascii)?
+        let raw = String(bytes: printable, encoding: .ascii)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty else { return "" }
+        // 版本串形如 HUARN_20250612 / HANCN_20250612；只取日期后缀前的部分，
+        // 避免应答里尾随的可打印校验/状态字节被拼进版本串。
+        if let range = raw.range(of: #"^[A-Za-z][A-Za-z0-9_.-]*_\d{6,8}"#, options: .regularExpression) {
+            return String(raw[range])
+        }
+        return raw
     }
 
     /// 新表盘协议：0xB0/0x04 查询，0xB0/0x05 返回 ASCII 版本串。
@@ -134,11 +136,13 @@ extension XiaoteBoxEngine {
             return nil
         }
         if isReadingDialVersion { return nil }
+        let readID = UUID()
+        dialReadID = readID
         isReadingDialVersion = true
-        dialFirmwareMessage = "正在读取表盘版本…"
+        dialFirmwareMessage = ""
         let session = connectionID
         let generation = transport.connectionGeneration
-        defer { isReadingDialVersion = false }
+        defer { if dialReadID == readID { isReadingDialVersion = false } }
 
         var version: String?
         if let found = await queryDialVersionNew(on: transport), !found.isEmpty {
@@ -146,7 +150,7 @@ extension XiaoteBoxEngine {
         } else if let found = await queryDialVersionOld(on: transport), !found.isEmpty {
             version = found
         }
-        guard dialIsCurrent(session: session, generation: generation, on: transport) else { return nil }
+        guard isCurrentConnection(session: session, generation: generation, on: transport) else { return nil }
         if let version {
             dialFirmwareVersion = version
             dialFirmwareMessage = ""

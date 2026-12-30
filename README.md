@@ -61,7 +61,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | **刷写失败比误报成功便宜** | OTA 应答状态走白名单，未定义值一律按失败重试，宁可多刷一次也不谎报完成 |
 | **不拿模拟器结论冒充真机** | 所有「已通过」都写明是哪台设备、哪一次构建；未覆盖的项目单列在[已知限制](#已知限制) |
 
-> **固件来源说明：** 仓库与安装包中的 14 个内置固件文件来自**网络公开收集**，不是本工程原创作品，也未获得厂商授权或背书。它们仅用于自有设备的学习、测试与刷写，请勿再分发、打包或商业使用。
+> **固件来源说明：** 仓库与安装包中的 16 个内置固件文件（14 个盒子固件 + 2 个圆形表盘 UI 固件）来自**网络公开收集**，不是本工程原创作品，也未获得厂商授权或背书。它们仅用于自有设备的学习、测试与刷写，请勿再分发、打包或商业使用。
 
 ## 能做什么
 
@@ -70,7 +70,8 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 | **蓝牙连接** | CoreBluetooth 扫描与 GATT 连接，串行写队列、请求应答配对、危险帧守卫；主动作命名为「搜索并自动连接」 |
 | **两套高级功能开关方案（自动识别 + 手动兜底）** | 基础五项（转向灯变道 / 红绿灯自动启停 / 辅助提醒处理 / 绿灯续行 / 高速自动暂停）为两套固件通用、始终显示，不随方案切换；高级区自动识别：读取到标准固件能力位 `(reserved & 0xA0) == 0x80` 时切到「标准固件」（红绿灯防封恢复/上电免重启补发/自动打灯确认变道/转向灯拨杆类型/解锁不限距离召唤 + 扩展字节），识别不到时保守只显示基础五项并可手动选择「标准固件」或「V3固件」。V3 固件实际报告 `reserved=0x00`，无法与旧固件正向区分，因此不会自动切到 V3，需手动选择后才显示 EAP/召唤（实验性）。按位显示并读写，写前读取、写后完整回读校验（含扩展字节），只有回读匹配才报成功 |
 | **OTA 刷写** | 信息帧 → 数据帧 → 结果帧的完整状态机，含包拒绝重试、超时判定、断线收尾与写通道互锁 |
-| **内置固件** | **固件文件来自网络公开收集**（非本工程原创，也未获厂商授权）；**5 个主固件 + 9 个归档固件**（合计 791,348 B）随包分发；主列表只保留 V3 固件和本地克隆 4 个固件，旧固件统一收进「归档固件」入口，每个都过长度 / CRC32 / md5t 三重校验；仅限自有设备使用，请勿再分发或商业使用 |
+| **内置盒子固件** | **固件文件来自网络公开收集**（非本工程原创，也未获厂商授权）；**5 个主固件 + 9 个归档固件**（合计 791,348 B）随包分发；主列表只保留 V3 固件和本地克隆 4 个固件，旧固件统一收进「归档固件」入口，每个都过长度 / CRC32 / md5t 三重校验；仅限自有设备使用，请勿再分发或商业使用 |
+| **圆形表盘 UI 固件（离线）** | 固件升级页底部「圆形表盘」子页：蓝牙查询当前表盘版本（新/旧协议回退），按版本串自动识别华锐（A）/瀚彩（B）或手动选择；内置 2 个表盘 UI 固件（合计 11,707,280 B，来自网络公开收集），仅支持保存 / 分享为 `update.bin` 后手动安装，不通过蓝牙刷写；完全离线，不请求云端版本 |
 | **导入本地固件** | App 内「固件 → 导入固件文件」以复制模式选取 `.bin` / `.fw` / `.img`；已有本机文件可点选或删除 |
 | **诊断与日志** | 中文关键事件与原始收发分层显示，支持跟随暂停、复制与导出；「文件」App / Finder 可直接访问 App 本机目录 |
 
@@ -81,9 +82,9 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
 <table>
 <tr>
 <td width="25%" align="center"><img src="docs/assets/screenshots/01-连接.jpg" alt="首页"><br><sub><b>首页</b><br>连接状态 + 功能入口</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关设置"><br><sub><b>开关设置</b><br>基础五项 + 高级开关，写后回读</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件升级"><br><sub><b>固件升级</b><br>设备版本 + 待刷固件 + 预检</sub></td>
-<td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="设备诊断"><br><sub><b>设备诊断</b><br>盒子回报 / 通道 / 本地记录</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/02-开关.jpg" alt="开关设置"><br><sub><b>开关设置</b><br>基础开关 + 高级功能子页，写后回读</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/03-固件.jpg" alt="固件升级"><br><sub><b>固件升级</b><br>设备版本 + 待刷固件 + 圆形表盘入口</sub></td>
+<td width="25%" align="center"><img src="docs/assets/screenshots/04-诊断.jpg" alt="设备诊断"><br><sub><b>设备诊断</b><br>连接状态 / 盒子回报 / 本机记录</sub></td>
 </tr>
 </table>
 
@@ -116,7 +117,7 @@ flowchart LR
 │  ├─ App/XiaoteBoxApp.swift   @main
 │  ├─ Core/                    UUID·帧·CRC32·开关位·状态页·OTA 帧·BLE 队列·引擎
 │  ├─ UI/                      ContentView（首页 + 子页面）· 文件选择 · 日志分享
-│  └─ Resources/               Info.plist · Assets.xcassets · 14 个内置固件（5 主 + 9 归档）
+│  └─ Resources/               Info.plist · Assets.xcassets · 14 个盒子固件（5 主 + 9 归档）· DialFirmware 2 个表盘固件
 ├─ tools/                      回归用例、固件校验、IPA 补丁与 UI 测试
 ├─ scripts/make-ipa.sh         本地未签名打包
 ├─ scripts/bump-version.sh     版本号三处一致性检查 / 批量改版本
@@ -192,7 +193,7 @@ bash scripts/make-ipa.sh '/path/to/交付批次目录'
 ### 回归
 
 ```bash
-python3 tools/check_bundled_firmware.py     # 14 个内置固件的长度 / CRC32 / md5t
+python3 tools/check_bundled_firmware.py     # 14 个盒子固件（长度/CRC32/md5t）+ 2 个表盘固件（长度/SHA-256）
 scripts/bump-version.sh --check             # 版本号三处是否一致（CI 用的是这条）
 python3 scripts/publish-release.py --dry-run  # 发版预演，只打计划不发请求
 ```
@@ -244,7 +245,7 @@ v2.0.30 构建自 `7f23277`，2.0 (30)。相对 `v2.0.29`（`822eb57`）的变�
 | 范围 | 授权 |
 | --- | --- |
 | **App 源码**：`XiaoteBox/` 下的 Swift 与资源声明、`XiaoteBox.xcodeproj/`、`project.yml`、`scripts/`、`tools/` | **MIT**，可自由使用、修改、分发与商业使用 |
-| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 14 个 `.bin` 及由其派生的任何固件产物（**网上收集**，非本工程原创） | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
+| **内置固件**：`XiaoteBox/Resources/Firmware/` 下 14 个 `.bin` 与 `XiaoteBox/Resources/DialFirmware/` 下 2 个 `.bin`（合计 16 个 / 12,498,628 B），及由其派生的任何固件产物（**网上收集**，非本工程原创） | **不随 MIT**，仅限自有设备使用，不得再分发、不得商业使用，刷写风险自负 |
 
 完整条款见 [LICENSE](LICENSE)。内置固件来自网络公开收集，本工程为独立开发，与设备厂商无隶属关系，不含厂商授权代码；仅在**自己拥有的盒子**上使用，固件文件与刷写过程由使用者自行负责。
 

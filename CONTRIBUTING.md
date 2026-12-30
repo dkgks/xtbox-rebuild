@@ -23,7 +23,7 @@
 
 ```bash
 scripts/bump-version.sh --check          # Info.plist / pbxproj / project.yml 三处版本一致
-python3 tools/check_bundled_firmware.py  # 14 个固件的长度 / CRC32 / md5t 与 catalog 一致
+python3 tools/check_bundled_firmware.py  # 14 个盒子固件 + 2 个圆形表盘固件与 catalog 一致
 ```
 
 CI 里的 `Preflight` 工作流会在每次 push 和 PR 上自动跑这两项，加上内部目录与凭据扫描。
@@ -55,12 +55,13 @@ scripts/bump-version.sh 2.1 27   # 同时改三处，写前备份到 .version-ba
 
 ## 改固件要重算镜像头
 
-内置固件有自己的校验头，改完 `.bin` 必须重算，否则 App 侧校验不过：
+内置盒子固件有自己的校验头，改完 `.bin` 必须重算，否则 App 侧校验不过：
 
 - `0x258`：u16 LE，文件总长
 - `0x25A..0x269`：16 位大写 hex = MD5(整包且这 16 字节清零)[8:24]
 
-CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check_bundled_firmware.py` 确认。
+CRC32 由 App 现场计算，不用写进文件。改完跑 `python3 tools/check_bundled_firmware.py` 确认：
+脚本同时校验 2 个圆形表盘 UI 固件的长度与 SHA-256（表盘固件没有上述镜像头，替换文件时同步更新 `XTDialFirmwareCatalog` 的 `size` / `sha256`）。
 
 ## 构建模式怎么选
 

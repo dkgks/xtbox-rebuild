@@ -52,6 +52,70 @@ enum AppLayout {
     static let controlRadius: CGFloat = 24
 }
 
+/// 统一的左右对齐信息行：普通字号左右两端对齐，辅助功能字号上下堆叠。
+struct LabelValueRow: View {
+    let title: String
+    let value: String
+    var monospaced = false
+    var boldValue = false
+    var valueColor: Color = Theme.text
+    var selectable = false
+    var valueIdentifier: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    titleText
+                    valueText
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    titleText
+                    Spacer(minLength: 8)
+                    valueText.multilineTextAlignment(.trailing)
+                }
+            }
+        }
+    }
+
+    private var titleText: some View {
+        Text(title).font(.footnote).foregroundStyle(Theme.dim)
+    }
+
+    private var valueFont: Font {
+        if monospaced {
+            return boldValue ? .callout.monospaced().weight(.medium) : .callout.monospaced()
+        }
+        return boldValue ? .callout.weight(.medium) : .callout
+    }
+
+    private var baseValue: some View {
+        Text(value)
+            .font(valueFont)
+            .foregroundStyle(valueColor)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var identifiedValue: some View {
+        if let valueIdentifier {
+            baseValue.accessibilityIdentifier(valueIdentifier)
+        } else {
+            baseValue
+        }
+    }
+
+    @ViewBuilder private var valueText: some View {
+        if selectable {
+            identifiedValue.textSelection(.enabled)
+        } else {
+            identifiedValue
+        }
+    }
+}
+
 struct Card<Content: View>: View {
     let title: String
     var badge: String? = nil
@@ -245,15 +309,6 @@ struct RuntimeLogPageContainer<Content: View>: View {
     }
 }
 
-struct DismissToPreviousButton: View {
-    let title: String
-    @Environment(\.presentationMode) private var presentationMode
-    var body: some View {
-        Button(title) { presentationMode.wrappedValue.dismiss() }
-            .buttonStyle(PrimaryButtonStyle())
-    }
-}
-
 // MARK: - Haptics
 // 触觉生成器按需创建，调用点都位于主线程的视图/反馈回调。
 
@@ -385,6 +440,20 @@ struct IconButtonStyle: ButtonStyle {
                 .fill(configuration.isPressed ? Theme.errBg : Color.clear))
             .contentShape(Rectangle())
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// 双选项胶囊的统一外观（开关页与表盘型号选择共用）。
+    func pillStyle(selected: Bool, enabled: Bool = true, expands: Bool = false) -> some View {
+        self
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(selected ? Color.white : Theme.textBody)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: expands ? CGFloat.infinity : nil, minHeight: AppLayout.minimumHitSize)
+            .background(Capsule().fill(selected ? Theme.button : Theme.card2))
+            .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
+            .opacity(enabled ? 1 : 0.45)
     }
 }
 

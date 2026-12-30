@@ -190,8 +190,9 @@ struct ContentView: View {
         }
         .onChange(of: ble.state) { state in
             if state != .ready {
-                    showAllOffConfirmation = false
+                showAllOffConfirmation = false
                 showLocalRiskConfirmation = false
+                dialSelectedVariant = nil
             }
         }
         .onChange(of: engine.otaMessage) { message in

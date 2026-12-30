@@ -26,6 +26,8 @@ extension XiaoteBoxEngine {
         bulkSwitchFeedback = .idle
         dialFirmwareVersion = ""
         dialFirmwareMessage = ""
+        dialReadID = nil
+        isReadingDialVersion = false
         clearSwitchSnapshot()
     }
 
@@ -52,7 +54,8 @@ extension XiaoteBoxEngine {
             && readTransportGeneration == transport.connectionGeneration && !Task.isCancelled
     }
 
-    private func feedbackIsCurrent(session: UUID, generation: UUID, on transport: XiaoteBoxBLE) -> Bool {
+    /// 跨文件共用的连接时效性判断：会话、传输对象、连接代次与就绪状态都必须仍匹配。
+    func isCurrentConnection(session: UUID, generation: UUID, on transport: XiaoteBoxBLE) -> Bool {
         connectionID == session && ble === transport && transport.connectionGeneration == generation
             && transport.state == .ready && !Task.isCancelled
     }
@@ -72,7 +75,7 @@ extension XiaoteBoxEngine {
         }
         stateFeedback = .working("正在读取盒子状态…")
         let complete = await refreshState(switchSession: nil)
-        guard feedbackIsCurrent(session: session, generation: generation, on: transport) else {
+        guard isCurrentConnection(session: session, generation: generation, on: transport) else {
             return complete
         }
         if complete {

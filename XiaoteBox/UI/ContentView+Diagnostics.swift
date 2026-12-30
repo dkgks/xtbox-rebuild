@@ -55,48 +55,16 @@ extension ContentView {
     }
 
     private var diagnosticsConnectionRow: some View {
-        let value = diagnosticsConnectionText
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("连接状态").font(.footnote).foregroundStyle(Theme.dim)
-                    diagnosticsConnectionValue(value)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("连接状态").font(.footnote).foregroundStyle(Theme.dim)
-                    Spacer(minLength: 8)
-                    diagnosticsConnectionValue(value)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-        }
-        .padding(.horizontal, 4)
-        .accessibilityIdentifier("diagnostics.connection")
+        LabelValueRow(title: "连接状态", value: diagnosticsConnectionText,
+                      monospaced: true, boldValue: true,
+                      valueColor: ble.state == .ready ? Theme.textBody : Theme.dim)
+            .padding(.horizontal, 4)
+            .accessibilityIdentifier("diagnostics.connection")
     }
 
-    private func diagnosticsConnectionValue(_ value: String) -> some View {
-        Text(value)
-            .font(.callout.monospaced().weight(.medium))
-            .foregroundStyle(ble.state == .ready ? Theme.textBody : Theme.dim)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder
     private func diagnosticRow(_ title: String, value: String) -> some View {
-        if typeSize.isAccessibilitySize {
-            detailRow(title, value: value)
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(title).font(.footnote).foregroundStyle(Theme.dim)
-                Spacer(minLength: 8)
-                Text(value).font(.callout.monospaced()).foregroundStyle(Theme.textBody)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-        }
+        LabelValueRow(title: title, value: value, monospaced: true,
+                      valueColor: Theme.textBody, selectable: true)
     }
 
     private var diagnosticsLogEntry: some View {

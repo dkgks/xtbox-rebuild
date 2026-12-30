@@ -386,8 +386,9 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         advancedBack.tap()
         try require("Switches page is restored after advanced page back", timeout: 20) {
-            content.exists && basicAP.exists
+            content.exists
         }
+        try reveal(basicAP, in: content)
     }
     private func waitForFirmwareContent() throws {
         let content = firmwareContent()

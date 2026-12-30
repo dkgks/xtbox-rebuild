@@ -220,10 +220,11 @@ enum XTDialVariant: String, CaseIterable, Identifiable {
         }
     }
 
-    var code: String {
+    /// 版本串识别标记（参考官方 otaList：包含 HUAR → A，包含 HANC → B）。
+    var matchToken: String {
         switch self {
-        case .huarui: return "HUARN"
-        case .hancai: return "HANCN"
+        case .huarui: return "HUAR"
+        case .hancai: return "HANC"
         }
     }
 }
@@ -242,7 +243,7 @@ enum XTDialFirmwareCatalog {
     /// bundle 内的圆形表盘固件目录名（与工程里 Resources/DialFirmware 对应）
     static let bundleFolder = "DialFirmware"
 
-    /// 固件来自官方云端配置的 A（HUARN）/ B（HANCN）两条记录，随 App 离线打包。
+    /// 固件来自网络公开收集的 A（HUARN）/ B（HANCN）两条记录，随 App 离线打包。
     static let all: [XTDialFirmwareMeta] = [
         XTDialFirmwareMeta(
             variant: .huarui,
@@ -269,21 +270,38 @@ enum XTDialFirmwareCatalog {
     /// 参考官方 otaList：版本串包含 HUAR → A（华锐），包含 HANC → B（瀚彩）。
     static func variant(forVersion version: String) -> XTDialVariant? {
         let value = version.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.contains("HUAR") { return .huarui }
-        if value.contains("HANC") { return .hancai }
-        return nil
+        return XTDialVariant.allCases.first { value.contains($0.matchToken) }
+    }
+
+    /// 设备当前版本与内置固件的关系。内置固件只代表「本软件内置最新固件」，不宣称高于设备版本。
+    enum VersionRelation {
+        case same, deviceOlder, deviceNewer, unknown
+    }
+
+    static func relation(deviceVersion: String, bundledVersion: String) -> VersionRelation {
+        let device = deviceVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !device.isEmpty else { return .unknown }
+        if device == bundledVersion { return .same }
+        guard let deviceDate = versionDate(device),
+              let bundledDate = versionDate(bundledVersion) else { return .unknown }
+        if deviceDate < bundledDate { return .deviceOlder }
+        if deviceDate > bundledDate { return .deviceNewer }
+        return .same
+    }
+
+    private static func versionDate(_ version: String) -> Int? {
+        guard let suffix = version.split(separator: "_").last,
+              (6...8).contains(suffix.count),
+              let value = Int(suffix) else { return nil }
+        return value
     }
 
     /// 找 bundle 里的圆形表盘固件文件（folder reference 或拍平到根目录都兼容）。
     static func fileURL(for meta: XTDialFirmwareMeta) -> URL? {
         let bundle = Bundle.main
-        let name = (meta.file as NSString).deletingPathExtension
         let candidates: [URL?] = [
-            bundle.url(forResource: name, withExtension: "bin", subdirectory: bundleFolder),
             bundle.url(forResource: meta.file, withExtension: nil, subdirectory: bundleFolder),
-            bundle.url(forResource: name, withExtension: "bin"),
-            bundle.url(forResource: meta.file, withExtension: nil),
-            bundle.bundleURL.appendingPathComponent(bundleFolder).appendingPathComponent(meta.file)
+            bundle.url(forResource: meta.file, withExtension: nil)
         ]
         for c in candidates {
             guard let c else { continue }

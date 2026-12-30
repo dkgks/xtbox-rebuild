@@ -398,49 +398,41 @@ jobs:
         id: verify_firmware
         run: |
           set -euo pipefail
-          DIR=check/Payload/XiaoteBox.app/Firmware
-          if [ ! -d "$DIR" ]; then
-            echo "::error::内置固件目录没进包：$DIR 不存在"
-            find check/Payload/XiaoteBox.app -maxdepth 1 -type d -o -maxdepth 1 -name '*.bin' | sort
-            exit 1
-          fi
-          N=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
-          BYTES=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
-          echo "包内固件：$N 个 / $BYTES 字节"
-          if [ "$N" != "14" ]; then echo "::error::固件数量应为 14，实际 $N"; exit 1; fi
-          if [ "$BYTES" != "791348" ]; then echo "::error::固件总字节应为 791348，实际 $BYTES"; exit 1; fi
-
-          # 数量与总字节只是必要条件，不是充分条件：换掉一个等长文件、或两个文件
-          # 对调内容，两者都不变。所以逐个比 SHA-256，同时覆盖文件名、数量与内容。
-          SRC=XiaoteBox/Resources/Firmware
-          ( cd "$SRC" && shasum -a 256 *.bin ) > /tmp/fw_src.txt
-          ( cd "$DIR" && shasum -a 256 *.bin ) > /tmp/fw_pkg.txt
-          if ! diff -u /tmp/fw_src.txt /tmp/fw_pkg.txt; then
-            echo "::error::包内固件与源码不一致（上面的 - 是源码，+ 是包内）"
-            exit 1
-          fi
-          echo "包内固件逐文件 SHA-256 与源码一致："
-          cat /tmp/fw_pkg.txt
-          echo "✅ 14 个内置固件已随 App 打包，且逐文件校验一致"
-
-          DIAL=check/Payload/XiaoteBox.app/DialFirmware
-          if [ ! -d "$DIAL" ]; then
-            echo "::error::圆形表盘固件目录没进包：$DIAL 不存在"
-            exit 1
-          fi
-          DN=$(ls -1 "$DIAL"/*.bin | wc -l | tr -d ' ')
-          DBYTES=$(cat "$DIAL"/*.bin | wc -c | tr -d ' ')
-          echo "包内圆形表盘固件：$DN 个 / $DBYTES 字节"
-          if [ "$DN" != "2" ]; then echo "::error::圆形表盘固件数量应为 2，实际 $DN"; exit 1; fi
-          if [ "$DBYTES" != "11707280" ]; then echo "::error::圆形表盘固件总字节应为 11707280，实际 $DBYTES"; exit 1; fi
-          DSRC=XiaoteBox/Resources/DialFirmware
-          ( cd "$DSRC" && shasum -a 256 *.bin ) > /tmp/dial_src.txt
-          ( cd "$DIAL" && shasum -a 256 *.bin ) > /tmp/dial_pkg.txt
-          if ! diff -u /tmp/dial_src.txt /tmp/dial_pkg.txt; then
-            echo "::error::包内圆形表盘固件与源码不一致"
-            exit 1
-          fi
-          echo "✅ 2 个圆形表盘固件已随 App 打包，且逐文件校验一致"
+          # 源码侧先与 catalog 对账（14 个盒子固件 + 2 个圆形表盘固件）。
+          python3 tools/check_bundled_firmware.py
+          verify_dir() {
+            local DIR="$1" SRC="$2" LABEL="$3"
+            if [ ! -d "$DIR" ]; then
+              echo "::error::${LABEL}目录没进包：$DIR 不存在"
+              exit 1
+            fi
+            local N_SRC N_PKG BYTES_SRC BYTES_PKG
+            N_SRC=$(ls -1 "$SRC"/*.bin | wc -l | tr -d ' ')
+            N_PKG=$(ls -1 "$DIR"/*.bin | wc -l | tr -d ' ')
+            BYTES_SRC=$(cat "$SRC"/*.bin | wc -c | tr -d ' ')
+            BYTES_PKG=$(cat "$DIR"/*.bin | wc -c | tr -d ' ')
+            echo "${LABEL}：源码 ${N_SRC} 个 / ${BYTES_SRC} 字节；包内 ${N_PKG} 个 / ${BYTES_PKG} 字节"
+            if [ "$N_PKG" != "$N_SRC" ]; then
+              echo "::error::${LABEL}数量不一致：源码 ${N_SRC}，包内 ${N_PKG}"
+              exit 1
+            fi
+            if [ "$BYTES_PKG" != "$BYTES_SRC" ]; then
+              echo "::error::${LABEL}总字节不一致：源码 ${BYTES_SRC}，包内 ${BYTES_PKG}"
+              exit 1
+            fi
+            # 数量与总字节只是必要条件；逐文件比 SHA-256 同时覆盖文件名、数量与内容。
+            ( cd "$SRC" && shasum -a 256 *.bin ) > /tmp/src_shas.txt
+            ( cd "$DIR" && shasum -a 256 *.bin ) > /tmp/pkg_shas.txt
+            if ! diff -u /tmp/src_shas.txt /tmp/pkg_shas.txt; then
+              echo "::error::包内${LABEL}与源码不一致（上面的 - 是源码，+ 是包内）"
+              exit 1
+            fi
+            echo "${LABEL}逐文件 SHA-256 与源码一致："
+            cat /tmp/pkg_shas.txt
+          }
+          verify_dir "check/Payload/XiaoteBox.app/Firmware" "XiaoteBox/Resources/Firmware" "盒子固件"
+          verify_dir "check/Payload/XiaoteBox.app/DialFirmware" "XiaoteBox/Resources/DialFirmware" "圆形表盘固件"
+          echo "✅ 全部内置固件已随 App 打包，且逐文件校验一致"
 
       - name: Verify app size
         if: ${{ !cancelled() && steps.verify_firmware.outcome == 'success' }}

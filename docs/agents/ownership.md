@@ -7,7 +7,7 @@
 | 归属 | 路径 | 规则 |
 | --- | --- | --- |
 | App/发布侧 | `XiaoteBox/**`、`XiaoteBox.xcodeproj/**`、`project.yml`、`tools/*.swift`、`scripts/**`、`.github/**`、`docs/**`、根 `README.md` | Swift、BLE/OTA、固件目录、版本号、构建脚本、Release 与每日巡检均由 App/发布侧维护 |
-| 固件 | `XiaoteBox/Resources/Firmware/**`、`XiaoteBox/Core/XTFirmwareCatalog.swift` | 固件元数据与内置固件逐项一致；固件二进制不随 MIT 授权 |
+| 固件 | `XiaoteBox/Resources/Firmware/**`、`XiaoteBox/Resources/DialFirmware/**`、`XiaoteBox/Core/XTFirmwareCatalog.swift` | 固件元数据与内置固件逐项一致；固件二进制（盒子 + 表盘）不随 MIT 授权 |
 
 ## 工作区
 

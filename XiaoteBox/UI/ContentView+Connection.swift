@@ -163,24 +163,8 @@ extension ContentView {
         }
     }
 
-    @ViewBuilder
     private func infoRow(_ title: String, value: String) -> some View {
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.footnote).foregroundStyle(Theme.dim)
-                Text(value).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(title).font(.footnote).foregroundStyle(Theme.dim)
-                Spacer(minLength: 8)
-                Text(value).font(.callout.weight(.medium)).foregroundStyle(Theme.text)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        LabelValueRow(title: title, value: value, boldValue: true)
     }
 
     func homeLink<Destination: View>(identifier: String, title: String, subtitle: String,
@@ -239,7 +223,7 @@ extension ContentView {
                 Card(title: "诊断") {
                     NavigationLink(destination: diagnosticsPage) {
                         settingsRowLabel(symbol: "waveform.path.ecg", title: "诊断信息",
-                                         subtitle: "设备回报、计数器与通信通道")
+                                         subtitle: "设备回报、本机记录与连接状态")
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("settings.open.diagnostics")

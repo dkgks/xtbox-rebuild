@@ -163,8 +163,9 @@ final class XiaoteBoxEngine: ObservableObject {
     @Published var dialFirmwareVersion = ""
     @Published var isReadingDialVersion = false
     @Published var dialFirmwareMessage = ""
+    var dialReadID: UUID?
 
-    /// 随 App 打包的 11 个固件（Resources/Firmware/），启动后按目录读入
+    /// 随 App 打包的 14 个盒子固件（Resources/Firmware/），启动后按目录读入
     @Published var bundledVerified = 0   // 长度/CRC32/md5t 三项都对得上的个数
     @Published var bundledFirmware: [Firmware] = []
     @Published var bundledLoaded = false
