@@ -283,14 +283,6 @@ final class FirmwarePopupUITests: XCTestCase {
         capture("switch-header-and-actions")
 
         let content = app.scrollViews["switches.content"]
-        let usesVerticalProfileOptions = variant == .ax3
-        let profilePicker: XCUIElement = usesVerticalProfileOptions
-            ? app.buttons["switch-profile-option-auto"]
-            : app.segmentedControls["switch-profile-picker"]
-        try reveal(profilePicker, in: content)
-        try require("Switch profile picker is reachable") {
-            profilePicker.exists && profilePicker.isHittable
-        }
         let local331 = app.descendants(matching: .any)
             .matching(identifier: "switch-card-TLSSC_331").firstMatch
         let localBlinker = app.descendants(matching: .any)
@@ -320,7 +312,24 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         capture("switch-unknown-basic-only")
 
-        try reveal(profilePicker, in: content)
+        let advancedEntry = app.buttons["switches.advanced.entry"]
+        try reveal(advancedEntry, in: content)
+        try require("Advanced switches entry is reachable from switches page") {
+            advancedEntry.exists && advancedEntry.isHittable
+        }
+        advancedEntry.tap()
+        let advancedContent = app.scrollViews["switches.advanced.content"]
+        try require("Advanced switches page opens from switches page", timeout: 20) {
+            advancedContent.exists && self.app.buttons["switches.advanced.back"].exists
+        }
+        let usesVerticalProfileOptions = variant == .ax3
+        let profilePicker: XCUIElement = usesVerticalProfileOptions
+            ? app.buttons["switch-profile-option-auto"]
+            : app.segmentedControls["switch-profile-picker"]
+        try reveal(profilePicker, in: advancedContent)
+        try require("Switch profile picker is reachable") {
+            profilePicker.exists && profilePicker.isHittable
+        }
         let standardFirmwareOption = usesVerticalProfileOptions
             ? app.buttons["switch-profile-option-localClone"]
             : profilePicker.buttons["标准固件"]
@@ -337,9 +346,9 @@ final class FirmwarePopupUITests: XCTestCase {
             self.app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "reserved=")).firstMatch.exists == false
         }
         standardFirmwareOption.tap()
-        try reveal(local331, in: content)
-        try reveal(localBlinker, in: content)
-        try reveal(localSummon, in: content)
+        try reveal(local331, in: advancedContent)
+        try reveal(localBlinker, in: advancedContent)
+        try reveal(localSummon, in: advancedContent)
         try require("Manual standard firmware profile shows advanced switch cards") {
             local331.exists && localBlinker.exists && localSummon.exists
         }
@@ -348,10 +357,10 @@ final class FirmwarePopupUITests: XCTestCase {
         }
         capture("switch-standard-firmware")
 
-        try reveal(v3Option, in: content)
+        try reveal(v3Option, in: advancedContent)
         v3Option.tap()
-        try reveal(eap, in: content)
-        try reveal(summon, in: content)
+        try reveal(eap, in: advancedContent)
+        try reveal(summon, in: advancedContent)
         try require("V3 firmware profile shows EAP and Summon cards") {
             eap.exists && summon.exists
         }
@@ -365,13 +374,20 @@ final class FirmwarePopupUITests: XCTestCase {
                        "The feature notice no longer displays a lightbulb icon")
         capture("switch-added-eap-summon")
 
-        try reveal(autoOption, in: content)
+        try reveal(autoOption, in: advancedContent)
         autoOption.tap()
-        try reveal(basicAP, in: content)
         try require("Returning to auto detection hides advanced cards while offline") {
-            basicAP.exists && !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
+            !local331.exists && !localBlinker.exists && !localSummon.exists && !eap.exists && !summon.exists
         }
         capture("switch-auto-restored")
+        let advancedBack = app.buttons["switches.advanced.back"]
+        try require("Advanced switches page exposes back navigation") {
+            advancedBack.exists && advancedBack.isHittable
+        }
+        advancedBack.tap()
+        try require("Switches page is restored after advanced page back", timeout: 20) {
+            content.exists && basicAP.exists
+        }
     }
     private func waitForFirmwareContent() throws {
         let content = firmwareContent()
