@@ -183,8 +183,8 @@ extension ContentView {
         }
     }
 
-    private func homeLink<Destination: View>(identifier: String, title: String, subtitle: String,
-                                             symbol: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
+    func homeLink<Destination: View>(identifier: String, title: String, subtitle: String,
+                                     symbol: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink(destination: destination()) {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
