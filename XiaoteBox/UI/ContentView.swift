@@ -86,7 +86,7 @@ struct ContentView: View {
     @State var localRiskItemID = ""
     @State var localRiskTitle = ""
     @State var localRiskMessage = ""
-    @State var showExtendedDiagnostics = false
+    @State var showLocalDiagnostics = false
     @State var logDetailPresented = false
     @State var followLog = true
     @State var logScrollRequest = 0

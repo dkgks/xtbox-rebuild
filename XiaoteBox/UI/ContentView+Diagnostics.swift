@@ -14,53 +14,35 @@ extension ContentView {
     var diagnosticsSection: some View {
         ScrollView {
             VStack(spacing: 16) {
+                diagnosticsConnectionRow
                 Card(title: "盒子回报", badge: engine.status == nil ? "未同步" : "已同步") {
-                    Text("只显示已经读到的数据；“未读取”不代表设备异常。")
-                        .font(.callout).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                    diagnosticRow("连接状态", value: ble.state.text)
-                    diagnosticRow("状态同步", value: engine.status == nil ? "未同步" : "已同步")
                     diagnosticRow("固件 flags", value: engine.status == nil ? "未读取" : String(format: "0x%02X", engine.flags))
                     diagnosticRow("固件 reserved", value: engine.status.map { String(format: "0x%02X", $0.reserved) } ?? "未读取")
                     diagnosticRow("3FD 设位计数", value: engine.status.map { "\($0.inj3fdSet)" } ?? "未读取")
                     diagnosticRow("3FD 清位计数", value: engine.status.map { "\($0.inj3fdClear)" } ?? "未读取")
-                    Text("计数来自盒子状态页，用于观察回读结果，不代表车辆功能已经通过实车验证。")
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Card(title: "通信通道", badge: diagnosticChannelText) {
-                    diagnosticRow("144/0 隐道分页", value: engine.channel == .covert ? "当前通道" : "未使用")
-                    diagnosticRow("v5 / 0x82 分页", value: engine.channel == .v5 ? "当前通道" : "未使用")
-                    Text("收发通道来自当前连接的实际状态读取。")
+                    Text("只显示已读到的数据；“未读取”不代表设备异常；3FD 计数仅用于观察回读结果，不代表车辆功能已通过实车验证。")
                         .font(.footnote).foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Card(title: "App 本地记录", badge: "本机") {
-                    diagnosticRow("保存指令被 App 拦截", value: "\(engine.dangerBlocked) 次")
-                    detailRow("最近拦截详情", value: ble.lastDangerBlockedDetail.isEmpty ? "无" : ble.lastDangerBlockedDetail)
-                    diagnosticRow("接收帧校验和不符", value: "\(engine.checksumMismatch) 次")
-                    diagnosticRow("校验和策略", value: XTFrame.isChecksumVerified ? "硬失败（丢帧）" : "观察（告警放行）")
-                    diagnosticRow("写缓冲区未排空", value: "\(engine.writeBackpressure) 次")
-                    diagnosticRow("上次结果帧 CRC", value: otaResultCRCText)
-                    Text("这是本机的指令检查计数，不是盒子上报的诊断数据。")
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Card(title: "扩展诊断") {
-                    DisclosureGroup(isExpanded: $showExtendedDiagnostics) {
+                    DisclosureGroup(isExpanded: $showLocalDiagnostics) {
                         VStack(alignment: .leading, spacing: 12) {
-                            detailRow("D1 固件调试帧", value: "未读取")
-                            detailRow("0x370 EPAS 数据", value: "未读取")
-                            Text("当前版本尚未接入这些扩展字段；未读取的数据不会以 0 代替。")
-                                .font(.footnote).foregroundStyle(Theme.dim)
-                                .fixedSize(horizontal: false, vertical: true)
+                            diagnosticRow("保存指令被 App 拦截", value: "\(engine.dangerBlocked) 次")
+                            detailRow("最近拦截详情", value: ble.lastDangerBlockedDetail.isEmpty ? "无" : ble.lastDangerBlockedDetail)
+                            diagnosticRow("接收帧校验和不符", value: "\(engine.checksumMismatch) 次")
+                            diagnosticRow("校验和策略", value: XTFrame.isChecksumVerified ? "硬失败（丢帧）" : "观察（告警放行）")
+                            diagnosticRow("写缓冲区未排空", value: "\(engine.writeBackpressure) 次")
+                            diagnosticRow("上次结果帧 CRC", value: otaResultCRCText)
                         }
-                        .padding(.top, 10)
+                        .padding(.top, 12)
                     } label: {
-                        Text("未接入的扩展字段").font(.callout).foregroundStyle(Theme.dim)
+                        Text("本机计数与校验").font(.callout).foregroundStyle(Theme.dim)
                     }
                     .tint(Theme.accent)
-                    .accessibilityIdentifier("diagnostics.extended")
+                    .accessibilityIdentifier("diagnostics.local")
+                    Text("本机指令检查计数，不是盒子上报的诊断数据。")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 diagnosticsLogEntry
             }
@@ -70,6 +52,35 @@ extension ContentView {
         }
         .background(Theme.bg.ignoresSafeArea())
         .accessibilityIdentifier("diagnostics.list")
+    }
+
+    private var diagnosticsConnectionRow: some View {
+        let value = diagnosticsConnectionText
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("连接状态").font(.footnote).foregroundStyle(Theme.dim)
+                    diagnosticsConnectionValue(value)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("连接状态").font(.footnote).foregroundStyle(Theme.dim)
+                    Spacer(minLength: 8)
+                    diagnosticsConnectionValue(value)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .accessibilityIdentifier("diagnostics.connection")
+    }
+
+    private func diagnosticsConnectionValue(_ value: String) -> some View {
+        Text(value)
+            .font(.callout.monospaced().weight(.medium))
+            .foregroundStyle(ble.state == .ready ? Theme.textBody : Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -117,12 +128,12 @@ extension ContentView {
         .accessibilityIdentifier("diagnostics.open.logs")
     }
 
-    private var diagnosticChannelText: String {
+    private var diagnosticsConnectionText: String {
         guard ble.state == .ready else { return "未连接" }
         switch engine.channel {
-        case .v5: return "v5 / 0x82"
-        case .covert: return "144/0"
-        case .none: return engine.isReading ? engine.readStage : "未确认"
+        case .v5: return "已连接 · v5 / 0x82"
+        case .covert: return "已连接 · 144/0"
+        case .none: return engine.isReading ? "已连接 · 读取中…" : "已连接 · 通道未确认"
         }
     }
 
