@@ -43,11 +43,11 @@ import urllib.request
 
 OWNER = "yige5d"
 REPO = "XTBox-refresh"
-TAG = "v2.0.30"
-TAG_MESSAGE = "Xiaote Box 2.0 (30) — 已验证未签名 IPA"
+TAG = "v2.0.31"
+TAG_MESSAGE = "Xiaote Box 2.0 (31) — 已验证未签名 IPA"
 # tag 指向「产生这个 IPA 的那次构建」的 head_sha，而不是当前 main 的 head。
 # main 之后的提交只改了文档（账号链接），不影响二进制。
-TARGET_SHA = "7f232778eb287652e4387e5e07f3bc9868596aa0"
+TARGET_SHA = "f2f14d019df5bb6cde27c5a496e297a2de5b1572"
 
 ASSET_NAME = "XiaoteBox-2.0-unsigned.ipa"
 
@@ -152,8 +152,15 @@ PACKAGES = {
         "run": 52_446_288_315,
         "name": "Xiaote Box 2.0 (30) — 未签名 IPA",
     },
+    "v2.0.31": {
+        "size": 9_176_117,
+        "sha256": "7ade3a2ec8aedd67c688e67371fb857289741502403c2e44538afee3167d0150",
+        "sha": "f2f14d019df5bb6cde27c5a496e297a2de5b1572",
+        "run": 52_787_156_434,
+        "name": "Xiaote Box 2.0 (31) — 未签名 IPA",
+    },
 }
-_DEFAULT_PKG = PACKAGES["v2.0.30"]
+_DEFAULT_PKG = PACKAGES["v2.0.31"]
 
 EXPECTED_SIZE = _DEFAULT_PKG["size"]
 EXPECTED_SHA256 = _DEFAULT_PKG["sha256"]

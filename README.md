@@ -29,7 +29,7 @@ SwiftUI 原生界面 · 低功耗蓝牙读写 · OTA 刷写 · 可自行编译�
   <img src="docs/assets/screenshots/04-诊断.jpg" width="23%" alt="设备诊断">
 </p>
 
-<p align="center"><sub>首页 · 开关设置 · 固件升级 · 设备诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/52446288315">run 52446288315</a></sub></p>
+<p align="center"><sub>首页 · 开关设置 · 固件升级 · 设备诊断 —— iPhone 13 Pro Max / iOS 18.5 模拟器实拍，取自 <a href="https://github.com/yige5d/XTBox-refresh/actions/runs/52787156434">run 52787156434</a></sub></p>
 
 ---
 
@@ -146,8 +146,9 @@ flowchart LR
 
 | 版本 | 提交 | 构建 | 体积 | 说明 |
 | --- | --- | --- | --- | --- |
-| [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30) | `7f23277` | run 52446288315 | 1,512,263 B | 最新发布（返回修复与可访问性） |
-| [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) | `822eb57` | run 51640709338 | 1,518,596 B | 上一版（UI 重做） |
+| [`v2.0.31`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.31) | `f2f14d0` | run 52787156434 | 9,176,117 B | 最新发布（圆形表盘离线固件 + 三页简化） |
+| [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30) | `7f23277` | run 52446288315 | 1,512,263 B | 上一版（审查整改） |
+| [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) | `822eb57` | run 51640709338 | 1,518,596 B | 历史版本（UI 重做） |
 | [`v2.0.28`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.28) | `e078795` | run 51237048666 | 1,469,569 B | 历史版本 |
 | [`v2.0.27`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.27) | `3a651c0` | run 50829885435 | 1,448,783 B | 历史版本 |
 | [`v2.0.26.3`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.26.3) | `ccb59e8` | run 50449897148 | 1,283,794 B | 历史版本 |
@@ -222,12 +223,12 @@ CI 在编译 App 之前会编译并运行 `tools/switch_sync_regression.swift`�
 
 ### 最近一次验收
 
-v2.0.30 构建自 `7f23277`，2.0 (30)。相对 `v2.0.29`（`822eb57`）的变化：修复子页面左边缘右滑返回离开详情页后的手势代理恢复；`AB_STALKLESS` 双选项胶囊补读屏值、禁用态与半透明视觉；设备诊断「盒子回报」移除与「通信通道」重复的读取通道行；收敛卡片、导航壳、连接状态展示等重复代码；仓库移除网页版、Pages 与本地网页工作区，仅保留 iOS App 与发布。
+v2.0.31 构建自 `f2f14d0`，2.0 (31)。相对 `v2.0.30`（`7f23277`）的变化：新增离线圆形表盘 UI 固件流程（蓝牙读取当前表盘版本、自动识别华锐 A / 瀚彩 B 或手动选择、内置 2 个表盘固件、保存 / 分享 `update.bin`，不通过蓝牙刷写、不联网）；简化固件升级页（设备当前固件压缩为一行、「待刷固件」主卡合并选择/导入/预检/参数、圆形表盘移入底部子页入口）；简化设备诊断页（连接状态与通道合并为一行、删除独立通信通道与扩展诊断卡片、「App 本地记录」默认折叠）；简化开关设置页（删除断开连接整卡、基础开关与底部「高级功能」子页入口）；审查整改（表盘固件长度 + SHA-256 校验、版本关系文案、共用信息行与胶囊样式、CI 与文档同步 16 个内置固件均来自网络公开收集）。
 
-- **完整 UI 验收** [run 52446288315](https://github.com/yige5d/XTBox-refresh/actions/runs/52446288315)：`7f23277`，`build` 任务 24 分 29 秒（核心回归 149 s / UI 编译 237 s / UI 本体 929 s / Release 编译 85 s）；8 组核心回归 + 4 项模拟器 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）全部通过。产物 1,512,263 B，即 [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30)。
-- 产物 arm64 未签名，主二进制 4,383,632 B；14 个内置固件共 791,348 B 与源码逐字节一致。
-- 期间多次因 macOS runner 容量不足被取消并重跑；README 截图已由本 run 整批重取（`docs/assets/screenshots/README.md`）。
-- 上一轮完整验收 [`v2.0.29`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.29) [run 51640709338](https://github.com/yige5d/XTBox-refresh/actions/runs/51640709338)：`822eb57`，24 分 22 秒，产物 1,518,596 B。
+- **完整 UI 验收** [run 52787156434](https://github.com/yige5d/XTBox-refresh/actions/runs/52787156434)：`f2f14d0`，`build` 任务 24 分 53 秒（核心回归 150 s / UI 编译 239 s / UI 本体 891 s / Release 编译 122 s）；8 组核心回归 + 4 项模拟器 UI 用例（iPhone 13 Pro Max / iOS 18.5：默认字号、XXXL、AX3、本机文件删除）全部通过。产物 9,176,117 B，即 [`v2.0.31`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.31)。
+- 产物 arm64 未签名，主二进制 4,796,832 B；14 个盒子固件（791,348 B）+ 2 个圆形表盘固件（11,707,280 B）共 16 个与源码逐字节一致。
+- 期间 full 两次因 macOS runner 容量不足被取消后重跑成功；README 截图已由本 run 整批重取（`docs/assets/screenshots/README.md`）。
+- 上一轮完整验收 [`v2.0.30`](https://github.com/yige5d/XTBox-refresh/releases/tag/v2.0.30) [run 52446288315](https://github.com/yige5d/XTBox-refresh/actions/runs/52446288315)：`7f23277`，24 分 29 秒，产物 1,512,263 B。
 
 ## 已知限制
 
