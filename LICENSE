@@ -25,8 +25,11 @@ XiaoteBox（小特盒子 iOS 客户端）授权说明 —— 中文前置，优�
 
 范围：
 
-- `XiaoteBox/Resources/Firmware/` 目录下全部 **14 个 `.bin` 固件文件**
+- `XiaoteBox/Resources/Firmware/` 目录下全部 **14 个 `.bin` 盒子固件文件**
   （合计 791,348 字节，清单见该目录）；
+- `XiaoteBox/Resources/DialFirmware/` 目录下全部 **2 个 `.bin` 圆形表盘 UI 固件文件**
+  （合计 11,707,280 字节）；
+- 以上合计 16 个固件文件（12,498,628 字节）；
 - 以及由上述固件派生、修补、裁剪、重打包得到的一切固件产物
   （含 `tools/patch_ipa_firmware.py` 之类改包流程的输出）。
 

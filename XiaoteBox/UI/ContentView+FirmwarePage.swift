@@ -1,10 +1,11 @@
 //
 //  ContentView+FirmwarePage.swift
-//  小特盒子2.0 · 固件升级页（参考 otaList：设备版本 Banner + 待刷固件 + 刷写准备）
+//  小特盒子2.0 · 固件升级页（设备当前固件 + 待刷固件主卡 + 刷写确认）
 //
 
 import SwiftUI
 import Foundation
+import CryptoKit
 
 extension ContentView {
     // MARK: - Firmware page
@@ -12,10 +13,14 @@ extension ContentView {
     var firmwareSection: some View {
         ScrollView {
             VStack(spacing: 16) {
-                firmwareVersionBanner
-                firmwareSummary
+                firmwareVersionRow
+                firmwareMainCard
                 flashWarning
-                firmwareOperations
+                firmwareFlashCard
+                homeLink(identifier: "firmware.dial.entry", title: "圆形表盘",
+                         subtitle: "读取表盘版本，保存 / 分享 update.bin", symbol: "circle.dashed") {
+                    dialFirmwarePage
+                }
             }
             .padding(.horizontal, AppLayout.pageInset)
             .padding(.top, 16)
@@ -25,56 +30,68 @@ extension ContentView {
         .accessibilityIdentifier("firmware.content")
     }
 
-    private var firmwareVersionBanner: some View {
+    private var firmwareVersionRow: some View {
         let connected = ble.state == .ready
         let version = ble.firmwareVersion.isEmpty ? "未读取" : ble.firmwareVersion
-        return Card(title: "设备当前固件", badge: connected ? "已连接" : "未连接") {
-            Text(version)
-                .font(.system(.title, design: .rounded).weight(.bold))
-                .foregroundStyle(connected ? Theme.text : Theme.dim)
-                .minimumScaleFactor(0.7)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("firmware.device-version")
-            Text(connected ? "Xiaote Box · 已从盒子读取" : "连接盒子后读取当前固件版本")
-                .font(.footnote).foregroundStyle(Theme.dim)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        return LabelValueRow(title: "设备当前固件", value: version,
+                             monospaced: true, boldValue: true,
+                             valueColor: connected ? Theme.textBody : Theme.dim,
+                             valueIdentifier: "firmware.device-version")
+            .padding(.horizontal, 4)
     }
 
-    private var firmwareSummary: some View {
+    private var firmwareMainCard: some View {
         let firmware = engine.selectedFirmware
         let result = firmware.map { preflight($0) } ?? FwPreflight()
-        return Card(title: "待刷固件", badge: firmware == nil ? nil : result.verdict) {
-            Button { scanLocalFirmware(); localDeleteMessage = ""; present(.selection) } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(firmware.map { fwRowText($0).title } ?? "选择一个固件")
-                            .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(firmware.map { fwSummarySubtitle($0) }
-                             ?? "内置固件离线可用，也可以导入本地文件。")
-                            .font(.footnote).foregroundStyle(Theme.dim)
-                            .fixedSize(horizontal: false, vertical: true)
+        let statusBadge: String?
+        if otaBusy || engine.otaState != .idle || engine.otaFailed {
+            statusBadge = otaStatusText
+        } else if firmware != nil {
+            statusBadge = result.verdict
+        } else {
+            statusBadge = nil
+        }
+        return Card(title: otaBusy ? "正在刷写" : "待刷固件", badge: statusBadge) {
+            HStack(alignment: .center, spacing: 4) {
+                Button { scanLocalFirmware(); localDeleteMessage = ""; present(.selection) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(firmware.map { fwRowText($0).title } ?? "选择一个固件")
+                                .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(firmware.map { fwSummarySubtitle($0) }
+                                 ?? "内置固件离线可用，也可以导入本地文件。")
+                                .font(.footnote).foregroundStyle(Theme.dim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.accent).padding(.top, 4)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.accent).padding(.top, 4)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            .buttonStyle(RowButtonStyle())
-            .disabled(otaBusy)
-            .accessibilityLabel(firmware.map { "待刷固件：\($0.url?.lastPathComponent ?? $0.id)，\(fwRowText($0).title)" } ?? "选择固件")
-            .accessibilityHint("打开内置固件和本机文件列表")
-            .accessibilityIdentifier("firmware.trigger.selection")
-        }
-    }
+                .buttonStyle(RowButtonStyle())
+                .disabled(otaBusy)
+                .accessibilityLabel(firmware.map { "待刷固件：\($0.url?.lastPathComponent ?? $0.id)，\(fwRowText($0).title)" } ?? "选择固件")
+                .accessibilityHint("打开内置固件和本机文件列表")
+                .accessibilityIdentifier("firmware.trigger.selection")
 
-    private var firmwareOperations: some View {
-        let firmware = engine.selectedFirmware
-        let result = firmware.map { preflight($0) } ?? FwPreflight()
-        return Card(title: otaBusy ? "正在刷写" : "刷写准备", badge: otaStatusText) {
+                Button { present(.file) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "doc.badge.plus").font(.body.weight(.medium))
+                        Text("导入").font(.caption2.weight(.medium))
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(RowButtonStyle())
+                .foregroundStyle(Theme.accent)
+                .disabled(otaBusy)
+                .accessibilityLabel("导入固件文件")
+                .accessibilityHint("从「文件」App 选择本地固件")
+                .accessibilityIdentifier("firmware.import")
+            }
+            Divider().overlay(Theme.line)
             Button { present(.preflight) } label: {
                 disclosureRow("预检与固件说明",
                               detail: firmware == nil ? "选择固件后自动检查，离线可用"
@@ -83,9 +100,6 @@ extension ContentView {
             }
             .buttonStyle(RowButtonStyle())
             .accessibilityIdentifier("firmware.trigger.preflight")
-            if firmware != nil && !result.ok {
-                runtimeLogShortcut("查看预检记录", identifier: "firmware.preflight.view-logs")
-            }
             Divider().overlay(Theme.line)
             Button { present(.options) } label: {
                 disclosureRow("刷写参数", detail: "每包重试 \(engine.flashRetries) 次 · 包间延时 \(engine.flashGapMs) ms",
@@ -93,12 +107,11 @@ extension ContentView {
             }
             .buttonStyle(RowButtonStyle()).disabled(otaBusy)
             .accessibilityIdentifier("firmware.trigger.options")
-            Button { present(.file) } label: {
-                Label("导入固件文件", systemImage: "doc.badge.plus")
-            }
-            .buttonStyle(SecondaryButtonStyle()).disabled(otaBusy)
-            .accessibilityIdentifier("firmware.import")
-            Divider().overlay(Theme.line)
+        }
+    }
+
+    private var firmwareFlashCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
             if !engine.otaMessage.isEmpty {
                 StatusLabel(text: engine.otaMessage,
                             symbol: engine.otaFailed ? "exclamationmark.triangle.fill" : "info.circle",
@@ -146,10 +159,10 @@ extension ContentView {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("firmware.block-reason")
             }
-            Text("刷写时保持前台。完成后盒子会重启并短暂断开，App 将自动重连并刷新状态。")
-                .font(.footnote).foregroundStyle(Theme.dim)
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(AppLayout.cardInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
     }
 
     private func runtimeLogShortcut(_ title: String, identifier: String) -> some View {
@@ -163,7 +176,7 @@ extension ContentView {
     }
 
     private var flashWarning: some View {
-        Label("刷写期间不支持中止 —— 中途断电或退出会写坏固件。请保持前台等它跑完。",
+        Label("刷写期间不支持中止 —— 中途断电或退出会写坏固件。请保持前台等它跑完；完成后盒子会重启并短暂断开，App 将自动重连并刷新状态。",
               systemImage: "exclamationmark.triangle.fill")
             .font(.footnote).foregroundStyle(Theme.warn)
             .fixedSize(horizontal: false, vertical: true)
@@ -212,5 +225,230 @@ extension ContentView {
                 .foregroundStyle(Theme.dim).accessibilityHidden(true)
         }
         .frame(minHeight: 44)
+    }
+
+    // MARK: - 圆形表盘 UI 固件（离线）
+
+    var dialFirmwarePage: some View {
+        DetailPage(title: "圆形表盘", backIdentifier: "firmware.dial.back") {
+            ScrollView {
+                VStack(spacing: 16) {
+                    dialFirmwareCard
+                }
+                .padding(.horizontal, AppLayout.pageInset)
+                .padding(.top, 16)
+                .padding(.bottom, 24)
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .accessibilityIdentifier("firmware.dial.content")
+            .task(id: ble.state) {
+                guard ble.state == .ready else { return }
+                await engine.readDialFirmwareVersion()
+            }
+        }
+    }
+
+    var dialAutoVariant: XTDialVariant? {
+        XTDialFirmwareCatalog.variant(forVersion: engine.dialFirmwareVersion)
+    }
+
+    var dialActiveVariant: XTDialVariant? {
+        dialAutoVariant ?? dialSelectedVariant
+    }
+
+    private var dialFirmwareCard: some View {
+        let current = engine.dialFirmwareVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let auto = dialAutoVariant
+        let active = dialActiveVariant
+        let meta = active.flatMap { XTDialFirmwareCatalog.meta(for: $0) }
+        let relation = meta.map {
+            XTDialFirmwareCatalog.relation(deviceVersion: current, bundledVersion: $0.version)
+        } ?? XTDialFirmwareCatalog.VersionRelation.unknown
+        return Card(title: "表盘固件", badge: dialBadge(current: current, meta: meta, relation: relation)) {
+            dialVersionRow(current: current)
+            if let message = dialMessageText(current: current) {
+                Text(message).font(.footnote).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firmware.dial.message")
+            }
+            if let auto {
+                dialInfoRow("表盘型号", value: "\(auto.title)（\(auto.rawValue)）")
+            } else if !(engine.isReadingDialVersion && current.isEmpty) {
+                dialVariantSelector(current: current)
+            }
+            Divider().overlay(Theme.line)
+            dialFirmwareDetails(current: current, meta: meta, relation: relation)
+            Text("将内置固件保存或分享为 update.bin 后，按圆形仪表盘的手动更新方式（U 盘）安装。本页不会通过蓝牙刷写表盘。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firmware.dial.note")
+            Button { prepareDialFirmwareShare() } label: {
+                Label("保存 / 分享 update.bin", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(active == nil)
+            .accessibilityIdentifier("firmware.dial.share")
+        }
+    }
+
+    private func dialBadge(current: String, meta: XTDialFirmwareMeta?,
+                           relation: XTDialFirmwareCatalog.VersionRelation) -> String {
+        if engine.isReadingDialVersion && current.isEmpty { return "读取中" }
+        guard meta != nil else { return current.isEmpty ? "未读取" : "待选择" }
+        if current.isEmpty { return "可保存" }
+        switch relation {
+        case .same: return "已是最新"
+        case .deviceOlder: return "可更新"
+        case .deviceNewer, .unknown: return "本软件最新"
+        }
+    }
+
+    private func dialMessageText(current: String) -> String? {
+        if !engine.isReadingDialVersion && !engine.dialFirmwareMessage.isEmpty {
+            return engine.dialFirmwareMessage
+        }
+        if current.isEmpty && ble.state != .ready {
+            return "连接盒子后可读取表盘版本"
+        }
+        return nil
+    }
+
+    private func dialVersionRow(current: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("当前表盘版本").font(.footnote).foregroundStyle(Theme.dim)
+                Text(engine.isReadingDialVersion ? "读取中…" : (current.isEmpty ? "未读取" : current))
+                    .font(.body.monospaced())
+                    .foregroundStyle(current.isEmpty ? Theme.dim : Theme.textBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firmware.dial.version")
+            }
+            Spacer(minLength: 0)
+            if engine.isReadingDialVersion {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            } else {
+                Button {
+                    Task { await engine.readDialFirmwareVersion() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(IconButtonStyle())
+                .foregroundStyle(Theme.accent)
+                .disabled(ble.state != .ready || otaBusy)
+                .accessibilityLabel("读取表盘版本")
+                .accessibilityIdentifier("firmware.dial.refresh")
+            }
+        }
+    }
+
+    private func dialVariantSelector(current: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(current.isEmpty ? "未读取到表盘版本，请选择表盘型号："
+                                 : "无法从版本识别型号，请选择表盘型号：")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                dialVariantButton(.huarui)
+                dialVariantButton(.hancai)
+            }
+        }
+    }
+
+    private func dialVariantButton(_ variant: XTDialVariant) -> some View {
+        let selected = dialActiveVariant == variant
+        return Button {
+            dialSelectedVariant = variant
+            AppHaptics.selection()
+        } label: {
+            Text("\(variant.title)（\(variant.rawValue)）")
+                .pillStyle(selected: selected, expands: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(variant.title)（\(variant.rawValue)版）")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("firmware.dial.variant.\(variant.rawValue)")
+    }
+
+    private func dialInfoRow(_ title: String, value: String) -> some View {
+        LabelValueRow(title: title, value: value, monospaced: true, valueColor: Theme.textBody)
+    }
+
+    @ViewBuilder
+    private func dialFirmwareDetails(current: String, meta: XTDialFirmwareMeta?,
+                                     relation: XTDialFirmwareCatalog.VersionRelation) -> some View {
+        if let meta {
+            dialInfoRow("本软件内置最新固件", value: "\(meta.variant.title) \(meta.version)")
+            if !meta.note.isEmpty {
+                dialInfoRow("固件说明", value: meta.note)
+            }
+            if current.isEmpty {
+                StatusLabel(text: "将保存所选型号对应的内置固件", symbol: "info.circle", color: Theme.dim)
+                    .accessibilityIdentifier("firmware.dial.status")
+            } else {
+                switch relation {
+                case .same:
+                    StatusLabel(text: "当前表盘版本已与内置固件一致", symbol: "checkmark.circle.fill", color: Theme.ok)
+                        .accessibilityIdentifier("firmware.dial.status")
+                case .deviceOlder:
+                    StatusLabel(text: "可更新至 \(meta.version)", symbol: "arrow.down.circle.fill", color: Theme.accent)
+                        .accessibilityIdentifier("firmware.dial.status")
+                case .deviceNewer, .unknown:
+                    StatusLabel(text: "设备版本较新或无法比较，仅提供本软件内置固件", symbol: "info.circle", color: Theme.dim)
+                        .accessibilityIdentifier("firmware.dial.status")
+                }
+            }
+        } else {
+            Text("未读取到表盘版本时，请先选择华锐或瀚彩，再保存对应的 update.bin。")
+                .font(.footnote).foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firmware.dial.status")
+        }
+    }
+
+    func prepareDialFirmwareShare() {
+        guard let variant = dialActiveVariant,
+              let meta = XTDialFirmwareCatalog.meta(for: variant),
+              let source = XTDialFirmwareCatalog.fileURL(for: meta) else {
+            dialShareErrorMessage = "找不到内置的圆形表盘固件，请重新安装 App 或检查安装包。"
+            showDialShareError = true
+            return
+        }
+        let fm = FileManager.default
+        let attrs = try? fm.attributesOfItem(atPath: source.path)
+        let sourceSize = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        guard sourceSize == meta.size else {
+            dialShareErrorMessage = "内置表盘固件长度不符（清单 \(meta.size) B，实际 \(sourceSize) B）。"
+            showDialShareError = true
+            return
+        }
+        guard let sourceData = try? Data(contentsOf: source),
+              sha256Hex(sourceData) == meta.sha256.lowercased() else {
+            ble.log("圆形表盘固件校验失败：\(meta.file) SHA-256 不符")
+            dialShareErrorMessage = "内置表盘固件校验失败（SHA-256 不符），请重新安装 App 或检查安装包。"
+            showDialShareError = true
+            return
+        }
+        let dir = fm.temporaryDirectory.appendingPathComponent("DialFirmware", isDirectory: true)
+        let dest = dir.appendingPathComponent("update.bin")
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try sourceData.write(to: dest, options: .atomic)
+            shareURL = dest
+            present(.share)
+            ble.log("已准备圆形表盘固件：\(meta.variant.title) \(meta.version) → update.bin")
+        } catch {
+            shareURL = nil
+            if sheet == .share { sheet = nil }
+            ble.log("圆形表盘固件准备失败：\(error.localizedDescription)")
+            dialShareErrorMessage = "表盘固件未写入临时文件，请检查手机可用存储空间后重试。\n\(error.localizedDescription)"
+            showDialShareError = true
+        }
+    }
+
+    private func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

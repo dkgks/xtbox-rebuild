@@ -29,6 +29,7 @@
 		CC00000000000000000000C4 /* ContentView+RuntimeLogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000105 /* ContentView+RuntimeLogs.swift */; };
 		CC00000000000000000000C5 /* ContentView+Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000106 /* ContentView+Sheets.swift */; };
 		CC00000000000000000000C6 /* ContentView+Switches.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000107 /* ContentView+Switches.swift */; };
+		CC00000000000000000000C7 /* DialFirmware in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000108 /* DialFirmware */; };
 		D10000000000000000000004 /* firmware_popup_ui_tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000002 /* firmware_popup_ui_tests.swift */; };
 /* End PBXBuildFile section */
 
@@ -55,6 +56,7 @@
 		BB00000000000000000000F9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB00000000000000000000FA /* XTFirmwareCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XTFirmwareCatalog.swift; sourceTree = "<group>"; };
 		BB00000000000000000000FB /* Firmware */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Firmware; sourceTree = "<group>"; };
+		BB0000000000000000000108 /* DialFirmware */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DialFirmware; sourceTree = "<group>"; };
 		BB00000000000000000000FC /* XTDeviceLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XTDeviceLog.swift; sourceTree = "<group>"; };
 		BB00000000000000000000FD /* XiaoteBoxEngine+Read.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "XiaoteBoxEngine+Read.swift"; sourceTree = "<group>"; };
 		BB00000000000000000000FE /* XiaoteBoxEngine+Switch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "XiaoteBoxEngine+Switch.swift"; sourceTree = "<group>"; };
@@ -163,6 +165,7 @@
 			children = (
 				BB00000000000000000000F8 /* Assets.xcassets */,
 				BB00000000000000000000FB /* Firmware */,
+				BB0000000000000000000108 /* DialFirmware */,
 				BB00000000000000000000F9 /* Info.plist */,
 			);
 			path = Resources;
@@ -255,6 +258,7 @@
 			files = (
 				CC00000000000000000000B8 /* Assets.xcassets in Resources */,
 				CC00000000000000000000BA /* Firmware in Resources */,
+				CC00000000000000000000C7 /* DialFirmware in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -362,7 +366,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -387,7 +391,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

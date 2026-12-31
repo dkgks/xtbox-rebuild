@@ -19,14 +19,6 @@ extension ContentView {
     var switchesSection: some View {
         ScrollView {
             VStack(spacing: 16) {
-                if ble.state != .ready {
-                    Card(title: "先连接盒子") {
-                        Text("连接并同步状态后，可以查看和调整已识别的功能。灰色横线表示状态未知。")
-                            .font(.callout).foregroundStyle(Theme.textBody)
-                        DismissToPreviousButton(title: "返回首页连接")
-                    }
-                }
-
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
                         Text("辅助功能开关")
@@ -59,7 +51,7 @@ extension ContentView {
                         }
                     }
 
-                    Text("读取状态后再调整开关；写入结果以小特盒子回读为准。")
+                    Text("读取状态后再调整开关；写入结果以小特盒子回读为准；附加设置分别保存，切换时仅修改当前项。")
                         .font(.footnote).foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                     feedbackView(engine.stateFeedback, identifier: "switch-state-feedback")
@@ -75,13 +67,9 @@ extension ContentView {
                 ForEach(Self.standardSwitchGroups) { group in
                     switchCard(group)
                 }
-                additionalSwitchSection
-                if ble.state == .ready && !engine.isReading {
-                    Text(switchFooterNote)
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                homeLink(identifier: "switches.advanced.entry", title: "高级功能",
+                         subtitle: switchProfileHint, symbol: "slider.horizontal.3") {
+                    switchesAdvancedPage
                 }
             }
             .padding(.horizontal, AppLayout.pageInset).padding(.bottom, 20)
@@ -122,20 +110,9 @@ extension ContentView {
         }
     }
 
-    private var switchFooterNote: String {
-        switch engine.switchProfile {
-        case .localClone:
-            return "标准固件高级开关是否生效，取决于当前盒子固件报告的能力与车辆条件；全部关闭会保留绿灯续行、高速自动暂停与转向灯拨杆类型。"
-        case .standard:
-            return "V3固件高级功能是否实际生效，取决于当前固件和车辆条件。状态已保存不代表已完成实车验证。"
-        case .unknown:
-            return "固件类型未识别；高级功能需手动选择方案后才会显示和写入。"
-        }
-    }
-
     private var switchProfileHint: String {
         if ble.state != .ready {
-            return "连接并读取后自动识别固件类型。"
+            return "连接并读取后自动识别固件类型；也可直接手动选择方案。"
         }
         if let manual = engine.manualSwitchProfile {
             return "手动选择：\(manual.title)。"
@@ -219,43 +196,45 @@ extension ContentView {
         }
     }
 
-    @ViewBuilder
-    private var additionalSwitchSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("高级功能").font(.headline).foregroundStyle(Theme.text)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 4)
-            switchProfilePicker
-                .padding(.horizontal, 4)
-            if engine.isReading && engine.manualSwitchProfile == nil {
-                Card(title: "正在读取固件信息") {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small).tint(Theme.accent)
-                        Text("读取完成后将自动识别高级功能方案。")
-                            .font(.callout).foregroundStyle(Theme.textBody)
-                            .fixedSize(horizontal: false, vertical: true)
+    var switchesAdvancedPage: some View {
+        DetailPage(title: "高级功能", backIdentifier: "switches.advanced.back") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Card(title: "高级功能方案") {
+                        switchProfilePicker
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("switch-profile-reading")
-                }
-            } else if ble.state == .ready || engine.manualSwitchProfile != nil {
-                switch engine.switchProfile {
-                case .localClone:
-                    ForEach(Self.localCloneSwitchGroups) { group in
-                        switchCard(group)
-                    }
-                case .standard:
-                    ForEach(Self.additionalSwitches) { item in
-                        switchCard(SwitchGroup(main: item))
-                    }
-                case .unknown:
-                    Card(title: "未识别固件类型") {
-                        Text("暂不显示高级开关，请在上方手动选择高级功能方案。")
-                            .font(.callout).foregroundStyle(Theme.textBody)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if engine.isReading && engine.manualSwitchProfile == nil {
+                        Card(title: "正在读取固件信息") {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small).tint(Theme.accent)
+                                Text("读取完成后将自动识别高级功能方案。")
+                                    .font(.callout).foregroundStyle(Theme.textBody)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("switch-profile-reading")
+                        }
+                    } else if ble.state == .ready || engine.manualSwitchProfile != nil {
+                        switch engine.switchProfile {
+                        case .localClone:
+                            ForEach(Self.localCloneSwitchGroups) { group in
+                                switchCard(group)
+                            }
+                        case .standard:
+                            ForEach(Self.additionalSwitches) { item in
+                                switchCard(SwitchGroup(main: item))
+                            }
+                        case .unknown:
+                            EmptyView()
+                        }
                     }
                 }
+                .padding(.horizontal, AppLayout.pageInset)
+                .padding(.top, 16)
+                .padding(.bottom, 24)
             }
+            .background(Theme.bg.ignoresSafeArea())
+            .accessibilityIdentifier("switches.advanced.content")
         }
     }
 
@@ -294,23 +273,12 @@ extension ContentView {
         VStack(alignment: .leading, spacing: 16) {
             switchRow(group.main)
             if !group.additions.isEmpty {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(group.additions) { item in
-                        VStack(alignment: .leading, spacing: 12) {
-                            Divider().overlay(Theme.line)
-                            switchRow(item, isAdditional: true)
-                        }
+                ForEach(group.additions) { item in
+                    VStack(alignment: .leading, spacing: 16) {
+                        Divider().overlay(Theme.line)
+                        switchRow(item)
                     }
                 }
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1).fill(Theme.line).frame(width: 2)
-                        .accessibilityHidden(true)
-                }
-                .padding(.leading, typeSize.isAccessibilitySize ? 4 : 8)
-                Text("附加设置分别保存，切换时仅修改当前项。")
-                    .font(.footnote).foregroundStyle(Theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(AppLayout.cardInset)
@@ -319,12 +287,8 @@ extension ContentView {
         .accessibilityIdentifier("switch-card-\(group.id)")
     }
 
-    private func switchRow(_ item: SwitchItem, isAdditional: Bool = false) -> some View {
+    private func switchRow(_ item: SwitchItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if isAdditional {
-                Text("附加设置").font(.footnote.weight(.medium)).foregroundStyle(Theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if typeSize >= .xxxLarge {
                 VStack(alignment: .leading, spacing: 8) {
                     switchTitle(item)
@@ -424,13 +388,7 @@ extension ContentView {
         return Button(label) {
             requestSwitchToggle(item, from: value, to: requested)
         }
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(selected ? Color.white : Theme.textBody)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(Capsule().fill(selected ? Theme.button : Theme.card2))
-        .overlay(Capsule().stroke(selected ? Color.clear : Theme.line.opacity(0.65), lineWidth: 1))
-        .opacity(switchEditable ? 1 : 0.45)
+        .pillStyle(selected: selected, enabled: switchEditable)
         .disabled(!switchEditable)
         .accessibilityLabel("\(item.label)：\(label)")
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -3,8 +3,10 @@
 """check_bundled_firmware.py —— 校验 App 内置固件与内置目录代码是否一致
 
 做两件事：
-  1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 14 条元数据
-  2. 按官方口径重算 XiaoteBox/Resources/Firmware/*.bin 的 CRC32 / md5t / 长度
+  1. 解析 XiaoteBox/Core/XTFirmwareCatalog.swift 里的 14 条盒子固件元数据
+     与 2 条圆形表盘 UI 固件元数据
+  2. 盒子固件按官方口径重算 CRC32 / md5t / 长度；
+     圆形表盘固件核对长度 / SHA-256（XiaoteBox/Resources/DialFirmware/*.bin）
 
 CRC32 口径（与 XTCrc32.swift、官方 crc32.js 一致）：
     表 0xEDB88320；从偏移 256 起、按 256 字节分块；无初始取反、无末尾取反
@@ -26,6 +28,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CATALOG = os.path.join(ROOT, "XiaoteBox", "Core", "XTFirmwareCatalog.swift")
 FW_DIR = os.path.join(ROOT, "XiaoteBox", "Resources", "Firmware")
+DIAL_DIR = os.path.join(ROOT, "XiaoteBox", "Resources", "DialFirmware")
+
+EXPECTED_BOX_COUNT = 14
+EXPECTED_BOX_BYTES = 791348
+EXPECTED_DIAL_COUNT = 2
+EXPECTED_DIAL_BYTES = 11707280
 
 
 def crc_table() -> list[int]:
@@ -78,6 +86,27 @@ def parse_catalog(path: str) -> list[dict]:
     return items
 
 
+def parse_dial_catalog(path: str) -> list[dict]:
+    src = open(path, encoding="utf-8").read()
+    start = src.find("enum XTDialFirmwareCatalog")
+    if start == -1:
+        return []
+    section = src[start:]
+    items = []
+    for block in re.finditer(r"XTDialFirmwareMeta\((.*?)\n        \)", section, re.S):
+        body = block.group(1)
+        rec = {}
+        for key in ("file", "version", "sha256", "note"):
+            m = re.search(rf'{key}: "(.*?)"(?:,\n|$)', body, re.S)
+            if m:
+                rec[key] = m.group(1)
+        m = re.search(r"size: ([\d_]+)", body)
+        if m:
+            rec["size"] = int(m.group(1).replace("_", ""))
+        items.append(rec)
+    return items
+
+
 def main() -> int:
     if not os.path.exists(CATALOG):
         print(f"找不到 {CATALOG}")
@@ -111,14 +140,56 @@ def main() -> int:
         else:
             print(f"  ✓ {rec['file']}  {len(data)} B  CRC {crc}  md5t {mt}")
 
-    print(f"\n合计 {len(items)} 个 / {total} 字节")
-    if items and len(items) != 14:
-        print("⚠️ 条目数不是 14")
+    print(f"\n盒子固件合计 {len(items)} 个 / {total} 字节")
+    if items and len(items) != EXPECTED_BOX_COUNT:
+        print(f"⚠️ 盒子固件条目数不是 {EXPECTED_BOX_COUNT}")
+        bad += 1
+    if items and total != EXPECTED_BOX_BYTES:
+        print(f"⚠️ 盒子固件总字节不是 {EXPECTED_BOX_BYTES}")
         bad += 1
     extra = set(f for f in os.listdir(FW_DIR) if f.endswith(".bin")) - {r["file"] for r in items}
     if extra:
         print(f"⚠️ 目录里有未登记的固件：{sorted(extra)}")
         bad += 1
+
+    dial_items = parse_dial_catalog(CATALOG)
+    print(f"\n圆形表盘固件目录条目：{len(dial_items)}")
+    dial_total = 0
+    if not os.path.isdir(DIAL_DIR):
+        print(f"  ✗ 找不到目录 {DIAL_DIR}")
+        bad += 1
+    else:
+        for rec in dial_items:
+            fwd = os.path.join(DIAL_DIR, rec["file"])
+            if not os.path.exists(fwd):
+                print(f"  ✗ {rec['file']} 文件不存在")
+                bad += 1
+                continue
+            data = open(fwd, "rb").read()
+            dial_total += len(data)
+            digest = hashlib.sha256(data).hexdigest()
+            problems = []
+            if len(data) != rec.get("size"):
+                problems.append(f"长度 清单 {rec.get('size')} / 实测 {len(data)}")
+            if digest != rec.get("sha256", "").lower():
+                problems.append(f"SHA-256 清单 {rec.get('sha256')} / 实测 {digest}")
+            if problems:
+                bad += 1
+                print(f"  ✗ {rec['file']}： " + "；".join(problems))
+            else:
+                print(f"  ✓ {rec['file']}  {len(data)} B  SHA-256 {digest[:16]}…")
+        if dial_items and len(dial_items) != EXPECTED_DIAL_COUNT:
+            print(f"⚠️ 圆形表盘固件条目数不是 {EXPECTED_DIAL_COUNT}")
+            bad += 1
+        if dial_items and dial_total != EXPECTED_DIAL_BYTES:
+            print(f"⚠️ 圆形表盘固件总字节不是 {EXPECTED_DIAL_BYTES}")
+            bad += 1
+        dial_extra = set(f for f in os.listdir(DIAL_DIR) if f.endswith(".bin")) - {r["file"] for r in dial_items}
+        if dial_extra:
+            print(f"⚠️ 圆形表盘固件目录里有未登记的文件：{sorted(dial_extra)}")
+            bad += 1
+    print(f"\n圆形表盘固件合计 {len(dial_items)} 个 / {dial_total} 字节")
+
     if bad:
         print(f"\n❌ {bad} 处不一致")
         return 1

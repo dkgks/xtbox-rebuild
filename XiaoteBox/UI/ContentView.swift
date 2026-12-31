@@ -73,6 +73,9 @@ struct ContentView: View {
     @State var showLocalDeleteError = false
     @State var preflightCache: [String: FwPreflight] = [:]
     @State var shareURL: URL?
+    @State var dialSelectedVariant: XTDialVariant?
+    @State var dialShareErrorMessage = ""
+    @State var showDialShareError = false
     @State var importErrorMessage = ""
     @State var showImportError = false
     @State var logExportErrorMessage = ""
@@ -83,7 +86,7 @@ struct ContentView: View {
     @State var localRiskItemID = ""
     @State var localRiskTitle = ""
     @State var localRiskMessage = ""
-    @State var showExtendedDiagnostics = false
+    @State var showLocalDiagnostics = false
     @State var logDetailPresented = false
     @State var followLog = true
     @State var logScrollRequest = 0
@@ -187,8 +190,9 @@ struct ContentView: View {
         }
         .onChange(of: ble.state) { state in
             if state != .ready {
-                    showAllOffConfirmation = false
+                showAllOffConfirmation = false
                 showLocalRiskConfirmation = false
+                dialSelectedVariant = nil
             }
         }
         .onChange(of: engine.otaMessage) { message in
@@ -215,6 +219,9 @@ struct ContentView: View {
         .alert("日志导出失败", isPresented: $showLogExportError) {
             Button("知道了", role: .cancel) {}
         } message: { Text(logExportErrorMessage) }
+        .alert("表盘固件准备失败", isPresented: $showDialShareError) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text(dialShareErrorMessage) }
     }
 
     var runtimeLogPage: some View {
