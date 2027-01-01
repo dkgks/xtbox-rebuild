@@ -35,7 +35,10 @@ DEFAULT_STATE = Path("/vol1/@appshare/ClaudeCode/.xtbox-inspect-state.json")
 EXPECTED_ASSET = "XiaoteBox-2.0-unsigned.ipa"
 DEFAULT_BRANCH = "main"
 FAIL_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "pending", "requested"}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+# 已随网页版移除的旧 Pages 自动工作流仍残留在 GitHub Actions；忽略它，避免旧 run 污染 CI 状态。
+IGNORED_WORKFLOW_PREFIXES = ("pages build and deployment", "Pages (")
 
 
 def run(cmd: list[str], cwd: Path | None = None, timeout: int = 90,
@@ -55,23 +58,36 @@ def iso_now() -> str:
 
 
 def gh_bin() -> str | None:
-    found = shutil.which("gh")
-    if found:
-        return found
-    fallback = Path("/vol1/@appdata/ClaudeCode/sandbox/gh")
-    return str(fallback) if fallback.is_file() else None
+    return shutil.which("gh")
+
+
+def github_token() -> str:
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if token:
+        return token.strip()
+    token_file = Path.home() / ".claude" / ".github_token"
+    if token_file.is_file():
+        try:
+            return token_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+    return ""
 
 
 class ApiClient:
     def __init__(self) -> None:
         self.gh = gh_bin()
+        self.token = github_token()
 
     def _get(self, path: str):
         errors: list[str] = []
         accept = "Accept: application/vnd.github+json"
         if self.gh:
             try:
-                p = run([self.gh, "api", "-H", accept, path], timeout=35)
+                env = os.environ.copy()
+                if self.token:
+                    env["GH_TOKEN"] = self.token
+                p = run([self.gh, "api", "-H", accept, path], timeout=35, env=env)
                 if p.returncode == 0:
                     return json.loads(p.stdout)
                 errors.append((p.stderr or p.stdout).strip()[:300])
@@ -79,10 +95,13 @@ class ApiClient:
                 errors.append(f"gh api: {exc}")
         url = f"https://api.github.com{path}"
         try:
-            p = run([
+            cmd = [
                 "curl", "-4", "-sS", "--retry", "3", "--retry-delay", "2",
                 "--retry-all-errors", "--max-time", "30", "-H", accept, url,
-            ], timeout=80)
+            ]
+            if self.token:
+                cmd[1:1] = ["-H", f"Authorization: Bearer {self.token}"]
+            p = run(cmd, timeout=80)
             if p.returncode == 0 and p.stdout.strip():
                 return json.loads(p.stdout)
             errors.append((p.stderr or p.stdout).strip()[:300])
@@ -357,7 +376,14 @@ def main(argv: list[str] | None = None) -> int:
     runs = runs_raw.get("workflow_runs", []) if isinstance(runs_raw, dict) else []
     groups: dict[tuple[str, str], list[dict]] = {}
     for r in runs:
-        groups.setdefault((str(r.get("name", "")), str(r.get("event", ""))), []).append(r)
+        name = str(r.get("name", ""))
+        path = str(r.get("path", ""))
+        if name.startswith(IGNORED_WORKFLOW_PREFIXES) or path.endswith("pages-build-deployment"):
+            continue
+        # Dependabot 的 dynamic run 名称带唯一编号，按工作流归一，避免状态键不断膨胀。
+        if path.endswith("dependabot-updates"):
+            name = "Dependabot Updates"
+        groups.setdefault((name, str(r.get("event", ""))), []).append(r)
 
     ci_latest: dict[str, dict] = {}
     for (name, event), rs in sorted(groups.items()):
@@ -377,6 +403,11 @@ def main(argv: list[str] | None = None) -> int:
                 reason = f"（{cancel_reason(api, int(latest.get('id', 0)))}）"
             anomalies.append(
                 f"CI 最新状态异常：`{name}` ({event}) = {conclusion}{reason}，"
+                f"head `{short(latest.get('head_sha'))}`：{latest.get('html_url','')}"
+            )
+        elif conclusion in ACTIVE_STATUSES:
+            notes.append(
+                f"CI 进行中：`{name}` ({event}) = {conclusion}，"
                 f"head `{short(latest.get('head_sha'))}`：{latest.get('html_url','')}"
             )
 
@@ -474,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
         anomalies.insert(0, "部分检查未完成：" + "；".join(all_errors))
 
     if not anomalies and not changes:
-        line = f"✅ 巡检正常（{now}）：main {short(remote_main or local_main)}，无新 issue/PR，CI 全绿"
+        line = f"✅ 巡检正常（{now}）：main {short(remote_main or local_main)}，无新 issue/PR，CI 无异常"
         if notes:
             line += "；" + "；".join(notes[:4])
         print(line)

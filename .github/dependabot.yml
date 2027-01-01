@@ -1,7 +1,6 @@
 version: 2
 updates:
-  # 工作流里用到的 actions：checkout / upload-artifact / download-artifact /
-  # cache / softprops-action-gh-release。
+  # 工作流里用到的 actions：checkout / upload-artifact / cache（restore + save）。
   #
   # 所有 action 都已按 commit SHA 固定（防上游改标签指向），注释里保留原版本号。
   # 固定到 SHA 后不会自动跟着 tag 走，所以更需要 dependabot 定期提醒升级——
@@ -20,7 +19,7 @@ updates:
       - "ci"
       - "dependencies"
     groups:
-      # 五个 actions 一起升，避免拆成 5 个 PR —— 单独升一个容易和其余版本组合出
+      # 用到的 actions 一起升，避免拆成多个 PR —— 单独升一个容易和其余版本组合出
       # 没验证过的搭配，一起升至少保证是同一轮 CI 全绿。
       github-actions:
         patterns:
